@@ -387,3 +387,31 @@ tr.cat-stopped td:first-child { color: var(--amber-text); font-weight: 600; }
 .phone-status p:empty { display: none; }
 .phone-status.warn { background: #3b3112; color: #f6e2a0; border-left-color: #d9a21b; }
 .phone-status.overdue { color: #ffc9c0; border-left-color: #e5604f; }.frog-icon.not-current svg { opacity: .4; filter: grayscale(.8); }
+
+/* Days and Stats pages (V-D1, V-D4): one line per row, detail on click */
+.days-title { margin: 0 0 10px; font-size: 18px; display: flex; align-items: baseline; gap: 12px; }
+.days-period { font-size: 12px; font-weight: 400; }
+.days-plain { font-size: 14px; font-weight: 600; margin: 4px 0 8px; }
+.day-list { display: flex; flex-direction: column; gap: 4px; max-width: 640px; }
+.day-row { display: flex; gap: 10px; align-items: baseline; justify-content: space-between; text-align: left; width: 100%; padding: 10px 12px; min-height: 44px; flex-wrap: wrap;
+  background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; font: inherit; font-size: 13px; }
+.day-row:hover { border-color: var(--g-400); }
+.day-row b { font-weight: 700; }
+.day-row.gap { background: var(--surface-2); color: var(--muted); font-style: italic; }
+.day-row.static { cursor: default; }
+.day-row.stat { position: relative; padding-bottom: 14px; }
+.stats-bar-box { position: absolute; left: 12px; right: 12px; bottom: 5px; height: 4px; background: var(--g-100); border-radius: 2px; }
+.stats-bar { display: block; height: 4px; background: var(--g-500); border-radius: 2px; }
+.stats-detail { white-space: pre-line; margin: 0 0 6px 12px; }
+.stats-sel { display: flex; gap: 6px; margin: 4px 0 10px; }
+.chip.on { background: var(--btn); border-color: var(--btn-hover); color: #fff; font-weight: 700; }
+.stats-period { font-weight: 700; margin: 0 0 4px; }
+.days-nav { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+.days-nav .mini { padding: 4px 10px; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); cursor: pointer; }
+.days-nav .mini:disabled { opacity: .4; cursor: default; }
+.days-actions { display: flex; gap: 8px; margin: 6px 0 10px; }
+.days-actions .mini { padding: 5px 12px; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); cursor: pointer; }
+.trip-card { max-width: 640px; margin: 0 0 4px 16px; }
+.linklike { background: none; border: 0; padding: 0; color: var(--g-700); text-decoration: underline; cursor: pointer; font: inherit; font-size: 13px; }
+.parking-icon span { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; box-sizing: border-box; background: #1f5fae; color: #fff;
+  font: 700 16px/1 system-ui, sans-serif; border: 2px solid #fff; border-radius: 5px; box-shadow: 0 1px 4px rgba(0,0,0,.45); }

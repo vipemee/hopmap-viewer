@@ -2,6 +2,13 @@
 
 Per-release novelties, by category. Newest first.
 
+## Unreleased
+
+### New features
+
+- Days, Stats and parking (V-D1 to V-D6, branch feat/viewer-days; contract hopmap docs/DAYS.md v1). Two new tabs next to Phases. Days: one row per day, newest first ("Today", "Mon 9 Dec"), with distance, time in transit and steps (never "0 steps"; "at least" on days with a gap; a still day reads "Place 1, all day"); click a day for its timeline (Place 1, Place 2, trips with their activity, muted "Not recorded 11:00-13:00 - location was switched off" rows); click a trip for its card (distance, time, mean speed, then typical / fast / slow speed; whether the activity was guessed or chosen on the phone, read-only) with "Show on map" and "Export GPX"; a stay or gap row shows that period on the map. Stats: Week / Month / All ("Last N days"), time and distance per activity with a plain bar, a click gives trips, mean, typical, fast and slow speed from the merged 1 km/h histograms; never a maximum speed. Parking: a parking sign on the map, popup "Parked at 08:42 - 350 m from the phone position"; nothing when the phone does not send it. The phone sends days and the parking position only when two separate switches are on (both off by default): otherwise both screens say "This phone does not send day summaries". Place names stay on the phone (the viewer shows Place N)
+- GPX export (V-D2): a trip, a day, or the shown date range (button in the right panel, works without day summaries): GPX 1.1, one segment per continuous part (a gap starts a new segment), UTC times, track named like "Walk 2026-12-11 08:42". Nothing is sent anywhere
+
 ## 0.1.0-beta1 (first tagged release; works with phone app 0.1.0-beta30)
 
 ### New features

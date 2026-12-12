@@ -323,6 +323,84 @@ async function run() {
     ok('old envelope with raw still displayed');
   }
 
+  // V-D1, V-D3, V-D4, V-D6: day summaries (days/<yyyy-mm>.sealed) and the parking record (parking.sealed), absent then present then absent.
+  {
+    const DAYS = 'HopMap/solo/mydevice/days/2026-12.sealed', OLDER = 'HopMap/solo/mydevice/days/2026-11.sealed', PARK = 'HopMap/solo/mydevice/parking.sealed';
+    const at = (h, m) => Date.UTC(2026, 11, 7, h, m);
+    const dayRec = (date, extra) => ({
+      v: 1, date, tz_offset_min: 0, rev: 2, builtAt: 1, final: true, atLeast: false, steps: null, unknown_new_field: { a: 1 },
+      totals: { moving_s: 600, still_s: 80000, gap_s: 0, distance_m: 1200 },
+      byMode: { walk: { s: 600, m: 1200, trips: 1, hist: [[4, 300], [5, 300]] } },
+      stays: [{ start: Date.UTC(2026, 11, 7, 0, 0), end: at(10, 0), place: 1, gaps: [{ start: at(5, 0), end: at(6, 0), reason: 'location_off', movement: null }] }, { start: at(10, 4), end: at(23, 0), place: 2, gaps: [] }],
+      trips: [{ id: at(10, 0), start: at(10, 0), end: at(10, 4), mode_guess: 'walk', confidence: 0.8, mode_user: null, distance_m: 1200, moving_s: 600, mean_kmh: 7.2, p5_kmh: 4.1, p50_kmh: 4.9, p95_kmh: 5.9, gaps: [] }],
+      ...extra,
+    });
+    const month = { v: 1, kind: 'hopmap-days', month: '2026-12', seq: 4, exportedAt: new Date().toISOString(), future_field: 1,
+      days: [dayRec('2026-12-07', { atLeast: true, steps: 8412 }), dayRec('2026-12-06', { date: '2026-12-06', trips: [], stays: [], byMode: {}, totals: { moving_s: 0, still_s: 86000, gap_s: 0, distance_m: 0 } }), { ...dayRec('2026-12-05'), v: 2 }] };
+    const parking = { v: 1, kind: 'parking', at: at(10, 1), lat: 48.85, lon: 2.35, accM: 8, tripStart: at(10, 0), manual: false, extra: true };
+    const text = (sel) => js(`(document.querySelector(${JSON.stringify(sel)}) || {}).textContent || ''`);
+    const NO_DAYS = 'This phone does not send day summaries';
+    // the hidden test window does not run CSS transitions: freeze them so the contrast audit sees the final colours
+    await js(`(() => { const st = document.createElement('style'); st.textContent = '*{transition:none!important}'; document.head.append(st); })()`);
+
+    // absent: one plain line on both screens, no parking sign, nothing else
+    await js(`document.getElementById('viewDays').click()`);
+    await waitFor(`document.getElementById('daysView').textContent.includes(${JSON.stringify(NO_DAYS)})`, 'Days line without day summaries');
+    await js(`document.getElementById('viewStats').click()`);
+    await waitFor(`document.getElementById('statsView').textContent.includes(${JSON.stringify(NO_DAYS)})`, 'Stats line without day summaries');
+    if (await js(`document.querySelectorAll('.parking-icon').length`)) throw new Error('parking sign shown without parking.sealed');
+    ok('days/ and parking.sealed absent: one plain line on Days and Stats, no parking sign');
+
+    // present: a month file (one day newer-version, ignored; unknown fields tolerated), an older-version month file, the parking record
+    putFile(DAYS, await seal(JSON.stringify(month), passphrase));
+    putFile(OLDER, await seal(JSON.stringify({ ...month, v: 2, month: '2026-11' }), passphrase));
+    putFile(PARK, await seal(JSON.stringify(parking), passphrase));
+    await js(`document.getElementById('refreshBtn').click()`);
+    await waitFor(`document.querySelectorAll('.parking-icon').length === 1`, 'parking sign');
+    await js(`document.querySelector('.parking-icon').click()`);
+    await waitFor(`/Parked at (\\d\\d\\.\\d\\d )?\\d\\d:\\d\\d - 29\\d m from the phone position/.test((document.querySelector('.leaflet-popup-content') || {}).textContent || '')`, 'parking popup with the distance');
+    ok('parking sign on the map, popup "Parked at HH:MM - N m from the phone position"');
+    await js(`document.getElementById('viewDays').click()`);
+    await waitFor(`document.querySelectorAll('#daysView .day-list .day-row').length === 2`, 'two day rows (the version-2 day and month file are ignored)');
+    const rows = await js(`[...document.querySelectorAll('#daysView .day-list .day-row')].map((r) => r.textContent)`);
+    if (!/at least 1\.2 km - 10 min in transit - 8,412 steps/.test(rows[0]) || !/No trip/.test(rows[1]) || /steps/.test(rows[1])) throw new Error('day rows: ' + JSON.stringify(rows));
+    ok('Days list: newest first, "at least", steps only when present, v2 day and v2 file ignored');
+    await js(`document.querySelector('#daysView .day-list .day-row').click()`);
+    await waitFor(`/Place 1/.test(document.getElementById('daysView').textContent) && /Place 2/.test(document.getElementById('daysView').textContent)`, 'day timeline');
+    await js(`document.querySelector('#daysView .day-row.trip').click()`);
+    await waitFor(`!!document.querySelector('#daysView .trip-card')`, 'trip card');
+    const card = await text('#daysView .trip-card');
+    if (!/Walk\? 10:00 - 10:04/.test(card) || !/Guessed by the phone/.test(card) || /confidence|max/i.test(card)) throw new Error('trip card: ' + card);
+    if (!/Not recorded 05:00-06:00 - location was switched off/.test(await text('#daysView'))) throw new Error('gap row missing');
+    await new Promise((r) => setTimeout(r, 500)); // let the tab colour transition end
+    const badD = await js(AUDIT);
+    if (badD.length) throw new Error('contrast (Days): ' + JSON.stringify(badD.slice(0, 5)));
+    await js(`[...document.querySelectorAll('#daysView .trip-card button')].find((b) => b.textContent === 'Show on map').click()`);
+    await waitFor(`!document.getElementById('mapWrap').hidden && /5 of 5 trace point\\(s\\) in this range/.test(document.getElementById('rangeInfo').textContent)`, 'trip shown on the map');
+    ok('day timeline, trip card, "Show on map" restricts the map to the trip');
+    await js(`document.getElementById('rangeAll').click()`);
+
+    await js(`document.getElementById('viewStats').click()`);
+    await waitFor(`/Last \\d+ days/.test(document.getElementById('statsView').textContent) && /Walk/.test(document.getElementById('statsView').textContent)`, 'stats rows');
+    await js(`document.querySelector('#statsView .day-row.stat').click()`);
+    const st = await text('#statsView');
+    if (!/Typical \d+ km\/h - Fast \d+ km\/h - Slow \d+ km\/h/.test(st) || /max/i.test(st) || !/at least/.test(st) || !/Steps/.test(st)) throw new Error('stats: ' + st);
+    await new Promise((r) => setTimeout(r, 500));
+    const badS = await js(AUDIT);
+    if (badS.length) throw new Error('contrast (Stats): ' + JSON.stringify(badS.slice(0, 5)));
+    ok('Stats: period label, "at least", typical / fast / slow, steps, no maximum');
+    await js(`document.getElementById('viewMap').click()`);
+
+    // absent again: the phone switched both off (files deleted): the line comes back and the sign goes away
+    files.delete(DAYS); files.delete(OLDER); files.delete(PARK);
+    await js(`document.getElementById('refreshBtn').click()`);
+    await waitFor(`document.querySelectorAll('.parking-icon').length === 0`, 'parking sign removed');
+    await js(`document.getElementById('viewDays').click()`);
+    await waitFor(`document.getElementById('daysView').textContent.includes(${JSON.stringify(NO_DAYS)})`, 'line back after deletion');
+    await js(`document.getElementById('viewMap').click()`);
+    ok('files deleted: the line is back, the parking sign is gone');
+  }
+
   // V-F7: "Request position now": the sealed watch.req the phone can open, the answer read with a conditional GET, delete on stop.
   {
     const DEV = 'mydevice', WREQ = 'HopMap/solo/mydevice/watch.req', SEALED_STATUS = 'HopMap/solo/mydevice/status.sealed';

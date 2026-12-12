@@ -14,7 +14,10 @@ import { fmtClock, fmtSpan } from './clock-text.mjs';
 import { evaluateStatus } from './status-report.mjs';
 import * as Pair from './pairing.mjs';
 import { lastFixIso } from './last-fix.mjs';
-import { sortByTime, numberPoints, pointClass, drawnPoints, currentPosition } from './trace-display.mjs';
+import { sortByTime, numberPoints, pointClass, drawnPoints, currentPosition, isDefinitive } from './trace-display.mjs';
+import { dayFilesFor, parkingFileFor, readMonth, keepNewer, mergeDays, readParking, parkingPopup, todayIn } from './days.mjs';
+import { buildGpx, dayTracks, tripTrack, rangeTrack, pointsBetween, tripFileName, dayFileName, rangeFileName } from './gpx.mjs';
+import { createDaysView, createStatsView } from './days-view.mjs';
 import { deltaFilesFor, deltaFeatures, combineSets, freshnessWarning, NO_RAW_MESSAGE } from './trace-merge.mjs';
 import { addHopTrace as addHopTraceR } from './trace-render.mjs';
 import { accuracyByCategory } from './phase-accuracy.mjs';
@@ -49,6 +52,12 @@ const SEALED_NAME = Pair.VIEWER_SEALED_NAME; // keystore.sealed.viewer, sealed b
 let traceLayer = null;   // polyline + markers
 let sealedSets = null;   // {filtered, raw} decrypted from keystore.sealed.viewer
 let sealedMeta = null;   // decrypted envelope (exportedAt, device info for the title)
+/* V-D1 / V-D3: day summaries (days/<yyyy-mm>.sealed) and the parking record (parking.sealed) of the selected phone. */
+const daysCache = {};    // month file path -> { mtime, passphrase, read } (read null: unusable, e.g. v above 1)
+const parkingCache = {}; // parking.sealed path -> { mtime, passphrase, rec }
+const daysState = { dir: null, reads: new Map(), noFiles: true, map: new Map(), parking: null, phonePos: null };
+let parkingMarker = null;
+let daysView = null, statsView = null; // created at the end of the file (setupTabs runs before)
 const sealedCache = {};  // sealed file path -> { mtime, env, sets } (or { mtime, error })
 /* Paired state: the viewer passphrase P (base64url) received from the phone, and the path of the
  * keystore.sealed.viewer it opens. Desktop: kept in the OS keychain; web version: memory only. */
@@ -292,7 +301,7 @@ async function showStore(storePath) {
   updateDeviceButtons();
   if (!pr) {
     // Another phone of the account that this desktop is not paired with: don't leave the previous phone's trace on screen.
-    if (activeStore === storePath) { clearTrace(); sealedSets = null; sealedMeta = null; setDevTitle('🐸 ' + deviceTitle(storePath)); }
+    if (activeStore === storePath) { clearTrace(); sealedSets = null; sealedMeta = null; clearDays(); setDevTitle('🐸 ' + deviceTitle(storePath)); }
     setStatus(`${storePath} is a phone this desktop is not paired with. Use “Pair another phone” (🔗) to add it.`, 'err');
     return;
   }
@@ -329,6 +338,7 @@ async function showStore(storePath) {
   setDevTitle('🐸 ' + deviceTitle(storePath));
   setStatus(`Trace ${sealedSets.filtered.length} pt(s) / ${sealedSets.noRaw ? 'raw stays on the phone' : 'raw ' + sealedSets.raw.length + ' pt(s)'} — ${snapshotText(entry, file, !!statusOf(storePath))}`, 'ok');
   renderStatusBox();
+  await loadDays(storePath, storeNode, pr.passphrase); // after the trace: a failure here never hides the trace
 }
 
 
@@ -1386,6 +1396,7 @@ function setupTabs() {
     clearTrace();
     clearOverlays();
     appMode = mode;
+    syncParking(); daysView?.render(); statsView?.render();
     ti.classList.toggle('on', mode === 'import');
     tm.classList.toggle('on', mode === 'murena');
     vi.hidden = mode !== 'import';
@@ -1802,6 +1813,13 @@ function fmtMs(x) { return x >= 1000 ? (x / 1000).toFixed(1) + ' s' : Math.round
 function showView(v) {
   const mapWrap = $('mapWrap'), rv = $('reportView'), pv = $('phasesView'), cv = $('compareView');
   const bMap = $('viewMap'), bAna = $('viewAnalysis'), bPh = $('viewPhases');
+  const dv = $('daysView'), sv = $('statsView');
+  if (dv) dv.hidden = v !== 'days';
+  if (sv) sv.hidden = v !== 'stats';
+  $('viewDays') && $('viewDays').classList.toggle('on', v === 'days');
+  $('viewStats') && $('viewStats').classList.toggle('on', v === 'stats');
+  if (v === 'days') daysView?.render();
+  if (v === 'stats') statsView?.render();
   if (!mapWrap || !rv || !cv) return;
   mapWrap.hidden = v !== 'map';
   rv.hidden = v !== 'analysis';
@@ -1817,6 +1835,8 @@ function setupViewTabs() {
   $('viewMap') && ($('viewMap').onclick = () => showView('map'));
   $('viewAnalysis') && ($('viewAnalysis').onclick = () => showView('analysis'));
   $('viewPhases') && ($('viewPhases').onclick = () => showView('phases'));
+  $('viewDays') && ($('viewDays').onclick = () => showView('days'));
+  $('viewStats') && ($('viewStats').onclick = () => showView('stats'));
 }
 
 const kv = (k, v) => `<div><b>${escHtml(k)}</b></div><div>${escHtml(String(v))}</div>`;
@@ -2498,6 +2518,7 @@ function redrawInPlace() {
   map.setView(c, z, { animate: false });
 };
 $('downloadGeojson').onclick = downloadGeojson;
+$('exportGpxRange').onclick = () => exportRange();
 
 /* ---------- collapsible left/right docks ---------- */
 
@@ -2543,7 +2564,7 @@ async function forgetPhone(dir, doneMessage) {
   if (paired && dirOf(paired.sealedPath) === dir) paired = pairings[pairings.length - 1] || null;
   for (const k of Object.keys(sealedCache)) if (dirOf(k) === dir) delete sealedCache[k];
   if (window.electronSecret) { if (pairings.length) await savePairings(); else await window.electronSecret.clear().catch(() => {}); }
-  clearTrace(); sealedSets = null; sealedMeta = null;
+  clearTrace(); sealedSets = null; sealedMeta = null; clearDays();
   activeStore = paired ? dirOf(paired.sealedPath) : null;
   updatePairHint(); updateForgetBtn();
   await refreshScan();
@@ -2567,6 +2588,7 @@ $('forgetSecretBtn').onclick = async () => {
   sealedSets = null;
   sealedMeta = null;
   activeStore = null;
+  clearDays();
   for (const k of Object.keys(sealedCache)) delete sealedCache[k];
   if (appMode === 'murena') clearTrace();
   $('davDisconnectBtn').hidden = true;
@@ -2758,6 +2780,131 @@ $('watchBtn').onclick = async () => {
 setInterval(statusTick, 5000);
 // Closing the window ends the request (best effort; the phone also ends it at the lease end).
 window.addEventListener('pagehide', () => { if (watch.lease.active && watch.dir) { watchDelete(watch.dir, true); } });
+
+/* ---------- V-D1, V-D2, V-D3, V-D4, V-D6: days, GPX, parking marker, stats ----------
+ * Contract: hopmap docs/DAYS.md (v1). days/<yyyy-mm>.sealed and parking.sealed are sealed like the viewer-delta
+ * files (same passphrase, unsealKeystore). The phone sends them only if its two OFF-by-default switches are on;
+ * absent files = one plain line. The decisions live in src/days.mjs and src/gpx.mjs (unit-tested). */
+
+function clearDays() {
+  daysState.dir = null; daysState.reads.clear(); daysState.map = new Map(); daysState.noFiles = true; daysState.parking = null; daysState.phonePos = null;
+  syncParking(); daysView?.render(); statsView?.render();
+}
+
+/** Latest usable position of the trace (same filter as the current position of the map). */
+function latestPosition(features) {
+  let best = null, bestT = -Infinity, any = null, anyT = -Infinity;
+  for (const f of features || []) {
+    const c = f && f.geometry && f.geometry.coordinates;
+    if (!c || !Number.isFinite(c[0]) || !Number.isFinite(c[1])) continue;
+    const raw = f.properties && f.properties.timestamp;
+    const tt = typeof raw === 'number' ? raw : Date.parse(raw || '');
+    if (!Number.isFinite(tt)) continue;
+    const p = { lat: c[1], lon: c[0], f };
+    if (tt > anyT) { anyT = tt; any = p; }
+    if (isDefinitive(p) && tt > bestT) { bestT = tt; best = p; }
+  }
+  const r = best || any;
+  return r ? { lat: r.lat, lon: r.lon } : null;
+}
+
+async function loadDays(storePath, storeNode, passphrase) {
+  if (daysState.dir !== storePath) { daysState.reads.clear(); daysState.map = new Map(); daysState.parking = null; daysState.dir = storePath; }
+  try {
+    daysState.phonePos = latestPosition(sealedSets && sealedSets.filtered);
+    const files = dayFilesFor(storeNode);
+    const live = new Set(files.map((f) => f.path));
+    for (const k of [...daysState.reads.keys()]) if (!live.has(k)) { daysState.reads.delete(k); delete daysCache[k]; } // a purged month
+    for (const f of files) {
+      const c = daysCache[f.path];
+      if (c && c.mtime === f.mtime && c.passphrase === passphrase) continue;
+      try {
+        const read = readMonth(await unsealKeystore(await fetchFile(f.path), passphrase));
+        daysCache[f.path] = { mtime: f.mtime, passphrase, read };
+        if (read) daysState.reads.set(f.path, keepNewer(daysState.reads.get(f.path), read)); else daysState.reads.delete(f.path);
+      } catch (e) {
+        if (!/HTTP|fetch|network/i.test(e.message)) { daysCache[f.path] = { mtime: f.mtime, passphrase, read: null }; daysState.reads.delete(f.path); }
+      }
+    }
+    daysState.noFiles = files.length === 0;
+    daysState.map = mergeDays([...daysState.reads.values()]);
+    const pf = parkingFileFor(storeNode);
+    if (!pf) daysState.parking = null;
+    else {
+      const c = parkingCache[pf.path];
+      if (c && c.mtime === pf.mtime && c.passphrase === passphrase) daysState.parking = c.rec;
+      else {
+        try {
+          const rec = readParking(await unsealKeystore(await fetchFile(pf.path), passphrase));
+          parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec };
+          daysState.parking = rec;
+        } catch (e) { if (!/HTTP|fetch|network/i.test(e.message)) { parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec: null }; daysState.parking = null; } }
+      }
+    }
+  } catch (e) { /* days are optional: never disturb the trace */ }
+  if (activeStore === storePath) { syncParking(); daysView?.render(); statsView?.render(); }
+}
+
+/** The parking sign on the map: an icon only, popup "Parked at HH:MM - N m from the phone position". Hidden when absent. */
+function syncParking() {
+  const rec = appMode === 'murena' && activeStore && daysState.dir === activeStore ? daysState.parking : null;
+  if (parkingMarker) { map.removeLayer(parkingMarker); parkingMarker = null; }
+  if (!rec) return;
+  const icon = L.divIcon({ className: 'parking-icon', html: '<span aria-hidden="true">P</span>', iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] });
+  parkingMarker = L.marker([rec.lat, rec.lon], { icon, keyboard: false, alt: 'Parking' }).addTo(map);
+  parkingMarker.bindPopup(() => parkingPopup(rec, daysState.phonePos, (ms) => fmtClock(ms)));
+}
+
+function daysModel() {
+  const ok = appMode === 'murena' && activeStore && daysState.dir === activeStore;
+  let latest = '', off = 0;
+  if (ok) for (const [d, v] of daysState.map) if (d > latest) { latest = d; off = v.tz_offset_min || 0; }
+  return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
+}
+
+/** Every point of the filtered trace, as the map draws it (same display filter), sorted by time. */
+function exportPoints() {
+  const feats = lastSets ? lastSets.filtered : filteredPtsArr.map((p) => p.f);
+  return drawnPoints(toPtsLocal(feats), showAllPts);
+}
+
+function downloadText(name, text) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([text], { type: 'application/gpx+xml' }));
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+const localOffsetMin = (ms) => -new Date(ms).getTimezoneOffset();
+
+function exportDone(name, tracks, nothing) {
+  if (!tracks.length) { setStatus(nothing, 'err'); return; }
+  downloadText(name, buildGpx(tracks));
+  const parts = tracks.reduce((n, t) => n + t.segments.length, 0);
+  setStatus(t('gpx_done', { name, tracks: tracks.length }) + (parts > tracks.length ? t('gpx_parts', { parts }) : '') + t('gpx_local'), 'ok');
+}
+
+function exportDay(day) {
+  exportDone(dayFileName(day), dayTracks(day, exportPoints()), t('gpx_none_day'));
+}
+function exportTrip(day, trip) {
+  const tr = tripTrack(trip, exportPoints(), day.tz_offset_min || 0);
+  exportDone(tripFileName(trip, day.tz_offset_min || 0), tr ? [tr] : [], t('gpx_none_trip'));
+}
+/** The shown range of the map (no day summary needed). */
+function exportRange() {
+  const pts = exportPoints();
+  const inside = pointsBetween(pts, rangeFrom, rangeTo);
+  const off = inside.length ? localOffsetMin(inside[0].t) : 0;
+  const tr = rangeTrack(pts, rangeFrom, rangeTo, off);
+  exportDone(tr ? rangeFileName(off, inside[0].t) : 'hopmap-trace.gpx', tr ? [tr] : [], t('gpx_none_range'));
+}
+
+function showRangeOnMap(from, to) { showView('map'); setRange(from, to); }
+
+daysView = createDaysView({ el: $('daysView'), model: daysModel, actions: { showRange: showRangeOnMap, exportDay, exportTrip, exportRange } });
+statsView = createStatsView({ el: $('statsView'), model: daysModel });
 
 boot();
 // Note: startLive() is called by setupTabs() → show('murena'); no separate timer needed here.

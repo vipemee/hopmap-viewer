@@ -371,8 +371,8 @@
   }
   async function sasOf(kSas, subtle = globalThis.crypto.subtle) {
     const key = await subtle.importKey("raw", kSas, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-    const h = new Uint8Array(await subtle.sign("HMAC", key, LABEL_SAS));
-    const v = (h[0] << 24 >>> 0) + (h[1] << 16) + (h[2] << 8) + h[3];
+    const h2 = new Uint8Array(await subtle.sign("HMAC", key, LABEL_SAS));
+    const v = (h2[0] << 24 >>> 0) + (h2[1] << 16) + (h2[2] << 8) + h2[3];
     const n = String(v % 1e6).padStart(6, "0");
     return n.slice(0, 3) + " " + n.slice(3);
   }
@@ -428,8 +428,8 @@
   var rad = Math.PI / 180;
   function distM(a, b) {
     const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
-    const h = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
-    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h)));
+    const h2 = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h2)));
   }
   function sortByTime(pts) {
     return pts.map((p, i) => [p, i]).sort((x, y) => x[0].t - y[0].t || x[1] - y[1]).map((x) => x[0]);
@@ -539,14 +539,28 @@
     const multi = d0.toDateString() !== d1.toDateString();
     return `here from ${f(s.t0, multi)} to ${f(s.t1, multi)} (${fmtDuration(s.t1 - s.t0)})`;
   }
+  function splitAtGaps(pts, gaps) {
+    const cuts = new Set(gaps.map((g) => g.i));
+    const runs = [];
+    let cur = [];
+    pts.forEach((p, i) => {
+      if (cuts.has(i) && cur.length) {
+        runs.push(cur);
+        cur = [];
+      }
+      cur.push(p);
+    });
+    if (cur.length) runs.push(cur);
+    return runs;
+  }
   function fmtDuration(ms) {
     const s = Math.round(ms / 1e3);
     if (s < 90) return `${s} s`;
     const m = Math.round(s / 60);
     if (m < 60) return `${m} min`;
-    const h = Math.floor(m / 60), r = m % 60;
-    if (h < 48) return r ? `${h} h ${r} min` : `${h} h`;
-    return `${Math.round(h / 24)} days`;
+    const h2 = Math.floor(m / 60), r = m % 60;
+    if (h2 < 48) return r ? `${h2} h ${r} min` : `${h2} h`;
+    return `${Math.round(h2 / 24)} days`;
   }
   function currentPosition(sortedPts, showAll) {
     for (let i = sortedPts.length - 1; i >= 0; i--) {
@@ -599,6 +613,751 @@
     const out = [];
     for (let i = 0; i < n; i++) if (keep[i]) out.push(i);
     return out;
+  }
+
+  // src/i18n/en.mjs
+  var en_default = {
+    "pair.err.expired": "The QR code expired before the phone answered. On the phone, open HopMap \u2192 Settings \u2192 \u201CPair a desktop app\u2026\u201D, check that it is signed in to the same Murena account, then try again.",
+    "pair.err.unreadable": "Pairing failed: unreadable answer from the phone. Try again.",
+    "pair.err.sealTimeout": "The phone did not publish the trace for this desktop within {minutes} minutes. On the phone, tap \u201CMatches\u201D when both codes are equal, and check that it is online. Then try again.",
+    "pair.err.clockAhead": "This computer's clock is about {minutes} min ahead of the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
+    "unpair.autoForgotten": "This phone unpaired this desktop; its data was removed. Pair again with the link button (\u{1F517}).",
+    "unpair.unconfirmed": "The viewer copy of this phone could not be found on the server. If the phone unpaired this desktop, it will be removed here at the next refresh; otherwise check the connection.",
+    "pair.err.clockBehind": "This computer's clock is about {minutes} min behind the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
+    "pair.countdown": "This code expires in {time}",
+    // V-F7: watch request (hopmap docs/WATCH-REQUEST.md, STATUS-REPORT.md section 5). PROPOSAL wording, owner decision q3 pending.
+    "watch_sent": "Request sent at {at}; the phone checks at the latest every {every}.",
+    "watch_answered": "Answered at {at}.",
+    "watch_no_answer": "No answer after {minutes} min. The phone may be asleep, offline or running an older version.",
+    "watch_refused": "This phone refuses watch requests (setting on the phone).",
+    "watch_rate_limited": "The phone limits how long it can be watched; try again later.",
+    // Viewer-only keys (not in the shared doc)
+    "watch_button": "Request position now",
+    "watch_button_stop": "Stop requesting",
+    "watch_button_hint": "Asks the phone for frequent updates for about 10 minutes (renewed while this window stays open). Nothing is sent in clear; the first answer can take a few minutes.",
+    "watch_slow": "Asked the phone for frequent updates; the first answer can take a few minutes.",
+    "watch_until": "Frequent updates until {until}.",
+    "watch_expired": "The request ended; the phone is back to its normal schedule.",
+    "watch_stopped": "Request withdrawn.",
+    "watch_too_soon": "Wait a minute before asking again.",
+    "watch_write_failed": "Could not send the request. Check the connection and try again.",
+    "watch_fix_title": "Position asked from the phone",
+    "watch_fix_popup": "At {at}{acc}.",
+    // V-F9: status sentences (hopmap docs/STATUS-REPORT.md section 5). PROPOSAL wording, owner decision q3 pending.
+    "status_still": "Probably here: still since {since}. Checked {at}, next news expected by {next}.",
+    "status_night_quiet": "Probably here: night mode, still since {since}. Checked {at}, next news expected by {next}.",
+    "status_moving": "Moving, updated {ago} ago.",
+    "status_overdue": "No news since {at} (expected every {every}). Last known: {laststate}. It may be in a tunnel or without network. Do not assume this is the current position.",
+    "status_overdue_still": "No news since {at} (expected every {every}). Last known: still at this place since {since}.",
+    "status_location_off": "Location is switched off on this phone since {since}.",
+    "status_permission_missing": "HopMap has no location permission on this phone since {since}.",
+    "status_recording_disabled": "Recording is switched off on this phone since {since}.",
+    "status_battery_saver": "Battery saver is on since {since}: updates may be late.",
+    "status_no_network": "The phone had no network from {since}; positions are kept on the phone and sent when it reconnects.",
+    "status_last_gasp_battery_low": "Last message at {at}: battery low (about {pct} %). The phone may have switched off.",
+    "status_last_gasp_battery_low_nopct": "Last message at {at}: battery low. The phone may have switched off.",
+    "status_last_gasp_shutdown": "Last message at {at}: the phone was shutting down.",
+    "status_last_gasp_location_off": "Last message at {at}: location was switched off.",
+    "status_last_gasp_permission_revoked": "Last message at {at}: the location permission was revoked.",
+    "status_unknown_old_phone": "Last seen {at}. (This phone does not announce its status.)",
+    // Viewer-only keys (not in the shared doc): the "last known" state words and the dimmed marker
+    "status_state_still": "still",
+    "status_state_walking": "walking",
+    "status_state_vehicle": "in a vehicle",
+    "status_state_moving": "moving",
+    "status_not_current": "Last known position (not necessarily current)",
+    // V-D1 to V-D6: days, trips, statistics, parking (hopmap docs/DAYS.md, DAYS-UX.md). PROPOSAL wording, owner decision pending.
+    "days_none": "This phone does not send day summaries",
+    "days_none_hint": "You can still show any period on the map (the date range in the right panel) and export it as a GPX file.",
+    "days_no_phone": "Select a paired phone (Murena live) to see its days.",
+    "days_empty": "No days yet. Days appear when the phone has recorded a trip.",
+    "days_today": "Today",
+    "days_yesterday": "Yesterday",
+    "days_at_least_sp": "at least ",
+    "days_at_least_no_trip": "at least: no trip recorded",
+    "days_no_trip": "No trip",
+    "days_place_all_day": "{place}, all day",
+    "days_in_transit": "{dist} - {time} in transit",
+    "days_steps": "{n} steps",
+    "days_place": "Place {n}",
+    "days_place_unnamed": "Place",
+    "days_not_recorded": "Not recorded",
+    "days_not_recorded_text": "Not recorded {from}-{to} - {reason}",
+    "days_avg": "{v} km/h avg",
+    "days_origin_chosen": "Chosen on the phone: {chosen}. The phone guessed {guess}.",
+    "days_origin_guessed": "Guessed by the phone: {guess}. Corrections are made on the phone.",
+    "days_gap_day": 'This day has gaps: totals are "at least".',
+    "days_gap_trip": 'There is a gap in the recording: the distance and the time are "at least". The export is cut at the gap.',
+    "days_day_empty": "Nothing recorded this day.",
+    "days_back": "Days",
+    "days_prev": "Previous day",
+    "days_next": "Next day",
+    "days_show_on_map": "Show on map",
+    "days_export_gpx": "Export GPX",
+    "days_export_range": "Export GPX of the shown range",
+    "mode_walk": "Walk",
+    "mode_run": "Run",
+    "mode_bike": "Bike",
+    "mode_vehicle": "Vehicle",
+    "mode_car": "Car",
+    "mode_train": "Train",
+    "mode_bus": "Bus",
+    "mode_tram": "Tram",
+    "mode_other_vehicle": "Other vehicle",
+    "mode_other": "Other",
+    "gap_reason_location_off": "location was switched off",
+    "gap_reason_permission_missing": "location permission was missing",
+    "gap_reason_recording_off": "recording was off",
+    "gap_reason_process_restarted": "the app was restarted",
+    "gap_reason_alarm_late": "the phone was asleep",
+    "gap_reason_service_overdue": "the phone was asleep",
+    "gap_reason_timer_late": "the phone was asleep",
+    "gap_reason_no_fix": "no position found",
+    "gap_reason_unknown": "reason unknown",
+    "stats_title": "Stats",
+    "stats_no_phone": "Select a paired phone (Murena live) to see its statistics.",
+    "stats_empty": "Nothing to show yet.",
+    "stats_week": "Week",
+    "stats_month": "Month",
+    "stats_all": "All",
+    "stats_last_days": "Last {n} days",
+    "stats_note_gap_one": '{n} day had gaps, so totals are "at least".',
+    "stats_note_gap_many": '{n} days had gaps, so totals are "at least".',
+    "stats_note_guess_one": "{n} trip is guessed.",
+    "stats_note_guess_many": "{n} trips are guessed.",
+    "stats_trips": "Trips {n}",
+    "stats_mean": "Mean speed {v} km/h",
+    "stats_typical": "Typical {v} km/h",
+    "stats_fast": "Fast {v} km/h",
+    "stats_slow": "Slow {v} km/h",
+    "stats_steps_label": "Steps",
+    "stats_steps": "mean {mean} a day - best {best}",
+    "parking_popup": "Parked at {at} - {dist} from the phone position",
+    "parking_popup_nodist": "Parked at {at}",
+    "gpx_done": "Downloaded {name}: {tracks} track(s)",
+    "gpx_parts": ", exported in {parts} parts (there is a gap in the recording)",
+    "gpx_local": ". Nothing was sent anywhere.",
+    "gpx_none_day": "No trace points for this day on this computer: nothing to export.",
+    "gpx_none_trip": "No trace points for this trip on this computer: nothing to export.",
+    "gpx_none_range": "No trace points in the shown range: nothing to export."
+  };
+
+  // src/i18n/index.mjs
+  var catalogues = { en: en_default };
+  var current = "en";
+  function pickLocale(requested) {
+    for (const tag of [].concat(requested || [])) {
+      const lang = String(tag).toLowerCase().split("-")[0];
+      if (catalogues[lang]) return lang;
+    }
+    return "en";
+  }
+  function setLocale(lang) {
+    current = catalogues[lang] ? lang : "en";
+    return current;
+  }
+  function t(key, params) {
+    const msg = (catalogues[current] && catalogues[current][key]) ?? en_default[key] ?? key;
+    return String(msg).replace(/\{(\w+)\}/g, (m, name) => params && name in params ? String(params[name]) : m);
+  }
+
+  // src/days.mjs
+  var DAYS_DIR = "days";
+  var DAYS_KIND = "hopmap-days";
+  var PARKING_FILE = "parking.sealed";
+  var PARKING_KINDS = ["parking", "hopmap-parking"];
+  var noDaysLine = () => t("days_none");
+  var HIST_TOP_BIN = 150;
+  var isNum = (x) => typeof x === "number" && Number.isFinite(x);
+  var two2 = (n) => String(n).padStart(2, "0");
+  var DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+  function parseMonthName(name) {
+    const m = /^(\d{4}-(?:0[1-9]|1[0-2]))\.sealed$/.exec(String(name || ""));
+    return m ? m[1] : null;
+  }
+  function dayFilesFor(storeNode) {
+    if (!storeNode) return [];
+    const dir = (storeNode.children || []).find((c) => c.type === "dir" && c.name === DAYS_DIR);
+    if (!dir) return [];
+    return (dir.children || []).filter((c) => c.type === "file").map((c) => ({ node: c, month: parseMonthName(c.name) })).filter((x) => x.month).sort((a, b) => a.month < b.month ? -1 : a.month > b.month ? 1 : 0).map((x) => x.node);
+  }
+  function parkingFileFor(storeNode) {
+    if (!storeNode) return null;
+    return (storeNode.children || []).find((c) => c.type === "file" && c.name === PARKING_FILE) || null;
+  }
+  function readMonth(env) {
+    if (!env || typeof env !== "object" || env.kind !== DAYS_KIND) return null;
+    if (env.v !== 1) return null;
+    if (!Array.isArray(env.days)) return null;
+    return { month: typeof env.month === "string" ? env.month : "", seq: isNum(env.seq) ? env.seq : 0, days: env.days };
+  }
+  function keepNewer(prev, next) {
+    if (!prev) return next;
+    if (!next) return prev;
+    return next.seq >= prev.seq ? next : prev;
+  }
+  function validDay(d) {
+    return !!d && typeof d === "object" && d.v === 1 && typeof d.date === "string" && DAY_RE.test(d.date) && d.empty !== true;
+  }
+  function mergeDays(months) {
+    const out = /* @__PURE__ */ new Map();
+    for (const m of months || []) {
+      if (!m) continue;
+      for (const d of m.days || []) {
+        if (!validDay(d)) continue;
+        const prev = out.get(d.date);
+        const better = !prev || (d.rev || 0) > (prev.rev || 0) || (d.rev || 0) === (prev.rev || 0) && (d.builtAt || 0) >= (prev.builtAt || 0);
+        if (better) out.set(d.date, d);
+      }
+    }
+    return out;
+  }
+  function tzOf(day) {
+    return day && isNum(day.tz_offset_min) ? day.tz_offset_min : 0;
+  }
+  function clockTz(ms, offMin) {
+    if (!isNum(ms)) return "";
+    const d = new Date(ms + (offMin || 0) * 6e4);
+    return two2(d.getUTCHours()) + ":" + two2(d.getUTCMinutes());
+  }
+  function dateTz(ms, offMin) {
+    const d = new Date(ms + (offMin || 0) * 6e4);
+    return d.getUTCFullYear() + "-" + two2(d.getUTCMonth() + 1) + "-" + two2(d.getUTCDate());
+  }
+  var dayNum = (date) => {
+    const m = DAY_RE.exec(date);
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 864e5 : NaN;
+  };
+  var daysBetween = (a, b) => dayNum(b) - dayNum(a);
+  function dayStartMs(date, offMin) {
+    return dayNum(date) * 864e5 - (offMin || 0) * 6e4;
+  }
+  function dayRange(day, nextOffMin) {
+    const s = dayStartMs(day.date, tzOf(day));
+    const nextDate = new Date(dayNum(day.date) * 864e5 + 864e5).toISOString().slice(0, 10);
+    return { from: s, to: dayStartMs(nextDate, isNum(nextOffMin) ? nextOffMin : tzOf(day)) - 1 };
+  }
+  var WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  function dayName(date, today) {
+    const diff = today ? daysBetween(date, today) : NaN;
+    if (diff === 0) return t("days_today");
+    if (diff === 1) return t("days_yesterday");
+    const m = DAY_RE.exec(date);
+    if (!m) return date;
+    const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    return `${WEEKDAYS[d.getUTCDay()]} ${+m[3]} ${MONTHS[+m[2] - 1]}`;
+  }
+  function todayIn(nowMs, offMin) {
+    return dateTz(nowMs, offMin);
+  }
+  function fmtDist(m) {
+    if (!isNum(m) || m < 0) return "";
+    if (m < 1e3) return Math.round(m) + " m";
+    return (m / 1e3 >= 100 ? Math.round(m / 1e3) : Math.round(m / 100) / 10) + " km";
+  }
+  function fmtSecs(s) {
+    if (!isNum(s) || s < 0) return "";
+    if (s < 90) return Math.round(s) + " s";
+    const m = Math.round(s / 60);
+    if (m < 60) return m + " min";
+    const h2 = Math.floor(m / 60), r = m % 60;
+    return r ? `${h2} h ${r} min` : `${h2} h`;
+  }
+  function fmtInt(n) {
+    return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+  var MODE_KEYS = ["walk", "run", "bike", "vehicle", "car", "train", "bus", "tram", "other_vehicle", "other"];
+  function modeKey(m) {
+    return typeof m === "string" && MODE_KEYS.includes(m) ? m : "other";
+  }
+  function modeLabel(m) {
+    return t("mode_" + modeKey(m));
+  }
+  function effectiveMode(trip) {
+    return trip && typeof trip.mode_user === "string" && trip.mode_user ? trip.mode_user : trip && trip.mode_guess;
+  }
+  var isGuessed = (trip) => !(trip && typeof trip.mode_user === "string" && trip.mode_user);
+  function tripTitle(trip) {
+    return modeLabel(effectiveMode(trip)) + (isGuessed(trip) ? "?" : "");
+  }
+  var GAP_REASONS = ["location_off", "permission_missing", "recording_off", "process_restarted", "alarm_late", "service_overdue", "timer_late", "no_fix", "unknown"];
+  function gapReasonText(code) {
+    return t("gap_reason_" + (typeof code === "string" && GAP_REASONS.includes(code) ? code : "unknown"));
+  }
+  function isGapOnly(trip) {
+    return !!trip && !(trip.moving_s > 0) && !(trip.distance_m > 0) && Array.isArray(trip.gaps) && trip.gaps.length >= 1;
+  }
+  var realTrips = (day) => (Array.isArray(day.trips) ? day.trips : []).filter((t2) => t2 && isNum(t2.start) && isNum(t2.end) && !isGapOnly(t2));
+  function stillDayText(day, atLeast) {
+    const stays = (Array.isArray(day.stays) ? day.stays : []).filter((x) => x && isNum(x.start) && isNum(x.end));
+    if (stays.length === 1 && !atLeast) {
+      const x = stays[0];
+      if (x.cont === true || x.end - x.start >= 20 * 36e5) return t("days_place_all_day", { place: isNum(x.place) ? t("days_place", { n: x.place }) : t("days_place_unnamed") });
+    }
+    return t(atLeast ? "days_at_least_no_trip" : "days_no_trip");
+  }
+  function dayRows(daysMap, today) {
+    const rows = [];
+    for (const [date, day] of daysMap) {
+      const t2 = day.totals || {};
+      const atLeast = day.atLeast === true;
+      const steps = isNum(day.steps) && day.steps > 0 ? day.steps : null;
+      const dist = isNum(t2.distance_m) ? t2.distance_m : 0, moving = isNum(t2.moving_s) ? t2.moving_s : 0;
+      const parts = [];
+      if (dist > 0 || moving > 0) parts.push((atLeast ? t("days_at_least_sp") : "") + t("days_in_transit", { dist: fmtDist(dist), time: fmtSecs(moving) }));
+      else parts.push(stillDayText(day, atLeast));
+      if (steps != null) parts.push(t("days_steps", { n: fmtInt(steps) }));
+      rows.push({ date, name: dayName(date, today), text: parts.join(" - "), atLeast, steps, day });
+    }
+    rows.sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+    return rows;
+  }
+  function dayTimeline(day) {
+    const off = tzOf(day);
+    const rows = [];
+    const span = (a, b) => clockTz(a, off) + " - " + clockTz(b, off);
+    const gapRow = (g, from) => ({
+      kind: "gap",
+      start: g.start,
+      end: g.end,
+      key: "gap:" + g.start,
+      from,
+      label: t("days_not_recorded"),
+      when: clockTz(g.start, off) + "-" + clockTz(g.end, off),
+      detail: gapReasonText(g.reason),
+      text: t("days_not_recorded_text", { from: clockTz(g.start, off), to: clockTz(g.end, off), reason: gapReasonText(g.reason) })
+    });
+    for (const s of Array.isArray(day.stays) ? day.stays : []) {
+      if (!s || !isNum(s.start) || !isNum(s.end)) continue;
+      const label = isNum(s.place) ? t("days_place", { n: s.place }) : t("days_place_unnamed");
+      rows.push({ kind: "stay", start: s.start, end: s.end, key: "stay:" + s.start, label, when: span(s.start, s.end), text: `${label}  ${span(s.start, s.end)}` });
+      for (const g of Array.isArray(s.gaps) ? s.gaps : []) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, "stay"));
+    }
+    for (const t2 of Array.isArray(day.trips) ? day.trips : []) {
+      if (!t2 || !isNum(t2.start) || !isNum(t2.end)) continue;
+      if (isGapOnly(t2)) {
+        for (const g of t2.gaps) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, "gaponly"));
+        continue;
+      }
+      const partial = Array.isArray(t2.gaps) && t2.gaps.length > 0;
+      const title = tripTitle(t2);
+      const nums = (partial ? t("days_at_least_sp") : "") + fmtSecs(isNum(t2.moving_s) && t2.moving_s > 0 ? t2.moving_s : (t2.end - t2.start) / 1e3) + " - " + fmtDist(isNum(t2.distance_m) ? t2.distance_m : 0);
+      rows.push({ kind: "trip", start: t2.start, end: t2.end, key: "trip:" + t2.start, label: title, when: span(t2.start, t2.end), detail: nums, partial, trip: t2, text: `${title}  ${nums}` });
+      for (const g of partial ? t2.gaps : []) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, "trip"));
+    }
+    rows.sort((a, b) => a.start - b.start || (a.kind === "gap" ? 1 : 0) - (b.kind === "gap" ? 1 : 0));
+    return rows;
+  }
+  function tripCard(trip, tzMin) {
+    const partial = Array.isArray(trip.gaps) && trip.gaps.length > 0;
+    const lines = [];
+    const bits = [(partial ? t("days_at_least_sp") : "") + fmtDist(trip.distance_m || 0), fmtSecs(trip.moving_s > 0 ? trip.moving_s : (trip.end - trip.start) / 1e3)];
+    if (isNum(trip.mean_kmh) && trip.mean_kmh > 0) bits.push(t("days_avg", { v: Math.round(trip.mean_kmh) }));
+    lines.push(bits.join(" - "));
+    const sp = [];
+    if (isNum(trip.p50_kmh)) sp.push(t("stats_typical", { v: Math.round(trip.p50_kmh) }));
+    if (isNum(trip.p95_kmh)) sp.push(t("stats_fast", { v: Math.round(trip.p95_kmh) }));
+    if (isNum(trip.p5_kmh)) sp.push(t("stats_slow", { v: Math.round(trip.p5_kmh) }));
+    const user = typeof trip.mode_user === "string" && trip.mode_user ? trip.mode_user : null;
+    return {
+      title: `${tripTitle(trip)} ${clockTz(trip.start, tzMin)} - ${clockTz(trip.end, tzMin)}`,
+      numbers: lines[0],
+      speeds: sp.join(" - "),
+      steps: isNum(trip.steps) && trip.steps > 0 ? t("days_steps", { n: fmtInt(trip.steps) }) : "",
+      origin: user ? t("days_origin_chosen", { chosen: modeLabel(user), guess: modeLabel(trip.mode_guess) }) : t("days_origin_guessed", { guess: modeLabel(trip.mode_guess) }),
+      partial
+    };
+  }
+  function mergeHists(lists) {
+    const acc = /* @__PURE__ */ new Map();
+    for (const h2 of lists || []) {
+      if (!Array.isArray(h2)) continue;
+      for (const e of h2) {
+        if (!Array.isArray(e) || !isNum(e[0]) || !isNum(e[1]) || e[1] <= 0) continue;
+        const bin = Math.min(HIST_TOP_BIN, Math.max(0, Math.floor(e[0])));
+        acc.set(bin, (acc.get(bin) || 0) + e[1]);
+      }
+    }
+    return [...acc.entries()].sort((a, b) => a[0] - b[0]);
+  }
+  function percentile(hist, p) {
+    const h2 = mergeHists([hist]);
+    let w = 0;
+    for (const e of h2) w += e[1];
+    if (!(w > 0)) return null;
+    const target = p * w;
+    let cum = 0;
+    for (const [bin, s] of h2) {
+      if (cum + s >= target) return bin + (s > 0 ? (target - cum) / s : 0);
+      cum += s;
+    }
+    return h2[h2.length - 1][0] + 1;
+  }
+  var PERIODS = { week: 7, month: 30, all: Infinity };
+  function statsFor(daysMap, period, today) {
+    const length = PERIODS[period] ?? Infinity;
+    const all = [...daysMap.values()].filter((d) => !today || daysBetween(d.date, today) >= 0).sort((a, b) => a.date < b.date ? -1 : 1);
+    if (!all.length) return null;
+    const inPeriod = all.filter((d) => !today || daysBetween(d.date, today) < length);
+    if (!inPeriod.length) return null;
+    const first = all[0].date;
+    const ref = today || all[all.length - 1].date;
+    const real = daysBetween(first, ref) + 1;
+    const n = Math.max(1, Math.min(length, real));
+    const label = n === 1 ? t("days_today") : t("stats_last_days", { n });
+    const byKey = /* @__PURE__ */ new Map();
+    let gapDays = 0, guessed = 0;
+    const stepDays = [];
+    for (const d of inPeriod) {
+      if (d.atLeast === true) gapDays++;
+      if (isNum(d.steps) && d.steps > 0) stepDays.push(d.steps);
+      for (const t2 of realTrips(d)) if (isGuessed(t2)) guessed++;
+      for (const [mode, v] of Object.entries(d.byMode && typeof d.byMode === "object" ? d.byMode : {})) {
+        if (!v || typeof v !== "object") continue;
+        const key = modeKey(mode);
+        const cur = byKey.get(key) || { key, label: modeLabel(key), s: 0, m: 0, trips: 0, hists: [] };
+        cur.s += isNum(v.s) ? v.s : 0;
+        cur.m += isNum(v.m) ? v.m : 0;
+        cur.trips += isNum(v.trips) ? v.trips : 0;
+        cur.hists.push(v.hist);
+        byKey.set(key, cur);
+      }
+    }
+    const rows = [...byKey.values()].filter((r) => r.s > 0 || r.m > 0 || r.trips > 0).map((r) => {
+      const hist = mergeHists(r.hists);
+      return {
+        key: r.key,
+        label: r.label,
+        s: r.s,
+        m: r.m,
+        trips: r.trips,
+        meanKmh: r.s > 0 ? r.m / r.s * 3.6 : null,
+        typical: percentile(hist, 0.5),
+        fast: percentile(hist, 0.95),
+        slow: percentile(hist, 0.05)
+      };
+    }).sort((a, b) => b.s - a.s);
+    const totalS = rows.reduce((x, r) => x + r.s, 0);
+    rows.forEach((r) => {
+      r.share = totalS > 0 ? r.s / totalS : 0;
+    });
+    const steps = stepDays.length ? { mean: stepDays.reduce((x, y) => x + y, 0) / stepDays.length, best: Math.max(...stepDays), days: stepDays.length } : null;
+    return { label, days: inPeriod.length, atLeast: gapDays > 0, gapDays, guessed, rows, steps };
+  }
+  function statsNote(st) {
+    const out = [];
+    if (st.gapDays > 0) out.push(t(st.gapDays === 1 ? "stats_note_gap_one" : "stats_note_gap_many", { n: st.gapDays }));
+    if (st.guessed > 0) out.push(t(st.guessed === 1 ? "stats_note_guess_one" : "stats_note_guess_many", { n: st.guessed }));
+    return out.join(" ");
+  }
+  function statsRowText(r, atLeast) {
+    return (atLeast ? t("days_at_least_sp") : "") + fmtSecs(r.s) + " - " + fmtDist(r.m);
+  }
+  function statsDetail(r) {
+    const out = [t("stats_trips", { n: fmtInt(r.trips) })];
+    if (r.meanKmh != null) out.push(t("stats_mean", { v: Math.round(r.meanKmh) }));
+    const sp = [];
+    if (r.typical != null) sp.push(t("stats_typical", { v: Math.round(r.typical) }));
+    if (r.fast != null) sp.push(t("stats_fast", { v: Math.round(r.fast) }));
+    if (r.slow != null) sp.push(t("stats_slow", { v: Math.round(r.slow) }));
+    return out.join(" - ") + (sp.length ? "\n" + sp.join(" - ") : "");
+  }
+  function stepsText(steps) {
+    return steps ? t("stats_steps", { mean: fmtInt(steps.mean), best: fmtInt(steps.best) }) : "";
+  }
+  function readParking(env) {
+    if (!env || typeof env !== "object" || !PARKING_KINDS.includes(env.kind) || env.v !== 1) return null;
+    if (!isNum(env.at) || !isNum(env.lat) || !isNum(env.lon)) return null;
+    if (Math.abs(env.lat) > 90 || Math.abs(env.lon) > 180) return null;
+    return { at: env.at, lat: env.lat, lon: env.lon, accM: isNum(env.accM) ? env.accM : 0, manual: env.manual === true };
+  }
+  function parkingDistanceM(parking, pos) {
+    if (!parking || !pos || !isNum(pos.lat) || !isNum(pos.lon)) return null;
+    return distM({ lat: parking.lat, lon: parking.lon }, { lat: pos.lat, lon: pos.lon });
+  }
+  function parkingPopup(parking, pos, clock) {
+    const d = parkingDistanceM(parking, pos);
+    return d == null ? t("parking_popup_nodist", { at: clock(parking.at) }) : t("parking_popup", { at: clock(parking.at), dist: fmtDist(d) });
+  }
+
+  // src/gpx.mjs
+  var GPX_CREATOR = "HopMap Viewer";
+  var isNum2 = (x) => typeof x === "number" && Number.isFinite(x);
+  function xmlEscape(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
+  }
+  function pointsBetween(pts, from, to) {
+    return pts.filter((p) => isNum2(p.t) && p.t > 0 && (from == null || p.t >= from) && (to == null || p.t <= to));
+  }
+  function crossesFlagged(a, b, flagged) {
+    for (const g of flagged) if (a.t <= g.end && b.t >= g.start) return true;
+    return false;
+  }
+  function segmentsOf(pts, flaggedGaps = []) {
+    if (!pts.length) return [];
+    const cuts = findGaps(pts);
+    const have = new Set(cuts.map((g) => g.i));
+    if (flaggedGaps.length) {
+      for (let i = 1; i < pts.length; i++) if (!have.has(i) && crossesFlagged(pts[i - 1], pts[i], flaggedGaps)) cuts.push({ i });
+    }
+    return splitAtGaps(pts, cuts).filter((s) => s.length);
+  }
+  function eleOf(p) {
+    const c = p && p.f && p.f.geometry && p.f.geometry.coordinates;
+    return Array.isArray(c) && isNum2(c[2]) ? c[2] : null;
+  }
+  var r6 = (x) => (Math.round(x * 1e6) / 1e6).toFixed(6).replace(/0+$/, "").replace(/\.$/, ".0");
+  var utc = (ms) => new Date(ms).toISOString().slice(0, 19) + "Z";
+  function buildGpx(tracks) {
+    const out = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      `<gpx version="1.1" creator="${xmlEscape(GPX_CREATOR)}" xmlns="http://www.topografix.com/GPX/1/1">`
+    ];
+    for (const tr of tracks) {
+      const segs = (tr.segments || []).filter((s) => s.length);
+      if (!segs.length) continue;
+      out.push("  <trk>", `    <name>${xmlEscape(tr.name)}</name>`);
+      for (const seg of segs) {
+        out.push("    <trkseg>");
+        for (const p of seg) {
+          const ele = eleOf(p);
+          out.push(`      <trkpt lat="${r6(p.lat)}" lon="${r6(p.lon)}">` + (ele != null ? `<ele>${Math.round(ele * 10) / 10}</ele>` : "") + `<time>${utc(p.t)}</time></trkpt>`);
+        }
+        out.push("    </trkseg>");
+      }
+      out.push("  </trk>");
+    }
+    out.push("</gpx>");
+    return out.join("\n") + "\n";
+  }
+  function tripName(trip, offMin) {
+    return `${modeLabel(effectiveMode(trip))} ${dateTz(trip.start, offMin)} ${clockTz(trip.start, offMin)}`;
+  }
+  function tripTrack(trip, pts, offMin) {
+    const inside = pointsBetween(pts, trip.start, trip.end);
+    const segments = segmentsOf(inside, Array.isArray(trip.gaps) ? trip.gaps.filter((g) => g && isNum2(g.start) && isNum2(g.end)) : []);
+    return segments.length ? { name: tripName(trip, offMin), segments } : null;
+  }
+  function dayTracks(day, pts) {
+    const off = tzOf(day);
+    return (Array.isArray(day.trips) ? day.trips : []).filter((t2) => t2 && isNum2(t2.start) && isNum2(t2.end) && !isGapOnly(t2)).sort((a, b) => a.start - b.start).map((t2) => tripTrack(t2, pts, off)).filter(Boolean);
+  }
+  function rangeTrack(pts, from, to, offMin) {
+    const inside = pointsBetween(pts, from, to);
+    const segments = segmentsOf(inside);
+    if (!segments.length) return null;
+    const t0 = inside[0].t;
+    return { name: `Trace ${dateTz(t0, offMin)} ${clockTz(t0, offMin)}`, segments };
+  }
+  function tripFileName(trip, offMin) {
+    return `hopmap-${modeLabel(effectiveMode(trip)).toLowerCase().replace(/\s+/g, "-")}-${dateTz(trip.start, offMin)}-${clockTz(trip.start, offMin).replace(":", "")}.gpx`;
+  }
+  var dayFileName = (day) => `hopmap-${day.date}.gpx`;
+  function rangeFileName(offMin, t2) {
+    return `hopmap-trace-${dateTz(t2, offMin)}-${clockTz(t2, offMin).replace(":", "")}.gpx`;
+  }
+
+  // src/days-view.mjs
+  function h(tag, props = {}, ...kids) {
+    const e = document.createElement(tag);
+    for (const [k, v] of Object.entries(props)) {
+      if (v == null || v === false) continue;
+      if (k === "class") e.className = v;
+      else if (k === "onclick") e.onclick = v;
+      else e.setAttribute(k, v === true ? "" : String(v));
+    }
+    for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
+    return e;
+  }
+  function plainLine(text) {
+    return h("p", { class: "days-plain", role: "status" }, text);
+  }
+  function rowButton(cls, kids, onclick, expanded) {
+    return h("button", { class: "day-row " + cls, type: "button", onclick, "aria-expanded": expanded == null ? null : String(expanded) }, kids);
+  }
+  function createDaysView({ el, model, actions }) {
+    const state = { screen: "list", date: null, open: null, speeds: false };
+    const nextOffset = (day, daysMap) => {
+      const d = new Date(Date.UTC(+day.date.slice(0, 4), +day.date.slice(5, 7) - 1, +day.date.slice(8, 10)) + 864e5).toISOString().slice(0, 10);
+      const n = daysMap.get(d);
+      return n ? n.tz_offset_min : void 0;
+    };
+    function noSummaries(m) {
+      const box = h("div", { class: "card" });
+      if (!m.days) {
+        box.append(h("p", {}, t("days_no_phone")));
+        return box;
+      }
+      box.append(plainLine(noDaysLine()));
+      box.append(h("p", { class: "hint" }, t("days_none_hint")));
+      if (m.hasTrace) box.append(h("button", { class: "toggle", type: "button", onclick: () => actions.exportRange() }, "\u2B07 " + t("days_export_range")));
+      return box;
+    }
+    function renderList(m) {
+      const st = statsFor(m.days, "all", m.today);
+      const wrap = h("div");
+      wrap.append(h("h2", { class: "days-title" }, t("days_back"), st ? h("span", { class: "hint days-period" }, st.label.toLowerCase()) : null));
+      const rows = dayRows(m.days, m.today);
+      if (!rows.length) {
+        wrap.append(h("p", { class: "hint" }, t("days_empty")));
+        return wrap;
+      }
+      const list = h("div", { class: "day-list" });
+      for (const r of rows) {
+        list.append(rowButton("", [h("b", {}, r.name), h("span", {}, r.text)], () => {
+          state.screen = "day";
+          state.date = r.date;
+          state.open = null;
+          state.speeds = false;
+          render();
+        }));
+      }
+      wrap.append(list);
+      return wrap;
+    }
+    function renderDay(m) {
+      const day = m.days.get(state.date);
+      if (!day) {
+        state.screen = "list";
+        return renderList(m);
+      }
+      const dates = [...m.days.keys()].sort();
+      const i = dates.indexOf(state.date);
+      const go = (d) => {
+        state.date = d;
+        state.open = null;
+        state.speeds = false;
+        render();
+      };
+      const wrap = h("div");
+      const rng = dayRange(day, nextOffset(day, m.days));
+      wrap.append(h(
+        "div",
+        { class: "days-nav" },
+        h("button", { class: "mini", type: "button", onclick: () => {
+          state.screen = "list";
+          render();
+        } }, "\u25C0 " + t("days_back")),
+        h("button", { class: "mini", type: "button", disabled: i <= 0 ? "" : null, "aria-label": t("days_prev"), onclick: () => go(dates[i - 1]) }, "\u25C0"),
+        h("b", { class: "days-date" }, dayRows(/* @__PURE__ */ new Map([[day.date, day]]), m.today)[0].name + (daysBetween(day.date, m.today) > 1 ? "" : " (" + day.date + ")")),
+        h("button", { class: "mini", type: "button", disabled: i >= dates.length - 1 ? "" : null, "aria-label": t("days_next"), onclick: () => go(dates[i + 1]) }, "\u25B6")
+      ));
+      if (day.atLeast === true) wrap.append(h("p", { class: "hint" }, t("days_gap_day")));
+      wrap.append(h(
+        "div",
+        { class: "days-actions" },
+        h("button", { class: "mini", type: "button", onclick: () => actions.showRange(rng.from, rng.to) }, t("days_show_on_map")),
+        h("button", { class: "mini", type: "button", onclick: () => actions.exportDay(day) }, t("days_export_gpx"))
+      ));
+      const rows = dayTimeline(day);
+      if (!rows.length) wrap.append(h("p", { class: "hint" }, t("days_day_empty")));
+      const list = h("div", { class: "day-list" });
+      for (const r of rows) {
+        if (r.kind === "trip") {
+          const open = state.open === r.key;
+          list.append(rowButton("trip", [h("b", {}, r.label), h("span", {}, r.when + " - " + r.detail)], () => {
+            state.open = open ? null : r.key;
+            state.speeds = false;
+            render();
+          }, open));
+          if (open) list.append(renderTripCard(day, r.trip));
+        } else {
+          const cls = r.kind === "gap" ? "gap" : "stay";
+          list.append(rowButton(cls, r.kind === "gap" ? [h("span", {}, r.text)] : [h("b", {}, r.label), h("span", {}, r.when)], () => actions.showRange(r.start, r.end)));
+        }
+      }
+      wrap.append(list);
+      return wrap;
+    }
+    function renderTripCard(day, trip) {
+      const c = tripCard(trip, day.tz_offset_min || 0);
+      const card = h("div", { class: "card trip-card" });
+      card.append(h("h3", {}, c.title));
+      card.append(h(
+        "button",
+        { class: "linklike", type: "button", "aria-expanded": String(state.speeds), onclick: () => {
+          state.speeds = !state.speeds;
+          render();
+        } },
+        c.numbers + (c.steps ? " - " + c.steps : "")
+      ));
+      if (state.speeds && c.speeds) card.append(h("p", { class: "hint" }, c.speeds));
+      card.append(h("p", { class: "hint" }, c.origin));
+      if (c.partial) card.append(h("p", { class: "hint" }, t("days_gap_trip")));
+      card.append(h(
+        "div",
+        { class: "days-actions" },
+        h("button", { class: "mini", type: "button", onclick: () => actions.showRange(trip.start, trip.end) }, t("days_show_on_map")),
+        h("button", { class: "mini", type: "button", onclick: () => actions.exportTrip(day, trip) }, t("days_export_gpx"))
+      ));
+      return card;
+    }
+    function render() {
+      const m = model();
+      el.textContent = "";
+      if (!m.days || m.noFiles) {
+        el.append(h("h2", { class: "days-title" }, t("days_back")), noSummaries(m));
+        return;
+      }
+      if (!m.days.size) {
+        el.append(h("h2", { class: "days-title" }, t("days_back")), h("p", { class: "hint" }, t("days_empty")));
+        return;
+      }
+      el.append(state.screen === "day" ? renderDay(m) : renderList(m));
+    }
+    return { render };
+  }
+  function createStatsView({ el, model }) {
+    const state = { period: "all", open: null };
+    function render() {
+      const m = model();
+      el.textContent = "";
+      el.append(h("h2", { class: "days-title" }, t("stats_title")));
+      if (!m.days) {
+        el.append(h("p", { class: "hint" }, t("stats_no_phone")));
+        return;
+      }
+      if (m.noFiles) {
+        el.append(h("div", { class: "card" }, plainLine(noDaysLine())));
+        return;
+      }
+      const sel = h("div", { class: "stats-sel", role: "group", "aria-label": "Period" });
+      for (const [k, label] of [["week", t("stats_week")], ["month", t("stats_month")], ["all", t("stats_all")]]) {
+        sel.append(h("button", { class: "chip" + (state.period === k ? " on" : ""), type: "button", "aria-pressed": String(state.period === k), onclick: () => {
+          state.period = k;
+          state.open = null;
+          render();
+        } }, label));
+      }
+      el.append(sel);
+      const st = statsFor(m.days, state.period, m.today);
+      if (!st || !st.rows.length && !st.steps) {
+        el.append(h("p", { class: "hint" }, t("stats_empty")));
+        return;
+      }
+      el.append(h("p", { class: "stats-period" }, st.label));
+      const note = statsNote(st);
+      if (note) el.append(h("p", { class: "hint" }, note));
+      const list = h("div", { class: "day-list" });
+      for (const r of st.rows) {
+        const open = state.open === r.key;
+        const bar = h("i", { class: "stats-bar", style: `width:${Math.max(2, Math.round(r.share * 100))}%` });
+        list.append(rowButton(
+          "stat",
+          [h("b", {}, r.label), h("span", {}, statsRowText(r, st.atLeast)), h("span", { class: "stats-bar-box", "aria-hidden": "true" }, bar)],
+          () => {
+            state.open = open ? null : r.key;
+            render();
+          },
+          open
+        ));
+        if (open) list.append(h("p", { class: "hint stats-detail" }, statsDetail(r)));
+      }
+      if (st.steps) list.append(h("div", { class: "day-row stat static" }, h("b", {}, t("stats_steps_label")), h("span", {}, stepsText(st.steps))));
+      el.append(list);
+    }
+    return { render };
   }
 
   // src/trace-merge.mjs
@@ -663,8 +1422,8 @@
     if (!Number.isFinite(lastUpdateMs)) return "";
     const age = nowMs - lastUpdateMs;
     if (age <= staleLimitMs({ hasBaseId, fromDelta, declaredIntervalMs })) return "";
-    const h = Math.round(age / 36e5);
-    return ` \u26A0 last update from the phone ${h} h ago (the phone only uploads when it has something new, so it may simply be idle or offline)`;
+    const h2 = Math.round(age / 36e5);
+    return ` \u26A0 last update from the phone ${h2} h ago (the phone only uploads when it has something new, so it may simply be idle or offline)`;
   }
 
   // src/trace-render.mjs
@@ -681,8 +1440,8 @@
       px = -px;
       py = -py;
     }
-    const h = 0.28 * len;
-    const c = [(a[0] + b[0]) / 2 + py * h, (a[1] + b[1]) / 2 + px * h / k];
+    const h2 = 0.28 * len;
+    const c = [(a[0] + b[0]) / 2 + py * h2, (a[1] + b[1]) / 2 + px * h2 / k];
     const out = [];
     for (let i = 0; i <= n; i++) {
       const t2 = i / n, u = 1 - t2;
@@ -854,78 +1613,6 @@
     return out;
   }
 
-  // src/i18n/en.mjs
-  var en_default = {
-    "pair.err.expired": "The QR code expired before the phone answered. On the phone, open HopMap \u2192 Settings \u2192 \u201CPair a desktop app\u2026\u201D, check that it is signed in to the same Murena account, then try again.",
-    "pair.err.unreadable": "Pairing failed: unreadable answer from the phone. Try again.",
-    "pair.err.sealTimeout": "The phone did not publish the trace for this desktop within {minutes} minutes. On the phone, tap \u201CMatches\u201D when both codes are equal, and check that it is online. Then try again.",
-    "pair.err.clockAhead": "This computer's clock is about {minutes} min ahead of the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
-    "unpair.autoForgotten": "This phone unpaired this desktop; its data was removed. Pair again with the link button (\u{1F517}).",
-    "unpair.unconfirmed": "The viewer copy of this phone could not be found on the server. If the phone unpaired this desktop, it will be removed here at the next refresh; otherwise check the connection.",
-    "pair.err.clockBehind": "This computer's clock is about {minutes} min behind the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
-    "pair.countdown": "This code expires in {time}",
-    // V-F7: watch request (hopmap docs/WATCH-REQUEST.md, STATUS-REPORT.md section 5). PROPOSAL wording, owner decision q3 pending.
-    "watch_sent": "Request sent at {at}; the phone checks at the latest every {every}.",
-    "watch_answered": "Answered at {at}.",
-    "watch_no_answer": "No answer after {minutes} min. The phone may be asleep, offline or running an older version.",
-    "watch_refused": "This phone refuses watch requests (setting on the phone).",
-    "watch_rate_limited": "The phone limits how long it can be watched; try again later.",
-    // Viewer-only keys (not in the shared doc)
-    "watch_button": "Request position now",
-    "watch_button_stop": "Stop requesting",
-    "watch_button_hint": "Asks the phone for frequent updates for about 10 minutes (renewed while this window stays open). Nothing is sent in clear; the first answer can take a few minutes.",
-    "watch_slow": "Asked the phone for frequent updates; the first answer can take a few minutes.",
-    "watch_until": "Frequent updates until {until}.",
-    "watch_expired": "The request ended; the phone is back to its normal schedule.",
-    "watch_stopped": "Request withdrawn.",
-    "watch_too_soon": "Wait a minute before asking again.",
-    "watch_write_failed": "Could not send the request. Check the connection and try again.",
-    "watch_fix_title": "Position asked from the phone",
-    "watch_fix_popup": "At {at}{acc}.",
-    // V-F9: status sentences (hopmap docs/STATUS-REPORT.md section 5). PROPOSAL wording, owner decision q3 pending.
-    "status_still": "Probably here: still since {since}. Checked {at}, next news expected by {next}.",
-    "status_night_quiet": "Probably here: night mode, still since {since}. Checked {at}, next news expected by {next}.",
-    "status_moving": "Moving, updated {ago} ago.",
-    "status_overdue": "No news since {at} (expected every {every}). Last known: {laststate}. It may be in a tunnel or without network. Do not assume this is the current position.",
-    "status_overdue_still": "No news since {at} (expected every {every}). Last known: still at this place since {since}.",
-    "status_location_off": "Location is switched off on this phone since {since}.",
-    "status_permission_missing": "HopMap has no location permission on this phone since {since}.",
-    "status_recording_disabled": "Recording is switched off on this phone since {since}.",
-    "status_battery_saver": "Battery saver is on since {since}: updates may be late.",
-    "status_no_network": "The phone had no network from {since}; positions are kept on the phone and sent when it reconnects.",
-    "status_last_gasp_battery_low": "Last message at {at}: battery low (about {pct} %). The phone may have switched off.",
-    "status_last_gasp_battery_low_nopct": "Last message at {at}: battery low. The phone may have switched off.",
-    "status_last_gasp_shutdown": "Last message at {at}: the phone was shutting down.",
-    "status_last_gasp_location_off": "Last message at {at}: location was switched off.",
-    "status_last_gasp_permission_revoked": "Last message at {at}: the location permission was revoked.",
-    "status_unknown_old_phone": "Last seen {at}. (This phone does not announce its status.)",
-    // Viewer-only keys (not in the shared doc): the "last known" state words and the dimmed marker
-    "status_state_still": "still",
-    "status_state_walking": "walking",
-    "status_state_vehicle": "in a vehicle",
-    "status_state_moving": "moving",
-    "status_not_current": "Last known position (not necessarily current)"
-  };
-
-  // src/i18n/index.mjs
-  var catalogues = { en: en_default };
-  var current = "en";
-  function pickLocale(requested) {
-    for (const tag of [].concat(requested || [])) {
-      const lang = String(tag).toLowerCase().split("-")[0];
-      if (catalogues[lang]) return lang;
-    }
-    return "en";
-  }
-  function setLocale(lang) {
-    current = catalogues[lang] ? lang : "en";
-    return current;
-  }
-  function t(key, params) {
-    const msg = (catalogues[current] && catalogues[current][key]) ?? en_default[key] ?? key;
-    return String(msg).replace(/\{(\w+)\}/g, (m, name) => params && name in params ? String(params[name]) : m);
-  }
-
   // src/unpair.mjs
   async function isCertainlyUnpaired({ storeListed, sealedListed, probe }) {
     if (!storeListed || sealedListed) return false;
@@ -958,6 +1645,12 @@
   var traceLayer = null;
   var sealedSets = null;
   var sealedMeta = null;
+  var daysCache = {};
+  var parkingCache = {};
+  var daysState = { dir: null, reads: /* @__PURE__ */ new Map(), noFiles: true, map: /* @__PURE__ */ new Map(), parking: null, phonePos: null };
+  var parkingMarker = null;
+  var daysView = null;
+  var statsView = null;
   var sealedCache = {};
   var paired = null;
   var pairings = [];
@@ -1175,6 +1868,7 @@
         clearTrace();
         sealedSets = null;
         sealedMeta = null;
+        clearDays();
         setDevTitle("\u{1F438} " + deviceTitle(storePath));
       }
       setStatus(`${storePath} is a phone this desktop is not paired with. Use \u201CPair another phone\u201D (\u{1F517}) to add it.`, "err");
@@ -1215,6 +1909,7 @@
     setDevTitle("\u{1F438} " + deviceTitle(storePath));
     setStatus(`Trace ${sealedSets.filtered.length} pt(s) / ${sealedSets.noRaw ? "raw stays on the phone" : "raw " + sealedSets.raw.length + " pt(s)"} \u2014 ${snapshotText(entry, file, !!statusOf(storePath))}`, "ok");
     renderStatusBox();
+    await loadDays(storePath, storeNode, pr.passphrase);
   }
   var hiddenDevices = /* @__PURE__ */ new Set();
   var deviceInfo = /* @__PURE__ */ new Map();
@@ -1407,8 +2102,8 @@
     <circle cx="-7" cy="-6" r="5" fill="${f}" stroke="${st}" stroke-width="2"/><circle cx="7" cy="-6" r="5" fill="${f}" stroke="${st}" stroke-width="2"/>
     ${eye(-7, -7, 2, 1)}${eye(7, -7, 2, 1)}`;
   }
-  function frogSvg(style, w = 36, h = 32) {
-    return `<svg width="${w}" height="${h}" viewBox="-18 -14 36 32" aria-hidden="true">${frogShapes(style.kind, style.fill, style.stroke)}</svg>`;
+  function frogSvg(style, w = 36, h2 = 32) {
+    return `<svg width="${w}" height="${h2}" viewBox="-18 -14 36 32" aria-hidden="true">${frogShapes(style.kind, style.fill, style.stroke)}</svg>`;
   }
   function frogIcon(style = DEVICE_STYLES[0]) {
     return L.divIcon({ className: "frog-icon", html: frogSvg(style), iconSize: [36, 32], iconAnchor: [18, 24], popupAnchor: [0, -22] });
@@ -1572,8 +2267,8 @@
   function fmtTs(ts) {
     const d = new Date(ts);
     if (isNaN(d)) return "invalid time";
-    const utc = d.toISOString().slice(0, 19).replace("T", " ") + " UTC";
-    return d.toLocaleString(void 0, { hour12: false }) + "  (" + utc + ")";
+    const utc2 = d.toISOString().slice(0, 19).replace("T", " ") + " UTC";
+    return d.toLocaleString(void 0, { hour12: false }) + "  (" + utc2 + ")";
   }
   function seenHtml(p) {
     return "last seen " + fmtTs(p.dts || p.ts) + (p.fix ? "<br>position measured " + fmtTs(p.fix) : "");
@@ -2114,9 +2809,9 @@ ${rBlocks.join(",\n")}
   async function renderImportHistory() {
     const host = $("importHistory"), sec = $("historySection");
     if (!host || !sec || !window.electronStore) return;
-    const h = await window.electronStore.historyList();
-    sec.hidden = !h.length;
-    host.innerHTML = h.length ? h.map((p) => `<button class="hist-item" data-path="${escHtml(p)}" title="${escHtml(p)}">${escHtml(p)}</button>`).join("") : '<p class="hint">none yet</p>';
+    const h2 = await window.electronStore.historyList();
+    sec.hidden = !h2.length;
+    host.innerHTML = h2.length ? h2.map((p) => `<button class="hist-item" data-path="${escHtml(p)}" title="${escHtml(p)}">${escHtml(p)}</button>`).join("") : '<p class="hint">none yet</p>';
     host.querySelectorAll(".hist-item").forEach((b) => {
       b.onclick = async () => {
         const r = await window.electronStore.readImport(b.dataset.path);
@@ -2171,6 +2866,9 @@ ${rBlocks.join(",\n")}
       clearTrace();
       clearOverlays();
       appMode = mode;
+      syncParking();
+      daysView?.render();
+      statsView?.render();
       ti.classList.toggle("on", mode === "import");
       tm.classList.toggle("on", mode === "murena");
       vi.hidden = mode !== "import";
@@ -2554,6 +3252,13 @@ ${rBlocks.join(",\n")}
   function showView(v) {
     const mapWrap = $("mapWrap"), rv = $("reportView"), pv = $("phasesView"), cv = $("compareView");
     const bMap = $("viewMap"), bAna = $("viewAnalysis"), bPh = $("viewPhases");
+    const dv = $("daysView"), sv = $("statsView");
+    if (dv) dv.hidden = v !== "days";
+    if (sv) sv.hidden = v !== "stats";
+    $("viewDays") && $("viewDays").classList.toggle("on", v === "days");
+    $("viewStats") && $("viewStats").classList.toggle("on", v === "stats");
+    if (v === "days") daysView?.render();
+    if (v === "stats") statsView?.render();
     if (!mapWrap || !rv || !cv) return;
     mapWrap.hidden = v !== "map";
     rv.hidden = v !== "analysis";
@@ -2568,6 +3273,8 @@ ${rBlocks.join(",\n")}
     $("viewMap") && ($("viewMap").onclick = () => showView("map"));
     $("viewAnalysis") && ($("viewAnalysis").onclick = () => showView("analysis"));
     $("viewPhases") && ($("viewPhases").onclick = () => showView("phases"));
+    $("viewDays") && ($("viewDays").onclick = () => showView("days"));
+    $("viewStats") && ($("viewStats").onclick = () => showView("stats"));
   }
   var kv = (k, v) => `<div><b>${escHtml(k)}</b></div><div>${escHtml(String(v))}</div>`;
   function renderAnalysis(name) {
@@ -2833,8 +3540,8 @@ ${rBlocks.join(",\n")}
     if (b) b.hidden = !(activeStore && pairingFor(activeStore));
   }
   function updatePairHint() {
-    const h = $("pairHint");
-    if (h) h.hidden = !!paired;
+    const h2 = $("pairHint");
+    if (h2) h2.hidden = !!paired;
     updateEmptyState();
     updateDeviceButtons();
     renderDeviceList();
@@ -3209,6 +3916,7 @@ ${rBlocks.join(",\n")}
     map.setView(c, z, { animate: false });
   }
   $("downloadGeojson").onclick = downloadGeojson;
+  $("exportGpxRange").onclick = () => exportRange();
   function toggleDock(cls) {
     document.body.classList.toggle(cls);
     setTimeout(() => map.invalidateSize(), 60);
@@ -3260,6 +3968,7 @@ ${rBlocks.join(",\n")}
     clearTrace();
     sealedSets = null;
     sealedMeta = null;
+    clearDays();
     activeStore = paired ? dirOf(paired.sealedPath) : null;
     updatePairHint();
     updateForgetBtn();
@@ -3287,6 +3996,7 @@ ${rBlocks.join(",\n")}
     sealedSets = null;
     sealedMeta = null;
     activeStore = null;
+    clearDays();
     for (const k of Object.keys(sealedCache)) delete sealedCache[k];
     if (appMode === "murena") clearTrace();
     $("davDisconnectBtn").hidden = true;
@@ -3505,5 +4215,158 @@ ${rBlocks.join(",\n")}
       watchDelete(watch.dir, true);
     }
   });
+  function clearDays() {
+    daysState.dir = null;
+    daysState.reads.clear();
+    daysState.map = /* @__PURE__ */ new Map();
+    daysState.noFiles = true;
+    daysState.parking = null;
+    daysState.phonePos = null;
+    syncParking();
+    daysView?.render();
+    statsView?.render();
+  }
+  function latestPosition(features) {
+    let best = null, bestT = -Infinity, any = null, anyT = -Infinity;
+    for (const f of features || []) {
+      const c = f && f.geometry && f.geometry.coordinates;
+      if (!c || !Number.isFinite(c[0]) || !Number.isFinite(c[1])) continue;
+      const raw = f.properties && f.properties.timestamp;
+      const tt = typeof raw === "number" ? raw : Date.parse(raw || "");
+      if (!Number.isFinite(tt)) continue;
+      const p = { lat: c[1], lon: c[0], f };
+      if (tt > anyT) {
+        anyT = tt;
+        any = p;
+      }
+      if (isDefinitive(p) && tt > bestT) {
+        bestT = tt;
+        best = p;
+      }
+    }
+    const r = best || any;
+    return r ? { lat: r.lat, lon: r.lon } : null;
+  }
+  async function loadDays(storePath, storeNode, passphrase) {
+    if (daysState.dir !== storePath) {
+      daysState.reads.clear();
+      daysState.map = /* @__PURE__ */ new Map();
+      daysState.parking = null;
+      daysState.dir = storePath;
+    }
+    try {
+      daysState.phonePos = latestPosition(sealedSets && sealedSets.filtered);
+      const files = dayFilesFor(storeNode);
+      const live = new Set(files.map((f) => f.path));
+      for (const k of [...daysState.reads.keys()]) if (!live.has(k)) {
+        daysState.reads.delete(k);
+        delete daysCache[k];
+      }
+      for (const f of files) {
+        const c = daysCache[f.path];
+        if (c && c.mtime === f.mtime && c.passphrase === passphrase) continue;
+        try {
+          const read = readMonth(await unsealKeystore(await fetchFile(f.path), passphrase));
+          daysCache[f.path] = { mtime: f.mtime, passphrase, read };
+          if (read) daysState.reads.set(f.path, keepNewer(daysState.reads.get(f.path), read));
+          else daysState.reads.delete(f.path);
+        } catch (e) {
+          if (!/HTTP|fetch|network/i.test(e.message)) {
+            daysCache[f.path] = { mtime: f.mtime, passphrase, read: null };
+            daysState.reads.delete(f.path);
+          }
+        }
+      }
+      daysState.noFiles = files.length === 0;
+      daysState.map = mergeDays([...daysState.reads.values()]);
+      const pf = parkingFileFor(storeNode);
+      if (!pf) daysState.parking = null;
+      else {
+        const c = parkingCache[pf.path];
+        if (c && c.mtime === pf.mtime && c.passphrase === passphrase) daysState.parking = c.rec;
+        else {
+          try {
+            const rec = readParking(await unsealKeystore(await fetchFile(pf.path), passphrase));
+            parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec };
+            daysState.parking = rec;
+          } catch (e) {
+            if (!/HTTP|fetch|network/i.test(e.message)) {
+              parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec: null };
+              daysState.parking = null;
+            }
+          }
+        }
+      }
+    } catch (e) {
+    }
+    if (activeStore === storePath) {
+      syncParking();
+      daysView?.render();
+      statsView?.render();
+    }
+  }
+  function syncParking() {
+    const rec = appMode === "murena" && activeStore && daysState.dir === activeStore ? daysState.parking : null;
+    if (parkingMarker) {
+      map.removeLayer(parkingMarker);
+      parkingMarker = null;
+    }
+    if (!rec) return;
+    const icon = L.divIcon({ className: "parking-icon", html: '<span aria-hidden="true">P</span>', iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] });
+    parkingMarker = L.marker([rec.lat, rec.lon], { icon, keyboard: false, alt: "Parking" }).addTo(map);
+    parkingMarker.bindPopup(() => parkingPopup(rec, daysState.phonePos, (ms) => fmtClock(ms)));
+  }
+  function daysModel() {
+    const ok = appMode === "murena" && activeStore && daysState.dir === activeStore;
+    let latest = "", off = 0;
+    if (ok) {
+      for (const [d, v] of daysState.map) if (d > latest) {
+        latest = d;
+        off = v.tz_offset_min || 0;
+      }
+    }
+    return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
+  }
+  function exportPoints() {
+    const feats = lastSets ? lastSets.filtered : filteredPtsArr.map((p) => p.f);
+    return drawnPoints(toPtsLocal(feats), showAllPts);
+  }
+  function downloadText(name, text) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text], { type: "application/gpx+xml" }));
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+  var localOffsetMin = (ms) => -new Date(ms).getTimezoneOffset();
+  function exportDone(name, tracks, nothing) {
+    if (!tracks.length) {
+      setStatus(nothing, "err");
+      return;
+    }
+    downloadText(name, buildGpx(tracks));
+    const parts = tracks.reduce((n, t2) => n + t2.segments.length, 0);
+    setStatus(t("gpx_done", { name, tracks: tracks.length }) + (parts > tracks.length ? t("gpx_parts", { parts }) : "") + t("gpx_local"), "ok");
+  }
+  function exportDay(day) {
+    exportDone(dayFileName(day), dayTracks(day, exportPoints()), t("gpx_none_day"));
+  }
+  function exportTrip(day, trip) {
+    const tr = tripTrack(trip, exportPoints(), day.tz_offset_min || 0);
+    exportDone(tripFileName(trip, day.tz_offset_min || 0), tr ? [tr] : [], t("gpx_none_trip"));
+  }
+  function exportRange() {
+    const pts = exportPoints();
+    const inside = pointsBetween(pts, rangeFrom, rangeTo);
+    const off = inside.length ? localOffsetMin(inside[0].t) : 0;
+    const tr = rangeTrack(pts, rangeFrom, rangeTo, off);
+    exportDone(tr ? rangeFileName(off, inside[0].t) : "hopmap-trace.gpx", tr ? [tr] : [], t("gpx_none_range"));
+  }
+  function showRangeOnMap(from, to) {
+    showView("map");
+    setRange(from, to);
+  }
+  daysView = createDaysView({ el: $("daysView"), model: daysModel, actions: { showRange: showRangeOnMap, exportDay, exportTrip, exportRange } });
+  statsView = createStatsView({ el: $("statsView"), model: daysModel });
   boot();
 })();
