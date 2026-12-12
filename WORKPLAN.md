@@ -40,6 +40,8 @@ Plan (branch feat/viewer-days, 2026-12-12, viewer agent; contract hopmap/docs/DA
 - [x] V-D4 DONE (branch feat/viewer-days, 2026-12-12, unit + e2e tested; owner test in checklist.md).  (days/<yyyy-mm>.sealed, merge the 1 km/h histograms, needs q7) Stats screen from the daily summaries (week, month, whole recording period only, nothing older is kept by the phone; per activity time, distance, mean, median and 95th-percentile speed; steps), never the single maximum speed.
 - [x] V-D5 (nothing to build: the viewer shows mode_user and mode_guess read-only, the contract defines no write path). Activity correction in the viewer is read-only unless the contract defines a write path (decide in D0-1; the phone owns mode_user).
 - [x] V-D6 DONE (branch feat/viewer-days, 2026-12-12, unit + e2e tested; owner test in checklist.md).  Tolerate old phones without day summaries (the Days and Stats screens say so in one line).
+- [ ] V-D7. Waiting indicators on long tasks (owner request 2026-12-12; app plan D9): any action over about 0.4 s shows a simple spinner or line saying what is happening and disappears when done, with a plain error line on failure: opening a sealed copy (the first unseal after a new base can take about 30 s because of the key derivation: show "Opening the phone copy...", and progress per delta if many), pairing, loading a big trace, loading days and parking files, GPX export, refresh, request position (already has lease text), forget phone. No decorative animation. Inventory by measuring, then one shared helper and strings in the i18n catalog.
+
 ## 1. Finish the rename and the hand-over (blocking for daily use)
 
 - [x] **(user)** Rename the local folder `findme-viewer` → `hopmap-viewer`
