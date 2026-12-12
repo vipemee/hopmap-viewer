@@ -696,6 +696,23 @@
     "days_gap_day": 'This day has gaps: totals are "at least".',
     "days_gap_trip": 'There is a gap in the recording: the distance and the time are "at least". The export is cut at the gap.',
     "days_merged": "{n} trips of the same activity shown as one",
+    // V-U1: calendar of the Days tab
+    "cal_view_list": "List",
+    "cal_view_calendar": "Calendar",
+    "cal_prev_month": "Previous month",
+    "cal_next_month": "Next month",
+    "cal_grid": "Calendar of {month}, one dot per activity and day",
+    "cal_no_trip": "no trip",
+    "cal_not_recorded": "nothing recorded",
+    "cal_outside": "outside the recorded period",
+    "cal_size_1": "under 15 min",
+    "cal_size_2": "15 min to 1 h",
+    "cal_size_3": "1 to 3 h",
+    "cal_size_4": "over 3 h",
+    "cal_legend_size": "Dot size is the time spent:",
+    "cal_legend_ring": "A hollow ring is a recorded day without a trip. A day without a mark has nothing recorded.",
+    "cal_open_timeline": "Open the timeline",
+    "cal_card_hint": "Click the day again to open its timeline.",
     "days_day_empty": "Nothing recorded this day.",
     "days_back": "Days",
     "days_prev": "Previous day",
@@ -1246,13 +1263,114 @@
     return `hopmap-trace-${dateTz(t2, offMin)}-${clockTz(t2, offMin).replace(":", "")}.gpx`;
   }
 
+  // src/calendar.mjs
+  var BUCKETS = [[15 * 60, 8], [60 * 60, 12], [3 * 3600, 16], [Infinity, 20]];
+  var MIN_DOT_S = 60;
+  function bucketOf(seconds) {
+    if (!(typeof seconds === "number" && Number.isFinite(seconds)) || seconds < MIN_DOT_S) return 0;
+    for (let i = 0; i < BUCKETS.length; i++) if (seconds < BUCKETS[i][0]) return i + 1;
+    return BUCKETS.length;
+  }
+  var dotSize = (bucket) => bucket >= 1 && bucket <= BUCKETS.length ? BUCKETS[bucket - 1][1] : 0;
+  var DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+  var MONTH_RE = /^(\d{4})-(\d{2})$/;
+  var two3 = (n) => String(n).padStart(2, "0");
+  var ymd = (ms) => {
+    const d = new Date(ms);
+    return d.getUTCFullYear() + "-" + two3(d.getUTCMonth() + 1) + "-" + two3(d.getUTCDate());
+  };
+  var msOf = (date) => {
+    const m = DATE_RE.exec(date);
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : NaN;
+  };
+  var addDays = (date, n) => ymd(msOf(date) + n * 864e5);
+  var monthOfDate = (date) => date.slice(0, 7);
+  function addMonths(ym, n) {
+    const m = MONTH_RE.exec(ym);
+    const idx = +m[1] * 12 + (+m[2] - 1) + n;
+    return Math.floor(idx / 12) + "-" + two3(idx % 12 + 1);
+  }
+  var MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  function monthTitle(ym) {
+    const m = MONTH_RE.exec(ym);
+    return m ? MONTH_NAMES[+m[2] - 1] + " " + m[1] : ym;
+  }
+  var WEEKDAYS2 = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  function monthRange(daysMap, today) {
+    const dates = [...daysMap.keys()].filter((d) => DATE_RE.test(d)).sort();
+    if (!dates.length) return null;
+    const last = today && DATE_RE.test(today) && today > dates[dates.length - 1] ? today : dates[dates.length - 1];
+    return { first: monthOfDate(dates[0]), last: monthOfDate(last) };
+  }
+  function defaultMonth(daysMap) {
+    const dates = [...daysMap.keys()].filter((d) => DATE_RE.test(d)).sort();
+    return dates.length ? monthOfDate(dates[dates.length - 1]) : null;
+  }
+  var dotText = (a) => a.title + " " + fmtSecs(a.s);
+  function cellFor(date, inMonth, daysMap, today, bounds) {
+    const day = daysMap.get(date);
+    const first = bounds ? bounds.first : null;
+    const last = bounds ? bounds.last : null;
+    const name = dayName(date, today);
+    const num2 = +date.slice(8, 10);
+    if (day) {
+      const dots = dayActivities(day).map((a) => ({ id: a.id, title: a.title, slot: a.slot, s: a.s, bucket: bucketOf(a.s), size: dotSize(bucketOf(a.s)), label: dotText(a) })).filter((d) => d.bucket > 0);
+      const label = name + (name === t("days_today") || name === t("days_yesterday") ? " (" + date + ")" : "") + ": " + (dots.length ? dots.map((d) => d.label).join(", ") : t("cal_no_trip"));
+      return { date, num: num2, inMonth, state: dots.length ? "recorded" : "empty", dots, label };
+    }
+    const outside = !!(first && last) && (date < first || date > last);
+    return { date, num: num2, inMonth, state: outside ? "outside" : "none", dots: [], label: name + ": " + t(outside ? "cal_outside" : "cal_not_recorded") };
+  }
+  function monthGrid(ym, daysMap, today) {
+    if (!MONTH_RE.test(ym)) return null;
+    const firstOfMonth = ym + "-01";
+    const dow = (new Date(msOf(firstOfMonth)).getUTCDay() + 6) % 7;
+    const dim = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate();
+    const dates = [...daysMap.keys()].filter((d2) => DATE_RE.test(d2)).sort();
+    const bounds = dates.length ? { first: dates[0], last: today && today > dates[dates.length - 1] ? today : dates[dates.length - 1] } : null;
+    const weeks = [];
+    let d = addDays(firstOfMonth, -dow);
+    const total = Math.ceil((dow + dim) / 7) * 7;
+    for (let i = 0; i < total; i += 7) {
+      const week = [];
+      for (let k = 0; k < 7; k++) {
+        week.push(cellFor(d, monthOfDate(d) === ym, daysMap, today, bounds));
+        d = addDays(d, 1);
+      }
+      weeks.push(week);
+    }
+    return { ym, title: monthTitle(ym), weekdays: WEEKDAYS2, weeks };
+  }
+  function moveFocus(grid, fromDate, step) {
+    const cells = grid.weeks.flat();
+    const ok = new Set(cells.filter((c) => c.state === "recorded" || c.state === "empty").map((c) => c.date));
+    const all = new Set(cells.map((c) => c.date));
+    let d = addDays(fromDate, step);
+    while (all.has(d)) {
+      if (ok.has(d)) return d;
+      d = addDays(d, step);
+    }
+    return null;
+  }
+  function entryFocus(grid, selected) {
+    const cells = grid.weeks.flat().filter((c) => c.inMonth && (c.state === "recorded" || c.state === "empty"));
+    if (selected && cells.some((c) => c.date === selected)) return selected;
+    return cells.length ? cells[cells.length - 1].date : null;
+  }
+  function legend() {
+    return {
+      families: FAMILIES.map((f) => ({ id: f.id, title: f.title, slot: f.slot })),
+      sizes: BUCKETS.map(([, size], i) => ({ size, text: t("cal_size_" + (i + 1)) }))
+    };
+  }
+
   // src/days-view.mjs
   function h(tag, props = {}, ...kids) {
     const e = document.createElement(tag);
     for (const [k, v] of Object.entries(props)) {
       if (v == null || v === false) continue;
       if (k === "class") e.className = v;
-      else if (k === "onclick") e.onclick = v;
+      else if (k.startsWith("on") && typeof v === "function") e[k] = v;
       else e.setAttribute(k, v === true ? "" : String(v));
     }
     for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
@@ -1273,7 +1391,7 @@
     return h("button", { class: "day-row " + cls, type: "button", onclick, "aria-expanded": expanded == null ? null : String(expanded) }, kids);
   }
   function createDaysView({ el, model, actions }) {
-    const state = { screen: "list", date: null, open: null, speeds: false };
+    const state = { screen: "list", date: null, open: null, speeds: false, view: "list", month: null, selected: null, refocus: null };
     const nextOffset = (day, daysMap) => {
       const d = new Date(Date.UTC(+day.date.slice(0, 4), +day.date.slice(5, 7) - 1, +day.date.slice(8, 10)) + 864e5).toISOString().slice(0, 10);
       const n = daysMap.get(d);
@@ -1299,6 +1417,18 @@
         wrap.append(h("p", { class: "hint" }, t("days_empty")));
         return wrap;
       }
+      const sw = h("div", { class: "stats-sel", role: "group", "aria-label": t("days_back") });
+      for (const [k, label] of [["list", t("cal_view_list")], ["calendar", t("cal_view_calendar")]]) {
+        sw.append(h("button", { class: "chip" + (state.view === k ? " on" : ""), type: "button", "aria-pressed": String(state.view === k), onclick: () => {
+          state.view = k;
+          render();
+        } }, label));
+      }
+      wrap.append(sw);
+      if (state.view === "calendar") {
+        wrap.append(renderCalendar(m));
+        return wrap;
+      }
       const list = h("div", { class: "day-list" });
       for (const r of rows) {
         list.append(rowButton("", [h("b", {}, r.name), h("span", {}, r.text), activityText(r.day)], () => {
@@ -1311,6 +1441,107 @@
       }
       wrap.append(list);
       return wrap;
+    }
+    function openDay(date) {
+      state.screen = "day";
+      state.date = date;
+      state.open = null;
+      state.speeds = false;
+      render();
+    }
+    function renderCalendar(m) {
+      const range = monthRange(m.days, m.today);
+      const box = h("div", { class: "cal" });
+      if (!range) return box;
+      if (!state.month || state.month < range.first || state.month > range.last) state.month = defaultMonth(m.days) || range.last;
+      const grid = monthGrid(state.month, m.days, m.today);
+      const shift = (n) => {
+        state.month = addMonths(state.month, n);
+        state.selected = null;
+        render();
+      };
+      box.append(h(
+        "div",
+        { class: "days-nav cal-nav" },
+        h("button", { class: "mini", type: "button", disabled: state.month <= range.first ? "" : null, "aria-label": t("cal_prev_month"), onclick: () => shift(-1) }, "\u25C0"),
+        h("b", { class: "days-date", role: "status", "aria-live": "polite" }, grid.title),
+        h("button", { class: "mini", type: "button", disabled: state.month >= range.last ? "" : null, "aria-label": t("cal_next_month"), onclick: () => shift(1) }, "\u25B6")
+      ));
+      const focusDate = entryFocus(grid, state.selected);
+      const table = h("table", { class: "cal-grid", role: "grid", "aria-label": t("cal_grid", { month: grid.title }) });
+      table.append(h("thead", {}, h("tr", {}, grid.weekdays.map((w) => h("th", { scope: "col" }, w)))));
+      const body = h("tbody");
+      for (const week of grid.weeks) {
+        const tr = h("tr");
+        for (const c of week) {
+          const kids = [h("span", { class: "cal-num", "aria-hidden": "true" }, String(c.num))];
+          if (c.state === "recorded") {
+            for (const d of c.dots) {
+              kids.push(h("span", {
+                class: "cal-dot",
+                "aria-hidden": "true",
+                title: d.label,
+                style: `grid-column:${d.slot % 3 + 1};grid-row:${Math.floor(d.slot / 3) + 1};width:${d.size}px;height:${d.size}px;background:var(--act-${d.id})`
+              }));
+            }
+          } else if (c.state === "empty") kids.push(h("span", { class: "cal-ring", "aria-hidden": "true", title: t("cal_no_trip") }));
+          const cls = "cal-cell " + c.state + (c.inMonth ? "" : " other-month") + (state.selected === c.date ? " selected" : "");
+          let cellEl;
+          if (c.state === "recorded" || c.state === "empty") {
+            cellEl = h("button", {
+              class: cls,
+              type: "button",
+              "data-date": c.date,
+              "aria-label": c.label,
+              "aria-pressed": String(state.selected === c.date),
+              tabindex: c.date === focusDate ? "0" : "-1",
+              onclick: () => {
+                if (state.selected === c.date) openDay(c.date);
+                else {
+                  state.selected = c.date;
+                  state.refocus = c.date;
+                  render();
+                }
+              },
+              onkeydown: (ev) => {
+                const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[ev.key];
+                if (!step) return;
+                ev.preventDefault();
+                const to = moveFocus(grid, c.date, step);
+                const target = to && table.querySelector('[data-date="' + to + '"]');
+                if (target) {
+                  table.querySelectorAll('.cal-cell[tabindex="0"]').forEach((x) => x.setAttribute("tabindex", "-1"));
+                  target.setAttribute("tabindex", "0");
+                  target.focus();
+                }
+              }
+            }, kids);
+          } else cellEl = h("div", { class: cls, "aria-label": c.label }, kids);
+          tr.append(h("td", { role: "gridcell" }, cellEl));
+        }
+        body.append(tr);
+      }
+      table.append(body);
+      box.append(table);
+      const sel = state.selected && m.days.get(state.selected);
+      if (sel) {
+        const r = dayRows(/* @__PURE__ */ new Map([[state.selected, sel]]), m.today)[0];
+        const card = h("div", { class: "card cal-card", role: "region", "aria-label": r.name });
+        card.append(h("h3", {}, r.name + " (" + state.selected + ")"), h("p", {}, r.text));
+        const acts = dayActivities(sel);
+        if (acts.length) card.append(h("p", { class: "day-acts" }, acts.map((a) => h("span", { class: "day-act" }, h("i", { class: "act-chip", style: "background:var(--act-" + a.id + ")", "aria-hidden": "true" }), a.title + " " + fmtSecs(a.s)))));
+        card.append(h("div", { class: "days-actions" }, h("button", { class: "mini", type: "button", onclick: () => openDay(state.selected) }, t("cal_open_timeline"))), h("p", { class: "hint" }, t("cal_card_hint")));
+        box.append(card);
+      }
+      const lg = legend();
+      box.append(h(
+        "div",
+        { class: "cal-legend" },
+        h("p", { class: "day-acts" }, lg.families.map((f) => h("span", { class: "day-act" }, h("i", { class: "act-chip", style: "background:var(--act-" + f.id + ")", "aria-hidden": "true" }), f.title))),
+        h("p", { class: "day-acts" }, h("span", {}, t("cal_legend_size")), lg.sizes.map((s) => h("span", { class: "day-act" }, h("i", { class: "cal-size", style: `width:${s.size}px;height:${s.size}px`, "aria-hidden": "true" }), s.text))),
+        h("p", { class: "hint" }, t("cal_legend_ring"))
+      ));
+      return box;
     }
     function renderDay(m) {
       const day = m.days.get(state.date);
@@ -1402,6 +1633,11 @@
         return;
       }
       el.append(state.screen === "day" ? renderDay(m) : renderList(m));
+      if (state.refocus) {
+        const b = el.querySelector('[data-date="' + state.refocus + '"]');
+        state.refocus = null;
+        if (b) b.focus();
+      }
     }
     return { render };
   }
@@ -1546,7 +1782,7 @@
     }
     return out;
   }
-  var BUCKETS = 6;
+  var BUCKETS2 = 6;
   function motionsOf(pts) {
     let prev = "unknown";
     return pts.map((p) => {
@@ -1603,7 +1839,7 @@
         weight: 3,
         dashArray: "2 7",
         lineCap: "round",
-        opacity: 0.3 + 0.7 * (b / (BUCKETS - 1)),
+        opacity: 0.3 + 0.7 * (b / (BUCKETS2 - 1)),
         interactive: false
       };
     }
@@ -1611,7 +1847,7 @@
       const buckets = /* @__PURE__ */ new Map();
       for (let k = 1; k < runPts.length; k++) {
         const i = idxOf.get(runPts[k]);
-        const age = Math.min(BUCKETS - 1, Math.floor((i - 1) / Math.max(1, n - 1) * BUCKETS));
+        const age = Math.min(BUCKETS2 - 1, Math.floor((i - 1) / Math.max(1, n - 1) * BUCKETS2));
         const key = (motions ? motions[i] : "") + "|" + age;
         if (!buckets.has(key)) buckets.set(key, []);
         const arc = hopArc([runPts[k - 1].lat, runPts[k - 1].lon], [runPts[k].lat, runPts[k].lon], samples);

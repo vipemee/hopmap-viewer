@@ -395,6 +395,42 @@ async function run() {
     const chip = await js(`(() => { const a = document.querySelector('#daysView .day-list .day-row .day-act'); return a ? { text: a.textContent, bg: getComputedStyle(a.querySelector('.act-chip')).backgroundColor } : null; })()`);
     if (!chip || !/^Walk /.test(chip.text) || chip.bg !== 'rgb(0, 134, 98)') throw new Error('day activity chip: ' + JSON.stringify(chip));
     ok('Days list: activity dot in the shared palette with its text label (Walk, #008662)');
+    // V-U1: calendar of the Days tab (Dec 2026: 7 = a day with a walk, 6 = a recorded day without trip, 5 = the version-2 day, ignored so before the period)
+    await js(`[...document.querySelectorAll('#daysView .chip')].find((b) => b.textContent === 'Calendar').click()`);
+    await waitFor(`!!document.querySelector('#daysView table.cal-grid')`, 'calendar grid');
+    const cal = await js(`(() => {
+      const c = (d) => document.querySelector('#daysView [data-date="' + d + '"]');
+      const off = [...document.querySelectorAll('#daysView .cal-cell')].find((x) => /^Sat 5 Dec/.test(x.getAttribute('aria-label') || ''));
+      const dot = c('2026-12-07') && c('2026-12-07').querySelector('.cal-dot');
+      return { title: document.querySelector('#daysView .days-date').textContent, label7: c('2026-12-07') && c('2026-12-07').getAttribute('aria-label'),
+        dotColour: dot && getComputedStyle(dot).backgroundColor, dotSize: dot && dot.style.width, ring6: !!(c('2026-12-06') && c('2026-12-06').querySelector('.cal-ring')),
+        label6: c('2026-12-06') && c('2026-12-06').getAttribute('aria-label'), off5: off ? { tag: off.tagName, dots: off.querySelectorAll('.cal-dot,.cal-ring').length, label: off.getAttribute('aria-label') } : null,
+        legend: [...document.querySelectorAll('#daysView .cal-legend .day-act')].map((x) => x.textContent).slice(0, 6), tabStops: document.querySelectorAll('#daysView button.cal-cell[tabindex="0"]').length };
+    })()`);
+    if (cal.title !== 'December 2026' || !/Walk 10 min/.test(cal.label7 || '') || cal.dotColour !== 'rgb(0, 134, 98)' || cal.dotSize !== '8px') throw new Error('calendar day 7: ' + JSON.stringify(cal));
+    if (!cal.ring6 || !/no trip/.test(cal.label6 || '')) throw new Error('calendar day 6 (recorded, no trip): ' + JSON.stringify(cal));
+    if (!cal.off5 || cal.off5.tag === 'BUTTON' || cal.off5.dots !== 0 || !/outside the recorded period/.test(cal.off5.label)) throw new Error('calendar day 5 (not recorded): ' + JSON.stringify(cal.off5));
+    if (cal.legend.join('|') !== 'Walk|Run|Bike|Car|Public transport|Other' || cal.tabStops !== 1) throw new Error('calendar legend / tab stops: ' + JSON.stringify(cal));
+    ok('calendar: December 2026, walk dot in the palette (8 px bucket for 10 min, label "Walk 10 min"), hollow ring for a recorded day without a trip, no mark for the day before the first summary (greyed), legend in slot order, one tab stop');
+    // keyboard: arrows move over recorded days only; a click selects (day card), a second click opens the timeline
+    await js(`document.querySelector('#daysView [data-date="2026-12-06"]').focus()`);
+    await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))`);
+    if ((await js(`document.activeElement.dataset.date`)) !== '2026-12-07') throw new Error('ArrowRight did not move to the next recorded day');
+    await js(`document.activeElement.click()`);
+    await waitFor(`!!document.querySelector('#daysView .cal-card') && /at least 1\\.2 km/.test(document.querySelector('#daysView .cal-card').textContent) && document.activeElement.dataset.date === '2026-12-07'`, 'day card under the grid, focus kept');
+    if (process.env.E2E_CAL_SHOT) {
+      win.showInactive(); await new Promise((r) => setTimeout(r, 1500));
+      fs.writeFileSync(process.env.E2E_CAL_SHOT, (await win.webContents.capturePage()).toPNG());
+    }
+    const badC = await js(AUDIT);
+    if (badC.length) throw new Error('contrast (Calendar): ' + JSON.stringify(badC.slice(0, 5)));
+    await js(`document.activeElement.click()`);
+    await waitFor(`/Place 1/.test(document.getElementById('daysView').textContent) && !!document.querySelector('#daysView .days-nav')`, 'timeline after the second click');
+    await js(`[...document.querySelectorAll('#daysView .days-nav .mini')].find((b) => /Days$/.test(b.textContent)).click()`);
+    await waitFor(`!!document.querySelector('#daysView table.cal-grid')`, 'back on the calendar');
+    await js(`[...document.querySelectorAll('#daysView .chip')].find((b) => b.textContent === 'List').click()`);
+    await waitFor(`document.querySelectorAll('#daysView .day-list .day-row').length === 2`, 'back on the list');
+    ok('calendar: arrows skip unrecorded days, click = day card (focus kept), second click = timeline, contrast audit passes');
     await js(`document.querySelector('#daysView .day-list .day-row').click()`);
     await waitFor(`/Place 1/.test(document.getElementById('daysView').textContent) && /Place 2/.test(document.getElementById('daysView').textContent)`, 'day timeline');
     await js(`document.querySelector('#daysView .day-row.trip').click()`);
