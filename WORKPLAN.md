@@ -44,6 +44,8 @@ Plan (branch feat/viewer-days, 2026-12-12, viewer agent; contract hopmap/docs/DA
 
 - [ ] V-U1. Calendar view in the Days tab (owner request 2026-12-12; app plan Priority 1b, U2, U3, U5): a month grid with one dot per activity family per day, AREA proportional to the duration, each activity in a fixed slot of the cell, colours from the shared palette table that the phone agent writes in hopmap/docs/DAYS.md (U3-3, Okabe-Ito based, light and dark variants, 6 families); a small day card under the grid (distance, time in transit, steps, the dots with names and durations), a second click opens the timeline; a faint hollow ring for a day with data and no trip; days outside the recorded period greyed; legend; the same colours in Stats bars, timeline rows and trip cards; accessibility (aria-label per cell, keyboard); tests for sizing, grouping, slot order, month layout and the CVD distinguishability of the palette. Wait for the palette table in DAYS.md.
 
+- [ ] V-U2. Phone icon chosen by its owner (app plan U7): when the position payload carries the optional `hopmap_style` (documented by the phone agent, U7-4), draw that phone or person with that animal style; keep the automatic assignment when absent; on a clash the member who joined first keeps the style and the other is drawn with the first free one; silhouette AND colour must still differ for colour-blind users (same palette as U3). Wait for the contract.
+
 ## 1. Finish the rename and the hand-over (blocking for daily use)
 
 - [x] **(user)** Rename the local folder `findme-viewer` → `hopmap-viewer`
