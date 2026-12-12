@@ -163,6 +163,14 @@
         </div>
         <p id="rangeInfo" class="hint" hidden></p>
       </div>
+      <div class="moment" role="group" aria-labelledby="momentTitle">
+        <label id="momentTitle" for="momentInput">Find a moment</label>
+        <div class="moment-row">
+          <input type="datetime-local" id="momentInput" disabled>
+          <button id="momentBtn" class="chip" disabled>Find</button>
+        </div>
+        <p id="momentInfo" class="hint" role="status" aria-live="polite"></p>
+      </div>
       <button id="motionColorToggle" class="toggle" aria-pressed="false" title="Colour each hop by the movement the phone recorded">🎨 Colour hops by motion</button>
       <button id="showAllPtsToggle" class="toggle" aria-pressed="false" title="Also draw the points the phone did not measure with GPS (network, fused) and the coarse ones (accuracy above 100 m). Hidden by default; the point numbers do not change.">Show non-GPS / coarse points</button>
       <div id="motionLegend" class="legend" hidden><span><i style="background:#2e8b57"></i>walking</span><span><i style="background:#2b6a96"></i>vehicle</span><span><i style="background:#c98a0b"></i>stopped</span></div>

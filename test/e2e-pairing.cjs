@@ -567,6 +567,32 @@ async function run() {
   await waitFor(`document.getElementById('motionLegend').hidden`, 'motion legend hidden');
   ok('colour hops by motion: ' + before.length + ' colour by default, ' + during.length + ' when on');
 
+  // V-U3: find a moment. The 5 filtered points are one minute apart from 10:00 to 10:04 UTC (the control works in the local zone).
+  {
+    const loc = `(ms) => { const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 19); }`;
+    const utc = (h, m, sec = 0) => 'Date.UTC(2026, 11, 7, ' + h + ', ' + m + ', ' + sec + ')';
+    const ask = async (ms, withSeconds) => {
+      await js(`(() => { const loc = ${loc}; const i = document.getElementById('momentInput'); const v = loc(${ms}); i.value = ${withSeconds ? 'v' : 'v.slice(0, 16)'}; })()`);
+      await js(`document.getElementById('momentBtn').click()`);
+    };
+    const info = () => js(`document.getElementById('momentInfo').textContent`);
+    const bounds = await js(`(() => { const loc = ${loc}; const i = document.getElementById('momentInput'); return { min: i.min, max: i.max, off: i.disabled, minOk: i.min === loc(${utc(10, 0)}).slice(0, 16), maxOk: i.max === loc(${utc(10, 4)}).slice(0, 16) }; })()`);
+    if (bounds.off || !bounds.minOk || !bounds.maxOk) throw new Error('find a moment: min and max must be the displayed period: ' + JSON.stringify(bounds));
+    await ask(utc(10, 2), false);
+    await waitFor(`/A point was recorded exactly then\\./.test(document.getElementById('momentInfo').textContent) && !!document.querySelector('.leaflet-popup-content')`, 'exact moment answered with a popup');
+    const pop = await js(`document.querySelector('.leaflet-popup-content').textContent`);
+    if (!/^Point #3, /.test(pop) || !/exactly then/.test(pop)) throw new Error('moment popup: ' + pop);
+    if (!/Filtered point 3\/5/.test(await js(`document.getElementById('pointInfo').textContent`))) throw new Error('the point panel must show point 3 of 5');
+    await ask(utc(10, 2, 20), true);
+    await waitFor(`/The closest point is under 1 min after what you asked\\./.test(document.getElementById('momentInfo').textContent) || /The closest point is under 1 min before what you asked\\./.test(document.getElementById('momentInfo').textContent)`, 'closest point with the time difference');
+    await ask(utc(10, 20), false);
+    await waitFor(`/outside the period shown/.test(document.getElementById('momentInfo').textContent)`, 'refusal outside the period');
+    await js(`document.getElementById('momentInput').value = ''`);
+    await js(`document.getElementById('momentBtn').click()`);
+    if ((await info()) !== 'Enter a day and a time.') throw new Error('empty input: ' + (await info()));
+    ok('find a moment: min and max = the displayed period, exact point with popup and point panel, time difference, refusal outside the period, empty input');
+  }
+
   // Date range filter: from 10:03 UTC keeps 2 of the 5 trace points (1 min apart); "All" restores them.
   await js(`(() => {
     const d = new Date(Date.UTC(2026, 11, 7, 10, 3));
@@ -578,6 +604,18 @@ async function run() {
   await js(`document.getElementById('rangeAll').click()`);
   await waitFor(`document.getElementById('rangeInfo').hidden`, 'date range reset');
   ok('date range filter: 2 of 5 points, then All');
+
+  // V-U3: an empty displayed period disables the control and says why
+  await js(`(() => {
+    const d = new Date(Date.UTC(2026, 11, 7, 12, 0));
+    const i = document.getElementById('rangeFrom');
+    i.value = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    i.dispatchEvent(new Event('change'));
+  })()`);
+  await waitFor(`document.getElementById('momentInput').disabled && document.getElementById('momentBtn').disabled && document.getElementById('momentInfo').textContent === 'No point recorded in this period'`, 'find a moment disabled on an empty period');
+  await js(`document.getElementById('rangeAll').click()`);
+  await waitFor(`!document.getElementById('momentInput').disabled`, 'find a moment enabled again');
+  ok('find a moment: empty period disables the control with "No point recorded in this period", enabled again with All');
 
   // Second phone on the same account: its own key, both stay paired.
   const selectDevice = (v) => js(`(() => { const e = document.getElementById('deviceSelect'); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event('change')); })()`);
