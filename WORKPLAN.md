@@ -210,8 +210,13 @@ Source: `FindMe TODO.md` (imported items were removed from it; backup in `C:\dat
 Owner decision (2026-12-12): "The Android app now processes phases and activities itself, with refinement. The webapp must NOT process phases/activities itself: it only relies on what the app supplies. This deserves an in-depth clean-up of the viewer."
 Rule from now on: the viewer never computes a phase, an activity / motion type, a movement state, a speed- or accuracy-based classification or a verdict. It reads what the app supplies and draws it. PLANNING ONLY at this stage: nothing is deleted before the owner answers the decisions at the end of this section and the app contract exists.
 
-Contract: **TBD, mirrors the hopmap WORKPLAN** (the app agent defines the fields: per-point activity/motion label, phase list with start/end/type, refinement, any phase quality fields). Until it exists, every "reads" below is a placeholder; field names in this plan are NOT final. Fields in use today: `properties.movement` (stopped/walking/vehicle per point), `gap_movement`, day-summary `mode_guess` / `mode_user` (already read-only, contract hopmap/docs/DAYS.md).
-Old traces without the new fields: shown WITHOUT phases and without motion colours (no local fallback, unless the owner decides otherwise, decision 3).
+Contract (mirror of the app decisions of 2026-12-12; **pending final field list** in hopmap docs/PHASES.md, which the app agent is finalizing; the names are the decided ones, details may still change; where an item below says "TBD" read this list):
+- Per point, in the existing filtered-trace and delta files: `activity` (walk | run | bike | vehicle | rest | parking | unknown), `phase_id`, `activity_conf` (0-100), `refined` (bool).
+- Per phase record: `phase_id` (stable), `start_ts`, `end_ts`, `activity`, `activity_conf`, `refined`, `refined_by` (auto | user), `user_activity` (always wins), `distance_m`, `moving_ms`, `parking_ref`.
+- Per file: `phases_version`, `refine_version`, `phases_complete_until_ts`.
+- Viewer rules: replace a phase by `phase_id`; prefer the highest `refine_version`; `user_activity` always wins over `activity`; old files lack the fields and read as activity unknown, refined false, phases_version 0 (= no phases shown, no local fallback).
+- `properties.movement` (stopped/walking/vehicle) is replaced by `activity`; `gap_movement` and day-summary `mode_guess` / `mode_user` (hopmap/docs/DAYS.md) stay as they are until the app says otherwise.
+Old traces without the new fields: shown WITHOUT phases and without motion colours (owner decision 6A).
 
 ### Audit (read-only, 2026-12-12)
 
@@ -249,10 +254,10 @@ Order: V-C1 first (blocking), then V-C2 to V-C8 (tests move with each step), V-C
 
 It disappears or changes meaning: today it is computed locally (median of each local phase's medians of `accuracy_m`, pooled median, min-max across phases). Under the new rule it stays only if the app supplies per-phase accuracy (then shown as supplied) or if the owner accepts a read-only summary of the points' own `accuracy_m` grouped by the app's phases. Otherwise `src/phase-accuracy.mjs`, its test and its WHATSNEW line are removed. The one-off question it answered (is accuracy correlated with motion type?) is already done and ticked (see "Imported from the personal TODO file").
 
-### Decisions asked of the owner (2026-12-12)
+### Owner decisions (answered 2026-12-12; numbering of the owner's reply 4A-8A = questions 1-5 above)
 
-1. Phase accuracy column: A (recommended) remove it unless the app supplies per-phase accuracy, then show the supplied value; B keep it, computed over the app's phases from the points' accuracy as a read-only summary; C keep it as merged until the contract lands, then decide.
-2. Stays, gaps, coarse points (`findStillPeriods`, `findGaps`, `pointClass`): A (recommended) keep only the minimal drawing rule "time hole = no line" and take stays/gaps/reasons from the app when supplied; B remove all local detection now and join every point; C leave as is (a drawing aid, not a phase).
-3. Older traces without the new fields: A (recommended) show them without phases and motion colours, with a one-line note; B keep a local fallback (today's grouping by `movement`) for old traces only, marked "computed by the viewer"; C hide all motion information of old traces, popup included.
-4. Timing: A (recommended) plan now, code only once the contract is written (V-C1); B start now with the removals needing no contract (V-C2, and V-C6 if decision 1 is A); C wait for the next app beta.
-5. The "motion check" (a validation tool for the app developer): A (recommended) drop it from the viewer, the app does its own validation (hopmap WORKPLAN plans it app-side); B move it to a debug-only view hidden by default.
+- 4A (phase accuracy column): removed unless the app supplies per-phase accuracy, then the supplied value is shown (V-C6: delete `src/phase-accuracy.mjs` and its test; the decided phase record has no accuracy field, so removal unless PHASES.md adds one).
+- 5A (stays, gaps): keep only the minimal "time hole = no line" drawing rule; stays and gaps come from the app (V-C7: remove `findStillPeriods`, the speed rule of `findGaps` and the derived speed in `gapLabel`; stays come from the phase list, activity rest/parking, `parking_ref`).
+- 6A (older traces): no phases, no colours, one-line note (V-C5).
+- 7A (timing): plan now, code only once the app contract exists (V-C1; the field list is "pending final").
+- 8A (motion check): dropped from the viewer (V-C2); the app plans its own validation.
