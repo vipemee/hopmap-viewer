@@ -2,7 +2,7 @@
 
 Per-release novelties, by category. Newest first.
 
-## Unreleased
+## 0.1.0-beta2 (works with phone app 0.1.0-beta31)
 
 ### Improvements
 
