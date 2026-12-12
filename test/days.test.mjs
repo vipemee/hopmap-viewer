@@ -7,7 +7,7 @@ import { unsealKeystore } from '../src/decrypt.js';
 import {
   parseMonthName, dayFilesFor, parkingFileFor, readMonth, keepNewer, validDay, mergeDays, dayRows, dayTimeline, tripCard, dayName,
   clockTz, dateTz, dayRange, mergeHists, percentile, statsFor, statsNote, statsRowText, statsDetail, stepsText, isGapOnly,
-  readParking, parkingDistanceM, parkingPopup, gapReasonText, modeLabel, fmtDist, fmtSecs, noDaysLine, tripTitle, partsOf,
+  readParking, parkingDistanceM, parkingPopup, gapReasonText, modeLabel, fmtDist, fmtSecs, noDaysLine, tripTitle, partsOf, dayActivities,
 } from '../src/days.mjs';
 
 // ---- the seal, mirrored from the documented format (the phone's SealedKey, same as viewer-delta files)
@@ -286,6 +286,19 @@ const day = (date, extra = {}) => ({
   const days = mergeDays([{ month: '2026-12', seq: 1, days: [{ ...d, byMode: { walk: { s: 1500, m: 3000, trips: 1, hist: [[7, 1500]] } } }] }]);
   assert.strictEqual(statsFor(days, 'all', '2026-12-11').rows[0].trips, 1, 'byMode counted as received (a merged trip once)');
   console.log('merged trips (parts) displayed as received: OK');
+}
+
+// ---- 8c. Activity families of a day (V-U0 palette): slot order, byMode as received, trips as the fallback
+{
+  const withBy = day('2026-12-11', { byMode: { train: { s: 600, m: 5000, trips: 1 }, walk: { s: 1200, m: 1500, trips: 2 }, vehicle: { s: 300, m: 4000, trips: 1 }, tram: { s: 60, m: 400, trips: 1 }, hoverboard: { s: 30, m: 10, trips: 1 }, bus: { s: 0, m: 0, trips: 0 } } });
+  const acts = dayActivities(withBy);
+  assert.deepStrictEqual(acts.map((a) => [a.id, a.s]), [['walk', 1200], ['car', 300], ['public', 660], ['other', 30]], 'slot order, train + tram = public, vehicle = car, unknown = other, empty bus dropped');
+  const noBy = day('2026-12-11', { trips: [trip('2026-12-11', 7, 0, 7, 20, { mode_guess: 'vehicle', mode_user: 'bike', moving_s: 1000, distance_m: 5000 }), trip('2026-12-11', 8, 0, 8, 10, { mode_guess: 'walk', moving_s: 500, distance_m: 600 })] });
+  delete noBy.byMode;
+  assert.deepStrictEqual(dayActivities(noBy).map((a) => [a.id, a.s]), [['walk', 500], ['bike', 1000]]);
+  assert.deepStrictEqual(dayActivities(day('2026-12-11', { byMode: {}, trips: [] })), []);
+  assert.deepStrictEqual(dayActivities(null), []);
+  console.log('day activity families: OK');
 }
 
 // ---- 9. Absence (V-D6)

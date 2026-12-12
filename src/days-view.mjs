@@ -8,9 +8,10 @@
  *   actions: { showRange(from, to), exportDay(day), exportTrip(day, trip), exportRange(), say(text) }
  */
 import {
-  dayRows, dayTimeline, tripCard, dayRange, daysBetween, statsFor, statsNote, statsRowText, statsDetail, stepsText, noDaysLine,
+  dayRows, dayActivities, dayTimeline, tripCard, effectiveMode, fmtSecs, dayRange, daysBetween, statsFor, statsNote, statsRowText, statsDetail, stepsText, noDaysLine,
 } from './days.mjs';
 import { t } from './i18n/index.mjs';
+import { familyOf } from './activity-style.mjs';
 
 function h(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
@@ -22,6 +23,18 @@ function h(tag, props = {}, ...kids) {
   }
   for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
   return e;
+}
+
+/** A small colour square of the activity family (V-U0). Decoration only: the text label is always next to it. */
+export function actChip(mode) {
+  return h('i', { class: 'act-chip', style: 'background:var(--act-' + familyOf(mode).id + ')', 'aria-hidden': 'true' });
+}
+
+/** Family names and times of a day, each with its colour and its text: "Walk 1 h 20 min". */
+function activityText(day) {
+  const acts = dayActivities(day);
+  if (!acts.length) return null;
+  return h('span', { class: 'day-acts' }, acts.map((a) => h('span', { class: 'day-act' }, h('i', { class: 'act-chip', style: 'background:var(--act-' + a.id + ')', 'aria-hidden': 'true' }), a.title + (a.s > 0 ? ' ' + fmtSecs(a.s) : ''))));
 }
 
 function plainLine(text) { return h('p', { class: 'days-plain', role: 'status' }, text); }
@@ -60,7 +73,7 @@ export function createDaysView({ el, model, actions }) {
     }
     const list = h('div', { class: 'day-list' });
     for (const r of rows) {
-      list.append(rowButton('', [h('b', {}, r.name), h('span', {}, r.text)], () => { state.screen = 'day'; state.date = r.date; state.open = null; state.speeds = false; render(); }));
+      list.append(rowButton('', [h('b', {}, r.name), h('span', {}, r.text), activityText(r.day)], () => { state.screen = 'day'; state.date = r.date; state.open = null; state.speeds = false; render(); }));
     }
     wrap.append(list);
     return wrap;
@@ -89,7 +102,7 @@ export function createDaysView({ el, model, actions }) {
     for (const r of rows) {
       if (r.kind === 'trip') {
         const open = state.open === r.key;
-        list.append(rowButton('trip', [h('b', {}, r.label), h('span', {}, r.when + ' - ' + r.detail)], () => { state.open = open ? null : r.key; state.speeds = false; render(); }, open));
+        list.append(rowButton('trip', [h('b', {}, actChip(effectiveMode(r.trip)), r.label), h('span', {}, r.when + ' - ' + r.detail)], () => { state.open = open ? null : r.key; state.speeds = false; render(); }, open));
         if (open) list.append(renderTripCard(day, r.trip));
       } else {
         const cls = r.kind === 'gap' ? 'gap' : 'stay';
@@ -103,7 +116,7 @@ export function createDaysView({ el, model, actions }) {
   function renderTripCard(day, trip) {
     const c = tripCard(trip, day.tz_offset_min || 0);
     const card = h('div', { class: 'card trip-card' });
-    card.append(h('h3', {}, c.title));
+    card.append(h('h3', {}, actChip(effectiveMode(trip)), c.title));
     card.append(h('button', { class: 'linklike', type: 'button', 'aria-expanded': String(state.speeds), onclick: () => { state.speeds = !state.speeds; render(); } },
       c.numbers + (c.steps ? ' - ' + c.steps : '')));
     if (state.speeds && c.speeds) card.append(h('p', { class: 'hint' }, c.speeds));
@@ -148,8 +161,8 @@ export function createStatsView({ el, model }) {
     const list = h('div', { class: 'day-list' });
     for (const r of st.rows) {
       const open = state.open === r.key;
-      const bar = h('i', { class: 'stats-bar', style: `width:${Math.max(2, Math.round(r.share * 100))}%` });
-      list.append(rowButton('stat', [h('b', {}, r.label), h('span', {}, statsRowText(r, st.atLeast)), h('span', { class: 'stats-bar-box', 'aria-hidden': 'true' }, bar)],
+      const bar = h('i', { class: 'stats-bar', style: `width:${Math.max(2, Math.round(r.share * 100))}%;background:var(--act-${familyOf(r.key).id})` });
+      list.append(rowButton('stat', [h('b', {}, actChip(r.key), r.label), h('span', {}, statsRowText(r, st.atLeast)), h('span', { class: 'stats-bar-box', 'aria-hidden': 'true' }, bar)],
         () => { state.open = open ? null : r.key; render(); }, open));
       if (open) list.append(h('p', { class: 'hint stats-detail' }, statsDetail(r)));
     }

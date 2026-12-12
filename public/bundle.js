@@ -785,6 +785,45 @@
     return String(msg).replace(/\{(\w+)\}/g, (m, name) => params && name in params ? String(params[name]) : m);
   }
 
+  // src/activity-style.mjs
+  var FAMILIES = [
+    { slot: 0, id: "walk", title: "Walk", base: "#009E73", light: "#008662", dark: "#08A177" },
+    { slot: 1, id: "run", title: "Run", base: "#D55E00", light: "#833A00", dark: "#DD7C2F" },
+    { slot: 2, id: "bike", title: "Bike", base: "#0072B2", light: "#004C76", dark: "#7FB8D8" },
+    { slot: 3, id: "car", title: "Car", base: "#E69F00", light: "#A97500", dark: "#ECB73F" },
+    { slot: 4, id: "public", title: "Public transport", base: "#CC79A7", light: "#915677", dark: "#CF80AB" },
+    { slot: 5, id: "other", title: "Other", base: null, light: "#4E4E4E", dark: "#BFBFBF" }
+  ];
+  var FAMILY_OF = {
+    walk: "walk",
+    run: "run",
+    bike: "bike",
+    car: "car",
+    vehicle: "car",
+    // `vehicle` is the app's generic guess
+    train: "public",
+    bus: "public",
+    tram: "public",
+    other_vehicle: "other",
+    other: "other",
+    unknown: "other"
+  };
+  var BY_ID = new Map(FAMILIES.map((f) => [f.id, f]));
+  var OTHER = BY_ID.get("other");
+  function familyOf(mode) {
+    const id = typeof mode === "string" && Object.prototype.hasOwnProperty.call(FAMILY_OF, mode) ? FAMILY_OF[mode] : "other";
+    return BY_ID.get(id) || OTHER;
+  }
+  var colorOfFamily = (family, theme = "light") => theme === "dark" ? family.dark : family.light;
+  function cssVars(theme = "light") {
+    return Object.fromEntries(FAMILIES.map((f) => ["--act-" + f.id, colorOfFamily(f, theme)]));
+  }
+  function applyPalette(el, theme = "light") {
+    const root = el || (typeof document !== "undefined" ? document.documentElement : null);
+    if (!root) return;
+    for (const [k, v] of Object.entries(cssVars(theme))) root.style.setProperty(k, v);
+  }
+
   // src/days.mjs
   var DAYS_DIR = "days";
   var DAYS_KIND = "hopmap-days";
@@ -924,6 +963,26 @@
       if (x.cont === true || x.end - x.start >= 20 * 36e5) return t("days_place_all_day", { place: isNum(x.place) ? t("days_place", { n: x.place }) : t("days_place_unnamed") });
     }
     return t(atLeast ? "days_at_least_no_trip" : "days_no_trip");
+  }
+  function dayActivities(day) {
+    const acc = /* @__PURE__ */ new Map();
+    const add = (mode, sec, m, trips) => {
+      const f = familyOf(mode);
+      const cur = acc.get(f.id) || { id: f.id, title: f.title, slot: f.slot, s: 0, m: 0, trips: 0 };
+      cur.s += sec;
+      cur.m += m;
+      cur.trips += trips;
+      acc.set(f.id, cur);
+    };
+    const bm = day && day.byMode && typeof day.byMode === "object" ? Object.entries(day.byMode) : [];
+    if (bm.length) {
+      for (const [mode, v] of bm) if (v && typeof v === "object") add(mode, isNum(v.s) ? v.s : 0, isNum(v.m) ? v.m : 0, isNum(v.trips) ? v.trips : 0);
+    } else {
+      for (const trip of realTrips(day || {})) {
+        add(effectiveMode(trip), isNum(trip.moving_s) && trip.moving_s > 0 ? trip.moving_s : (trip.end - trip.start) / 1e3, isNum(trip.distance_m) ? trip.distance_m : 0, 1);
+      }
+    }
+    return FAMILIES.map((f) => acc.get(f.id)).filter((x) => x && (x.s > 0 || x.m > 0));
   }
   function dayRows(daysMap, today) {
     const rows = [];
@@ -1199,6 +1258,14 @@
     for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
     return e;
   }
+  function actChip(mode) {
+    return h("i", { class: "act-chip", style: "background:var(--act-" + familyOf(mode).id + ")", "aria-hidden": "true" });
+  }
+  function activityText(day) {
+    const acts = dayActivities(day);
+    if (!acts.length) return null;
+    return h("span", { class: "day-acts" }, acts.map((a) => h("span", { class: "day-act" }, h("i", { class: "act-chip", style: "background:var(--act-" + a.id + ")", "aria-hidden": "true" }), a.title + (a.s > 0 ? " " + fmtSecs(a.s) : ""))));
+  }
   function plainLine(text) {
     return h("p", { class: "days-plain", role: "status" }, text);
   }
@@ -1234,7 +1301,7 @@
       }
       const list = h("div", { class: "day-list" });
       for (const r of rows) {
-        list.append(rowButton("", [h("b", {}, r.name), h("span", {}, r.text)], () => {
+        list.append(rowButton("", [h("b", {}, r.name), h("span", {}, r.text), activityText(r.day)], () => {
           state.screen = "day";
           state.date = r.date;
           state.open = null;
@@ -1285,7 +1352,7 @@
       for (const r of rows) {
         if (r.kind === "trip") {
           const open = state.open === r.key;
-          list.append(rowButton("trip", [h("b", {}, r.label), h("span", {}, r.when + " - " + r.detail)], () => {
+          list.append(rowButton("trip", [h("b", {}, actChip(effectiveMode(r.trip)), r.label), h("span", {}, r.when + " - " + r.detail)], () => {
             state.open = open ? null : r.key;
             state.speeds = false;
             render();
@@ -1302,7 +1369,7 @@
     function renderTripCard(day, trip) {
       const c = tripCard(trip, day.tz_offset_min || 0);
       const card = h("div", { class: "card trip-card" });
-      card.append(h("h3", {}, c.title));
+      card.append(h("h3", {}, actChip(effectiveMode(trip)), c.title));
       card.append(h(
         "button",
         { class: "linklike", type: "button", "aria-expanded": String(state.speeds), onclick: () => {
@@ -1372,10 +1439,10 @@
       const list = h("div", { class: "day-list" });
       for (const r of st.rows) {
         const open = state.open === r.key;
-        const bar = h("i", { class: "stats-bar", style: `width:${Math.max(2, Math.round(r.share * 100))}%` });
+        const bar = h("i", { class: "stats-bar", style: `width:${Math.max(2, Math.round(r.share * 100))}%;background:var(--act-${familyOf(r.key).id})` });
         list.append(rowButton(
           "stat",
-          [h("b", {}, r.label), h("span", {}, statsRowText(r, st.atLeast)), h("span", { class: "stats-bar-box", "aria-hidden": "true" }, bar)],
+          [h("b", {}, actChip(r.key), r.label), h("span", {}, statsRowText(r, st.atLeast)), h("span", { class: "stats-bar-box", "aria-hidden": "true" }, bar)],
           () => {
             state.open = open ? null : r.key;
             render();
@@ -1714,6 +1781,7 @@
   // src/main.js
   setLocale(pickLocale(typeof navigator !== "undefined" ? navigator.languages : []));
   var $ = (id) => document.getElementById(id);
+  applyPalette(document.documentElement, "light");
   var map = L.map("map").setView([48.8566, 2.3522], 5);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,

@@ -24,10 +24,12 @@ import { accuracyByCategory } from './phase-accuracy.mjs';
 import { t, setLocale, pickLocale } from './i18n/index.mjs';
 import { isCertainlyUnpaired } from './unpair.mjs';
 import { createBusy, nextFrame } from './busy.mjs';
+import { applyPalette } from './activity-style.mjs';
 
 setLocale(pickLocale(typeof navigator !== 'undefined' ? navigator.languages : []));
 
 const $ = (id) => document.getElementById(id);
+applyPalette(document.documentElement, 'light'); // V-U0: the activity colours of the light pages (Days, Stats, calendar)
 const map = L.map('map').setView([48.8566, 2.3522], 5);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19,

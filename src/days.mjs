@@ -12,6 +12,7 @@
  */
 import { distM } from './trace-display.mjs';
 import { t as tx } from './i18n/index.mjs';
+import { familyOf, FAMILIES } from './activity-style.mjs';
 
 export const DAYS_DIR = 'days';
 export const DAYS_KIND = 'hopmap-days';
@@ -203,6 +204,30 @@ function stillDayText(day, atLeast) {
     if (x.cont === true || x.end - x.start >= 20 * 3600000) return tx('days_place_all_day', { place: isNum(x.place) ? tx('days_place', { n: x.place }) : tx('days_place_unnamed') });
   }
   return tx(atLeast ? 'days_at_least_no_trip' : 'days_no_trip');
+}
+
+/**
+ * What a day was spent on, per activity FAMILY (V-U0 palette), in the fixed slot order: [{ id, title, slot, s, m, trips }].
+ * Read from the day's byMode as received (a merged trip counts once, DAYS.md item 32); a summary without byMode falls back on
+ * its trips as received. Families with no time and no distance are left out. Never invented: an empty list is an empty day.
+ */
+export function dayActivities(day) {
+  const acc = new Map();
+  const add = (mode, sec, m, trips) => {
+    const f = familyOf(mode);
+    const cur = acc.get(f.id) || { id: f.id, title: f.title, slot: f.slot, s: 0, m: 0, trips: 0 };
+    cur.s += sec; cur.m += m; cur.trips += trips;
+    acc.set(f.id, cur);
+  };
+  const bm = day && day.byMode && typeof day.byMode === 'object' ? Object.entries(day.byMode) : [];
+  if (bm.length) {
+    for (const [mode, v] of bm) if (v && typeof v === 'object') add(mode, isNum(v.s) ? v.s : 0, isNum(v.m) ? v.m : 0, isNum(v.trips) ? v.trips : 0);
+  } else {
+    for (const trip of realTrips(day || {})) {
+      add(effectiveMode(trip), isNum(trip.moving_s) && trip.moving_s > 0 ? trip.moving_s : (trip.end - trip.start) / 1000, isNum(trip.distance_m) ? trip.distance_m : 0, 1);
+    }
+  }
+  return FAMILIES.map((f) => acc.get(f.id)).filter((x) => x && (x.s > 0 || x.m > 0));
 }
 
 /**

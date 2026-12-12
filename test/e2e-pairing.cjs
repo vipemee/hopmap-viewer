@@ -391,6 +391,10 @@ async function run() {
     const rows = await js(`[...document.querySelectorAll('#daysView .day-list .day-row')].map((r) => r.textContent)`);
     if (!/at least 1\.2 km - 10 min in transit - 8,412 steps/.test(rows[0]) || !/No trip/.test(rows[1]) || /steps/.test(rows[1])) throw new Error('day rows: ' + JSON.stringify(rows));
     ok('Days list: newest first, "at least", steps only when present, v2 day and v2 file ignored');
+    // V-U0: the activity colour is the shared palette (walk = #008662 on the light pages) and its text label is next to it
+    const chip = await js(`(() => { const a = document.querySelector('#daysView .day-list .day-row .day-act'); return a ? { text: a.textContent, bg: getComputedStyle(a.querySelector('.act-chip')).backgroundColor } : null; })()`);
+    if (!chip || !/^Walk /.test(chip.text) || chip.bg !== 'rgb(0, 134, 98)') throw new Error('day activity chip: ' + JSON.stringify(chip));
+    ok('Days list: activity dot in the shared palette with its text label (Walk, #008662)');
     await js(`document.querySelector('#daysView .day-list .day-row').click()`);
     await waitFor(`/Place 1/.test(document.getElementById('daysView').textContent) && /Place 2/.test(document.getElementById('daysView').textContent)`, 'day timeline');
     await js(`document.querySelector('#daysView .day-row.trip').click()`);
@@ -414,7 +418,9 @@ async function run() {
     await new Promise((r) => setTimeout(r, 500));
     const badS = await js(AUDIT);
     if (badS.length) throw new Error('contrast (Stats): ' + JSON.stringify(badS.slice(0, 5)));
-    ok('Stats: period label, "at least", typical / fast / slow, steps, no maximum');
+    const bar = await js(`getComputedStyle(document.querySelector('#statsView .stats-bar')).backgroundColor`);
+    if (bar !== 'rgb(0, 134, 98)') throw new Error('stats bar colour: ' + bar);
+    ok('Stats: period label, "at least", typical / fast / slow, steps, no maximum; the walk bar uses the palette');
     await js(`document.getElementById('viewMap').click()`);
 
     // absent again: the phone switched both off (files deleted): the line comes back and the sign goes away
