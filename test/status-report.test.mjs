@@ -24,7 +24,7 @@ assert.strictEqual(fmtSpan(-5), '0 s');
 
 // ---- every key of the doc exists in the catalogue (the doc table, section 5)
 for (const k of ['status_still', 'status_night_quiet', 'status_moving', 'status_overdue', 'status_overdue_still', 'status_location_off', 'status_permission_missing',
-  'status_recording_disabled', 'status_battery_saver', 'status_no_network', 'status_last_gasp_battery_low', 'status_last_gasp_battery_low_nopct', 'status_last_gasp_shutdown',
+  'status_recording_disabled', 'status_battery_saver', 'status_no_network', 'status_upload_failing', 'status_upload_failing_corrupt', 'status_upload_failing_refused', 'status_last_gasp_battery_low', 'status_last_gasp_battery_low_nopct', 'status_last_gasp_shutdown',
   'status_last_gasp_location_off', 'status_last_gasp_permission_revoked', 'status_unknown_old_phone', 'watch_sent', 'watch_answered', 'watch_no_answer', 'watch_refused', 'watch_rate_limited']) {
   assert.ok(typeof en[k] === 'string' && en[k], 'missing key ' + k);
 }
@@ -82,6 +82,36 @@ for (const k of ['status_still', 'status_night_quiet', 'status_moving', 'status_
   // an unknown reason or gasp (a newer phone) never crashes and never invents a sentence
   assert.strictEqual(evaluateStatus(status({ reason: 'something_new' }), { nowMs: NOW, lastNewsMs: at(9, 0) }).kind, 'quiet');
   assert.strictEqual(evaluateStatus(status({ reason: 'last_gasp', gasp: 'zzz' }), { nowMs: NOW, lastNewsMs: at(9, 0) }).kind, 'quiet');
+}
+
+// ---- upload_failing (STATUS-REPORT.md: after no_network in the priority order; detail corrupt | refused)
+{
+  const run = (extra, over = {}) => evaluateStatus(status(extra), { nowMs: NOW, lastNewsMs: at(9, 0), ...over });
+  const since = at(8, 45);
+  const cases = [
+    [{}, 'status_upload_failing', 'Uploads have been failing since 08:45; positions are kept on the phone and sent when it works again.'],
+    [{ detail: 'corrupt' }, 'status_upload_failing_corrupt', 'Uploads have been failing since 08:45: a history file on the server is damaged; the phone is repairing it. Positions are kept on the phone.'],
+    [{ detail: 'refused' }, 'status_upload_failing_refused', 'Uploads have been failing since 08:45: the server refused them. Positions are kept on the phone and sent when it works again.'],
+    [{ detail: 'something_new' }, 'status_upload_failing', null],   // unknown detail: the plain sentence
+    [{ detail: 42 }, 'status_upload_failing', null], [{ detail: null }, 'status_upload_failing', null], [{ detail: '__proto__' }, 'status_upload_failing', null],
+  ];
+  for (const [extra, key, text] of cases) {
+    const ev = run({ reason: 'upload_failing', reasonSince: since, ...extra });
+    assert.strictEqual(ev.key, key, JSON.stringify(extra)); assert.strictEqual(ev.kind, 'reported'); assert.strictEqual(ev.tone, 'warn');
+    assert.strictEqual(ev.notCurrent, true, 'uploads fail: the shown position is old');
+    if (text) assert.strictEqual(say(ev), text);
+    assert.ok(!/no network/i.test(say(ev)), 'never says "no network"');
+  }
+  // a detail on another reason changes nothing; no_network keeps its own sentence (the phone reports one reason, no_network ranks first)
+  assert.strictEqual(run({ reason: 'no_network', reasonSince: since, detail: 'corrupt' }).key, 'status_no_network');
+  assert.strictEqual(run({ reason: 'no_network', reasonSince: since }).notCurrent, false);
+  // reported while the phone is silent: still the reported problem, not "overdue"
+  assert.strictEqual(run({ reason: 'upload_failing', reasonSince: since, detail: 'refused' }, { nowMs: at(15, 0) }).kind, 'reported');
+  // an upload_failing status older than the last news: the phone recovered and uploaded since
+  assert.strictEqual(run({ reason: 'upload_failing', reasonSince: since, at: at(8, 50) }, { lastNewsMs: at(9, 55) }).kind, 'moving');
+  // old phone / no reason: unaffected
+  assert.strictEqual(run({}).key, 'status_still');
+  assert.strictEqual(evaluateStatus(null, { nowMs: NOW, lastNewsMs: at(9, 0) }).key, 'status_unknown_old_phone');
 }
 
 // ---- case 4: moving, and a status made stale by newer uploads

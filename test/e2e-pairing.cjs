@@ -458,6 +458,14 @@ async function run() {
     await sendStatus({ reason: 'last_gasp', gasp: 'battery_low', battery: { pct: 14, charging: false } });
     await waitFor(`/battery low \\(about 14 %\\)/.test(document.getElementById('statusSentence').textContent)`, 'last gasp sentence');
     ok('last gasp (battery low) sentence');
+    // upload_failing (phone STATUS-REPORT.md): warning tone, own sentence per detail, never "no network", position dimmed
+    await sendStatus({ reason: 'upload_failing', detail: 'corrupt', reasonSince: Date.now() - 300000 });
+    await waitFor(`/^Uploads have been failing since .*a history file on the server is damaged/.test(document.getElementById('statusSentence').textContent)`, 'upload failing (corrupt) sentence');
+    if (!/warn/.test(await js(`document.getElementById('phoneStatus').className`))) throw new Error('upload_failing without warning tone');
+    await waitFor(`!!document.querySelector('.frog-icon.not-current')`, 'dimmed marker (upload failing)');
+    await sendStatus({ reason: 'upload_failing', detail: 'future-value', reasonSince: Date.now() - 300000 });
+    await waitFor(`/^Uploads have been failing since \\d\\d:\\d\\d; positions are kept on the phone/.test(document.getElementById('statusSentence').textContent)`, 'upload failing plain sentence');
+    ok('upload_failing: own sentence (corrupt, then an unknown detail gives the plain one), warning tone, position dimmed');
     await sendStatus({});
     await waitFor(`/^Probably here: still since/.test(document.getElementById('statusSentence').textContent) && !document.querySelector('.frog-icon.not-current')`, 'back to normal');
     ok('problem over: normal sentence, marker back to normal');

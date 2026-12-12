@@ -25,9 +25,12 @@ const PROBLEM_KEY = {
   recording_disabled: 'status_recording_disabled',
   battery_saver: 'status_battery_saver',
   no_network: 'status_no_network',
+  upload_failing: 'status_upload_failing',
 };
+/** `detail` of upload_failing (a newer phone may send other values: they get the plain sentence). */
+const UPLOAD_DETAIL_KEY = { corrupt: 'status_upload_failing_corrupt', refused: 'status_upload_failing_refused' };
 /** A reported problem after which the last position cannot be taken as the current one. */
-const NOT_CURRENT_REASONS = new Set(['location_off', 'permission_missing', 'recording_disabled', 'last_gasp']);
+const NOT_CURRENT_REASONS = new Set(['location_off', 'permission_missing', 'recording_disabled', 'last_gasp', 'upload_failing']);
 const GASPS = new Set(['battery_low', 'shutdown', 'location_off', 'permission_revoked']);
 const STATE_KEY = { still: 'status_state_still', walking: 'status_state_walking', vehicle: 'status_state_vehicle' };
 
@@ -60,7 +63,9 @@ export function evaluateStatus(status, { nowMs, lastNewsMs } = {}) {
       return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : '' }, tone: 'warn', kind: 'reported', notCurrent: true };
     }
     if (PROBLEM_KEY[status.reason]) {
-      return { key: PROBLEM_KEY[status.reason], params: { since, at: at(status.at) }, tone: 'warn', kind: 'reported', notCurrent: NOT_CURRENT_REASONS.has(status.reason) };
+      let key = PROBLEM_KEY[status.reason];
+      if (status.reason === 'upload_failing' && typeof status.detail === 'string' && Object.hasOwn(UPLOAD_DETAIL_KEY, status.detail)) key = UPLOAD_DETAIL_KEY[status.detail];
+      return { key, params: { since, at: at(status.at) }, tone: 'warn', kind: 'reported', notCurrent: NOT_CURRENT_REASONS.has(status.reason) };
     }
     // an unknown reason code (newer phone): fall through to what we can still say honestly
   }

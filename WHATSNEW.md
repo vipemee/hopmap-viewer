@@ -4,6 +4,10 @@ Per-release novelties, by category. Newest first.
 
 ## Unreleased
 
+### Improvements
+
+- The status sentence knows the phone's new reason "uploads are failing" (V-F9, branch feat/viewer-upload-failing): "Uploads have been failing since 08:45; positions are kept on the phone and sent when it works again", with a variant when a history file on the server is damaged (the phone repairs it) and one when the server refused the uploads. Warning colour, the shown position is dimmed as "Last known position (not necessarily current)", and it never says "no network". An unknown detail from a newer phone gets the plain sentence; a phone that does not send this reason is unaffected. The viewer never downloads the history folder, so damaged-file leftovers (`hist/<day>.corrupt-*.bin`) and the new per-batch layout (`hist/<day>/<HHMM>-<n>.bin`) change nothing for it
+
 ### New features
 
 - Days, Stats and parking (V-D1 to V-D6, branch feat/viewer-days; contract hopmap docs/DAYS.md v1). Two new tabs next to Phases. Days: one row per day, newest first ("Today", "Mon 9 Dec"), with distance, time in transit and steps (never "0 steps"; "at least" on days with a gap; a still day reads "Place 1, all day"); click a day for its timeline (Place 1, Place 2, trips with their activity, muted "Not recorded 11:00-13:00 - location was switched off" rows); click a trip for its card (distance, time, mean speed, then typical / fast / slow speed; whether the activity was guessed or chosen on the phone, read-only) with "Show on map" and "Export GPX"; a stay or gap row shows that period on the map. Stats: Week / Month / All ("Last N days"), time and distance per activity with a plain bar, a click gives trips, mean, typical, fast and slow speed from the merged 1 km/h histograms; never a maximum speed. Parking: a parking sign on the map, popup "Parked at 08:42 - 350 m from the phone position"; nothing when the phone does not send it. The phone sends days and the parking position only when two separate switches are on (both off by default): otherwise both screens say "This phone does not send day summaries". Place names stay on the phone (the viewer shows Place N)
