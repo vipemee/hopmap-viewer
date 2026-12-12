@@ -108,6 +108,7 @@ export function createDaysView({ el, model, actions }) {
       c.numbers + (c.steps ? ' - ' + c.steps : '')));
     if (state.speeds && c.speeds) card.append(h('p', { class: 'hint' }, c.speeds));
     card.append(h('p', { class: 'hint' }, c.origin));
+    if (c.merged) card.append(h('p', { class: 'hint' }, c.merged));
     if (c.partial) card.append(h('p', { class: 'hint' }, t('days_gap_trip')));
     card.append(h('div', { class: 'days-actions' },
       h('button', { class: 'mini', type: 'button', onclick: () => actions.showRange(trip.start, trip.end) }, t('days_show_on_map')),

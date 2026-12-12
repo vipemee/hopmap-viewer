@@ -128,12 +128,13 @@ main { position: relative; }
 #followBtn { background: #fff; }
 #followBtn.on { opacity: 1; background: var(--g-200); box-shadow: var(--shadow), inset 0 0 0 2px var(--g-600); }
 
-.map-busy {
-  position: absolute; top: 62px; left: 50%; transform: translateX(-50%); z-index: 1000;
-  background: rgba(255,255,255,.96); padding: 6px 14px; border-radius: 999px;
-  font-size: 13px; box-shadow: var(--shadow); display: flex; align-items: center; gap: 8px;
+/* V-D7: plain text line for a long task (no animation). Fixed so it shows on every page. */
+.busy-line {
+  position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5000; max-width: 70vw;
+  background: #fff; color: var(--ink); border: 1px solid var(--line); padding: 6px 14px; border-radius: 999px;
+  font-size: 13px; box-shadow: var(--shadow);
 }
-.map-busy[hidden] { display: none; }
+.busy-line[hidden] { display: none; }
 
 /* empty state: shown over the map until a trace is displayed */
 .empty-state {

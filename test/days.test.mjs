@@ -7,7 +7,7 @@ import { unsealKeystore } from '../src/decrypt.js';
 import {
   parseMonthName, dayFilesFor, parkingFileFor, readMonth, keepNewer, validDay, mergeDays, dayRows, dayTimeline, tripCard, dayName,
   clockTz, dateTz, dayRange, mergeHists, percentile, statsFor, statsNote, statsRowText, statsDetail, stepsText, isGapOnly,
-  readParking, parkingDistanceM, parkingPopup, gapReasonText, modeLabel, fmtDist, fmtSecs, noDaysLine, tripTitle,
+  readParking, parkingDistanceM, parkingPopup, gapReasonText, modeLabel, fmtDist, fmtSecs, noDaysLine, tripTitle, partsOf,
 } from '../src/days.mjs';
 
 // ---- the seal, mirrored from the documented format (the phone's SealedKey, same as viewer-delta files)
@@ -267,6 +267,25 @@ const day = (date, extra = {}) => ({
   assert.strictEqual(parkingPopup(p, { lat: 48.05, lon: 2.0 }, () => '08:42'), 'Parked at 08:42 - 5.6 km from the phone position');
   assert.strictEqual(parkingPopup(p, null, () => '08:42'), 'Parked at 08:42');
   console.log('parking: parse, bad records, distance, popup: OK');
+}
+
+// ---- 8b. Merged trips are displayed as received (DAYS.md item 32): `parts` is only a hint
+{
+  const base = (parts) => trip('2026-12-11', 7, 40, 8, 5, { mode_guess: 'walk', mode_user: 'walk', distance_m: 3000, moving_s: 1500, ...(parts === undefined ? {} : { parts }) });
+  const d = day('2026-12-11', { trips: [base(3), base(undefined), base(1), base('3'), base(2.5), base(0), base(-4), base(null), base(1e9)] });
+  const before = JSON.stringify(d);
+  const rows = dayTimeline(d).filter((r) => r.kind === 'trip');
+  assert.strictEqual(rows.length, 9, 'nine trips in, nine rows out: the viewer never merges nor splits');
+  assert.strictEqual(tripCard(d.trips[0], TZ).merged, '3 trips of the same activity shown as one');
+  assert.strictEqual(tripCard(d.trips[1], TZ).merged, '');
+  for (const i of [2, 3, 4, 5, 6, 7, 8]) assert.strictEqual(tripCard(d.trips[i], TZ).merged, '', 'unknown parts ignored: ' + i);
+  assert.deepStrictEqual([partsOf(d.trips[0]), partsOf(d.trips[2]), partsOf(null), partsOf({ parts: 2 })], [3, 1, 1, 2]);
+  // the numbers of a merged trip are the received ones (no recomputation), and Stats count the byMode counts as received
+  assert.strictEqual(tripCard(d.trips[0], TZ).numbers, tripCard(d.trips[1], TZ).numbers);
+  assert.strictEqual(JSON.stringify(d), before, 'the day summary is never modified');
+  const days = mergeDays([{ month: '2026-12', seq: 1, days: [{ ...d, byMode: { walk: { s: 1500, m: 3000, trips: 1, hist: [[7, 1500]] } } }] }]);
+  assert.strictEqual(statsFor(days, 'all', '2026-12-11').rows[0].trips, 1, 'byMode counted as received (a merged trip once)');
+  console.log('merged trips (parts) displayed as received: OK');
 }
 
 // ---- 9. Absence (V-D6)

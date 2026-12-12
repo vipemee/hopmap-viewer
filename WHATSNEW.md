@@ -2,6 +2,13 @@
 
 Per-release novelties, by category. Newest first.
 
+## Unreleased
+
+### Improvements
+
+- Waiting indicators (V-D7): any action that lasts more than about 0.4 s shows one plain line at the top of the window saying what is happening, with no animation, and removes it when done: "Opening the phone copy... (the first time this can take about 30 seconds)" (with "n of m updates read" when the phone sent several), "Loading the day summaries...", "Building the GPX file...", "Drawing the trace (N points)...", "Reading your workspace...", "Forgetting this phone...", "Reading the file...", and while pairing completes. A quick action never flashes the line. A failure leaves a plain error line in the status box instead. Big traces (5 000 points or more) and big GPX files (20 000 points or more) show their line before the page gets busy
+- A trip that the phone shows as several trips of the same activity merged into one (the phone's optional `parts` field) says "3 trips of the same activity shown as one" on its card. The viewer still shows trips exactly as received: it never merges or splits them, and ignores a `parts` value it does not understand
+
 ## 0.1.0-beta2 (works with phone app 0.1.0-beta31)
 
 ### Improvements

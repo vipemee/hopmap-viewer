@@ -23,6 +23,7 @@ import { addHopTrace as addHopTraceR } from './trace-render.mjs';
 import { accuracyByCategory } from './phase-accuracy.mjs';
 import { t, setLocale, pickLocale } from './i18n/index.mjs';
 import { isCertainlyUnpaired } from './unpair.mjs';
+import { createBusy, nextFrame } from './busy.mjs';
 
 setLocale(pickLocale(typeof navigator !== 'undefined' ? navigator.languages : []));
 
@@ -93,10 +94,13 @@ async function refreshScan() {
   }
   let j;
   try {
-    const r = await apiFetch('/api/webdav/scan?path=' + encodeURIComponent(DAV_ROOT));
-    j = await r.json().catch(() => ({}));
-    if (r.status === 404) j = { root: DAV_ROOT, tree: { name: DAV_ROOT, path: DAV_ROOT, type: 'dir', children: [] } };
-    else if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+    j = await busy.run(t('busy_refresh'), async () => {
+      const r = await apiFetch('/api/webdav/scan?path=' + encodeURIComponent(DAV_ROOT));
+      const body = await r.json().catch(() => ({}));
+      if (r.status === 404) return { root: DAV_ROOT, tree: { name: DAV_ROOT, path: DAV_ROOT, type: 'dir', children: [] } };
+      if (!r.ok) throw new Error(body.error || 'HTTP ' + r.status);
+      return body;
+    });
   } catch (e) {
     setStatus(`Cannot read your workspace (${e.message}). Retrying at the next refresh.`, 'err');
     return;
@@ -225,9 +229,10 @@ async function fetchFile(p) {
 const deltaCache = {}; // viewer-delta file path -> { features } | { bad: true } (names are immutable: a name is a cache key)
 
 /** Downloads + unseals the not-yet-cached deltas of this base (V-F8); a missing or failed one is simply retried later. */
-async function loadDeltas(files, baseId, passphrase) {
+async function loadDeltas(files, baseId, passphrase, onProgress) {
   const todo = files.filter((f) => !deltaCache[f.path]);
   for (let i = 0; i < todo.length; i += 4) {
+    if (onProgress && todo.length > 1) onProgress(i, todo.length);
     await Promise.all(todo.slice(i, i + 4).map(async (f) => {
       try {
         const env = await unsealKeystore(await fetchFile(f.path), passphrase);
@@ -243,7 +248,7 @@ async function loadDeltas(files, baseId, passphrase) {
 }
 
 /** Opens a keystore.sealed.viewer with the paired passphrase (cached by mtime) and merges its viewer-delta/ files. */
-async function openSealed(file, passphrase, storeNode) {
+async function openSealed(file, passphrase, storeNode, onProgress) {
   let entry = sealedCache[file.path];
   if (entry && entry.mtime === file.mtime && entry.passphrase === passphrase) {
     if (entry.error) throw entry.error;
@@ -266,7 +271,7 @@ async function openSealed(file, passphrase, storeNode) {
     const sig = files.map((f) => f.path + '|' + f.mtime).join(',');
     if (sig !== entry.deltaSig) {
       try {
-        entry.deltas = await loadDeltas(files, baseId, passphrase);
+        entry.deltas = await loadDeltas(files, baseId, passphrase, onProgress);
         entry.deltaSig = sig;
         entry.sets = combineSets(entry.baseSets, entry.deltas.map((d) => d.features));
       } catch (e) { /* keep the base as is */ }
@@ -317,24 +322,23 @@ async function showStore(storePath) {
     return;
   }
   let entry;
-  setMapBusy(true);
   try {
     if (!statusCache.has(storePath)) await pollStatus(storePath);
-    entry = await openSealed(file, pr.passphrase, storeNode);
+    entry = await busy.run(t('busy_opening'), (task) => openSealed(file, pr.passphrase, storeNode, (done, total) => task.progress(t('busy_opening_n', { done, total }))));
   } catch (e) {
     const netErr = /HTTP/.test(e.message);
     setStatus(netErr
         ? `Cannot read the trace of ${storePath}: ${e.message}. Retrying at the next refresh.`
         : 'The saved key no longer opens this phone\'s trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (🔗). Not retrying until the file changes.', 'err');
     return;
-  } finally { setMapBusy(false); }
+  }
   if (activeStore !== storePath || appMode !== 'murena') return; // the user moved on meanwhile
   const changed = sealedSets !== entry.sets;
   sealedMeta = entry.env;
   sealedSets = entry.sets;
   lastNewsMs = newsTimeOf(entry, file);
   deviceInfo.set(storePath, { env: entry.env });
-  if (changed || !traceLayer) drawTraceSets(sealedSets); // redraw also after a mode switch cleared the map
+  if (changed || !traceLayer) await drawTraceSetsBusy(sealedSets); // redraw also after a mode switch cleared the map
   setDevTitle('🐸 ' + deviceTitle(storePath));
   setStatus(`Trace ${sealedSets.filtered.length} pt(s) / ${sealedSets.noRaw ? 'raw stays on the phone' : 'raw ' + sealedSets.raw.length + ' pt(s)'} — ${snapshotText(entry, file, !!statusOf(storePath))}`, 'ok');
   renderStatusBox();
@@ -462,11 +466,12 @@ $('deviceList').onclick = (e) => {
   else if (e.target.closest('.dev-pick')) selectStore(dir);
 };
 
-/** "Loading" overlay on the map while the sealed trace is fetched and decrypted. */
-function setMapBusy(on) {
-  const el = $('mapBusy');
-  if (el) el.hidden = !on;
-}
+/* V-D7: one plain text line (no animation) for any task longer than 0.4 s; an error line (the status box) on failure.
+ * The helper and its rules are in src/busy.mjs (unit-tested). */
+const busy = createBusy({
+  render: (lines) => { const el = $('busyLine'); if (!el) return; el.hidden = !lines.length; el.textContent = lines.length ? lines[lines.length - 1] : ''; },
+  onError: (text) => setStatus(text, 'err'),
+});
 
 $('fitBtn').onclick = () => {
   const b = L.latLngBounds([]);
@@ -1179,6 +1184,14 @@ $('range1h').onclick = () => { const t = lastTraceTime(); if (t != null) setRang
 $('range24h').onclick = () => { const t = lastTraceTime(); if (t != null) setRange(t - 86400000, null); };
 $('rangeAll').onclick = () => setRange(null, null);
 
+/** A big trace blocks the page while it is drawn: say so first (the line shows at once, one frame is given to paint it). */
+const BIG_TRACE_POINTS = 5000;
+async function drawTraceSetsBusy(allSets) {
+  const n = (allSets.filtered || []).length + (allSets.raw || []).length;
+  if (n < BIG_TRACE_POINTS) { drawTraceSets(allSets); return; }
+  await busy.run(t('busy_drawing', { n }), async () => { await nextFrame(); drawTraceSets(allSets); }, { delayMs: 0, errorText: (e) => t('err_drawing', { error: e.message }), swallow: true });
+}
+
 function drawTraceSets(allSets) {
   const sets = applyRange(allSets);
   const ri = $('rangeInfo');
@@ -1311,7 +1324,7 @@ async function importBackupText(name, j) {
   const filtered = j.traceFiltered || [];
   const raw = j.traceRaw || [];
   if (filtered.length || raw.length) {
-    drawTraceSets({ filtered, raw });
+    await drawTraceSetsBusy({ filtered, raw });
     setStatus(`Backup imported: ${name} — trace displayed (${filtered.length} filtered / ${raw.length} raw pts), ${events.length} events`, 'ok');
   } else {
     setStatus(`Backup imported: ${name} (${j.app.version}, ${events.length} events) — no trace in this export`, 'ok');
@@ -1319,14 +1332,16 @@ async function importBackupText(name, j) {
 }
 
 async function importBackup(file) {
-  const text = await file.text();
-  let j;
-  try { j = JSON.parse(text); } catch (e) {
-    setStatus('Backup import failed: not valid JSON (' + e.message + ')', 'err');
-    return;
-  }
-  if (isAppBackup(j)) await importBackupText(file.name, j);
-  else await importGeojsonText(file.name, j); // plaintext GeoJSON trace
+  await busy.run(t('busy_import'), async () => {
+    const text = await file.text();
+    let j;
+    try { j = JSON.parse(text); } catch (e) {
+      setStatus('Backup import failed: not valid JSON (' + e.message + ')', 'err');
+      return;
+    }
+    if (isAppBackup(j)) await importBackupText(file.name, j);
+    else await importGeojsonText(file.name, j); // plaintext GeoJSON trace
+  }, { errorText: (e) => t('err_import', { error: e.message }), swallow: true });
 }
 
 /* ---------- import history (Electron desktop only) ----------
@@ -1353,11 +1368,13 @@ async function renderImportHistory() {
 
 /** Imports a file read by the desktop process ({ name, text }). */
 async function importElectronFile(r) {
-  let j;
-  try { j = JSON.parse(r.text); } catch (e) { setStatus('Import failed: not valid JSON (' + e.message + ')', 'err'); return; }
-  if (isAppBackup(j)) await importBackupText(r.name, j);
-  else await importGeojsonText(r.name, j);
-  renderImportHistory();
+  await busy.run(t('busy_import'), async () => {
+    let j;
+    try { j = JSON.parse(r.text); } catch (e) { setStatus('Import failed: not valid JSON (' + e.message + ')', 'err'); return; }
+    if (isAppBackup(j)) await importBackupText(r.name, j);
+    else await importGeojsonText(r.name, j);
+    renderImportHistory();
+  }, { errorText: (e) => t('err_import', { error: e.message }), swallow: true });
 }
 
 /* Desktop: the backup picker opens a native dialog in the main process, so the
@@ -2407,13 +2424,13 @@ async function pollSealed(pr) {
     if (pr.tried.get(f.path) === f.mtime) continue;
     pr.tried.set(f.path, f.mtime);
     try {
-      await openSealed(f, pr.passphrase);
+      await busy.run(t('busy_opening'), () => openSealed(f, pr.passphrase));
     } catch (e) {
       if (/HTTP/.test(e.message)) pr.tried.delete(f.path); // network: retry next time
       continue;
     }
     if (pairing !== pr) return;
-    await completePairing(pr, f);
+    await busy.run(t('busy_pairing'), () => completePairing(pr, f));
     return;
   }
 }
@@ -2559,6 +2576,9 @@ async function boot() {
 /* Forget a phone: drops its key, cached keystore and trace only (other paired phones stay). Used by
  * Advanced > "Forget this phone" and automatically when the phone unpaired this desktop. */
 async function forgetPhone(dir, doneMessage) {
+  await busy.run(t('busy_forget'), () => forgetPhoneNow(dir, doneMessage), { errorText: (e) => t('err_forget', { error: e.message }), swallow: true });
+}
+async function forgetPhoneNow(dir, doneMessage) {
   pairings = pairings.filter((x) => dirOf(x.sealedPath) !== dir);
   removeOverlay(dir); hiddenDevices.delete(dir); deviceInfo.delete(dir);
   if (paired && dirOf(paired.sealedPath) === dir) paired = pairings[pairings.length - 1] || null;
@@ -2810,14 +2830,22 @@ function latestPosition(features) {
 
 async function loadDays(storePath, storeNode, passphrase) {
   if (daysState.dir !== storePath) { daysState.reads.clear(); daysState.map = new Map(); daysState.parking = null; daysState.dir = storePath; }
-  try {
+  // Days are optional: a failure says so in one plain line and never touches the trace (V-D7).
+  await busy.run(t('busy_days'), (task) => loadDaysFiles(storePath, storeNode, passphrase, task), { errorText: (e) => t('err_days', { error: e.message }), swallow: true });
+  if (activeStore === storePath) { syncParking(); daysView?.render(); statsView?.render(); }
+}
+
+async function loadDaysFiles(storePath, storeNode, passphrase, task) {
+  {
     daysState.phonePos = latestPosition(sealedSets && sealedSets.filtered);
     const files = dayFilesFor(storeNode);
     const live = new Set(files.map((f) => f.path));
     for (const k of [...daysState.reads.keys()]) if (!live.has(k)) { daysState.reads.delete(k); delete daysCache[k]; } // a purged month
+    let fileNo = 0;
     for (const f of files) {
       const c = daysCache[f.path];
       if (c && c.mtime === f.mtime && c.passphrase === passphrase) continue;
+      task.progress(t('busy_days_n', { done: ++fileNo, total: files.length }));
       try {
         const read = readMonth(await unsealKeystore(await fetchFile(f.path), passphrase));
         daysCache[f.path] = { mtime: f.mtime, passphrase, read };
@@ -2841,8 +2869,7 @@ async function loadDays(storePath, storeNode, passphrase) {
         } catch (e) { if (!/HTTP|fetch|network/i.test(e.message)) { parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec: null }; daysState.parking = null; } }
       }
     }
-  } catch (e) { /* days are optional: never disturb the trace */ }
-  if (activeStore === storePath) { syncParking(); daysView?.render(); statsView?.render(); }
+  }
 }
 
 /** The parking sign on the map: an icon only, popup "Parked at HH:MM - N m from the phone position". Hidden when absent. */
@@ -2885,20 +2912,31 @@ function exportDone(name, tracks, nothing) {
   setStatus(t('gpx_done', { name, tracks: tracks.length }) + (parts > tracks.length ? t('gpx_parts', { parts }) : '') + t('gpx_local'), 'ok');
 }
 
+/** Building a GPX of a big trace takes about 1 s per 200 000 points (measured): above BIG_GPX_POINTS the line shows first. */
+const BIG_GPX_POINTS = 20000;
+function exportBusy(fn) {
+  const n = lastSets ? lastSets.filtered.length : filteredPtsArr.length;
+  return busy.run(t('busy_gpx'), async () => { if (n >= BIG_GPX_POINTS) await nextFrame(); fn(); },
+    { delayMs: n >= BIG_GPX_POINTS ? 0 : 400, errorText: (e) => t('err_gpx', { error: e.message }), swallow: true });
+}
 function exportDay(day) {
-  exportDone(dayFileName(day), dayTracks(day, exportPoints()), t('gpx_none_day'));
+  return exportBusy(() => exportDone(dayFileName(day), dayTracks(day, exportPoints()), t('gpx_none_day')));
 }
 function exportTrip(day, trip) {
-  const tr = tripTrack(trip, exportPoints(), day.tz_offset_min || 0);
-  exportDone(tripFileName(trip, day.tz_offset_min || 0), tr ? [tr] : [], t('gpx_none_trip'));
+  return exportBusy(() => {
+    const tr = tripTrack(trip, exportPoints(), day.tz_offset_min || 0);
+    exportDone(tripFileName(trip, day.tz_offset_min || 0), tr ? [tr] : [], t('gpx_none_trip'));
+  });
 }
 /** The shown range of the map (no day summary needed). */
 function exportRange() {
-  const pts = exportPoints();
-  const inside = pointsBetween(pts, rangeFrom, rangeTo);
-  const off = inside.length ? localOffsetMin(inside[0].t) : 0;
-  const tr = rangeTrack(pts, rangeFrom, rangeTo, off);
-  exportDone(tr ? rangeFileName(off, inside[0].t) : 'hopmap-trace.gpx', tr ? [tr] : [], t('gpx_none_range'));
+  return exportBusy(() => {
+    const pts = exportPoints();
+    const inside = pointsBetween(pts, rangeFrom, rangeTo);
+    const off = inside.length ? localOffsetMin(inside[0].t) : 0;
+    const tr = rangeTrack(pts, rangeFrom, rangeTo, off);
+    exportDone(tr ? rangeFileName(off, inside[0].t) : 'hopmap-trace.gpx', tr ? [tr] : [], t('gpx_none_range'));
+  });
 }
 
 function showRangeOnMap(from, to) { showView('map'); setRange(from, to); }

@@ -166,6 +166,16 @@ export function modeLabel(m) { return tx('mode_' + modeKey(m)); }
 export function effectiveMode(trip) {
   return trip && typeof trip.mode_user === 'string' && trip.mode_user ? trip.mode_user : (trip && trip.mode_guess);
 }
+/**
+ * DAYS.md section 12 item 32: the phone may show several recorded trips as ONE (same activity, no stay between them).
+ * `parts` is the number of recorded trips behind a trip, above 1 only. The viewer displays the trip it receives and never merges
+ * or splits; this only reads the hint. Anything that is not a whole number above 1 (absent, 1, text, a fraction) is ignored.
+ */
+export function partsOf(trip) {
+  const p = trip && trip.parts;
+  return typeof p === 'number' && Number.isInteger(p) && p > 1 && p < 1000 ? p : 1;
+}
+
 export const isGuessed = (trip) => !(trip && typeof trip.mode_user === 'string' && trip.mode_user);
 /** "Vehicle?" while only guessed, "Car" once the owner chose it. */
 export function tripTitle(trip) { return modeLabel(effectiveMode(trip)) + (isGuessed(trip) ? '?' : ''); }
@@ -273,6 +283,7 @@ export function tripCard(trip, tzMin) {
       ? tx('days_origin_chosen', { chosen: modeLabel(user), guess: modeLabel(trip.mode_guess) })
       : tx('days_origin_guessed', { guess: modeLabel(trip.mode_guess) }),
     partial,
+    merged: partsOf(trip) > 1 ? tx('days_merged', { n: partsOf(trip) }) : '',
   };
 }
 

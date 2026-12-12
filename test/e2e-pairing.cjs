@@ -37,7 +37,7 @@ const BASE = '/remote.php/webdav/';
 
 /* ---------- fake WebDAV ---------- */
 
-const davStats = { statusGets: 0, status304: 0 };
+const davStats = { statusGets: 0, status304: 0, sealedDelayMs: 0, sealedFail: false };
 const files = new Map(); // 'HopMap/solo/x/pos.bin' -> { body, mtime }
 const dirs = new Set(['']);
 function addDirs(rel) {
@@ -87,6 +87,8 @@ function davServer() {
         const etag = '"' + require('crypto').createHash('md5').update(f.body).digest('hex') + '"';
         if (rel.endsWith('/status.sealed')) davStats.statusGets++;
         if (req.headers['if-none-match'] === etag) { if (rel.endsWith('/status.sealed')) davStats.status304++; res.writeHead(304, { ETag: etag }); res.end(); return; }
+        if (rel.endsWith('/keystore.sealed.viewer') && davStats.sealedFail) { res.writeHead(500); res.end(); return; }
+        if (rel.endsWith('/keystore.sealed.viewer') && davStats.sealedDelayMs) { setTimeout(() => { res.writeHead(200, { ETag: etag }); res.end(f.body); }, davStats.sealedDelayMs); return; }
         res.writeHead(200, { ETag: etag }); res.end(f.body);
       } else if (m === 'PUT') {
         if (!dirs.has(rel.split('/').slice(0, -1).join('/'))) { res.writeHead(409); res.end(); return; }
@@ -295,6 +297,30 @@ async function run() {
   await js(`document.getElementById('refreshBtn').click()`);
   await waitFor(`/Trace 5 pt\\(s\\)/.test(document.getElementById('davStatus').textContent)`, 're-sealed trace');
   ok('re-sealed trace picked up on refresh');
+
+  // V-D7: a slow download shows ONE plain text line (no animation) after about 0.4 s and removes it when done; a failure leaves an error line and no busy line.
+  {
+    const seeBusy = `(() => { const b = document.getElementById('busyLine'); return b && !b.hidden ? b.textContent : ''; })()`;
+    if (await js(seeBusy)) throw new Error('busy line shown while idle');
+    davStats.sealedDelayMs = 1500;
+    putFile('HopMap/solo/mydevice/keystore.sealed.viewer', await seal(trace(6), passphrase));
+    await js(`document.getElementById('refreshBtn').click()`);
+    await waitFor(`/Opening the phone copy/.test(${seeBusy})`, 'busy line while the phone copy opens', 8000);
+    const shape = await js(`(() => { const b = document.getElementById('busyLine'); return { kids: b.children.length, anim: getComputedStyle(b).animationName, role: b.getAttribute('role') }; })()`);
+    if (shape.kids !== 0 || shape.anim !== 'none' || shape.role !== 'status') throw new Error('busy line must be plain text: ' + JSON.stringify(shape));
+    await waitFor(`/Trace 6 pt\\(s\\)/.test(document.getElementById('davStatus').textContent) && !${seeBusy}`, 'trace 6 and the busy line gone', 20000);
+    davStats.sealedDelayMs = 0;
+    ok('slow download: plain text busy line "Opening the phone copy..." after 0.4 s, gone when done');
+
+    davStats.sealedFail = true;
+    putFile('HopMap/solo/mydevice/keystore.sealed.viewer', await seal(trace(5), passphrase));
+    await js(`document.getElementById('refreshBtn').click()`);
+    await waitFor(`/Cannot read the trace/.test(document.getElementById('davStatus').textContent) && /err/.test(document.getElementById('davStatus').className) && !${seeBusy}`, 'error line on a failed download, busy line gone', 20000);
+    davStats.sealedFail = false;
+    await js(`document.getElementById('refreshBtn').click()`);
+    await waitFor(`/Trace 5 pt\\(s\\)/.test(document.getElementById('davStatus').textContent)`, 'trace 5 again after the failure', 20000);
+    ok('failed download: plain error line, no busy line left, recovered at the next refresh');
+  }
 
   // V-F8: new phone build: base without raw + baseId, small deltas (one of an older base is ignored).
   {
