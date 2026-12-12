@@ -46,6 +46,8 @@ Plan (branch feat/viewer-days, 2026-12-12, viewer agent; contract hopmap/docs/DA
 
 - [ ] V-U2. Phone icon chosen by its owner (app plan U7): when the position payload carries the optional `hopmap_style` (documented by the phone agent, U7-4), draw that phone or person with that animal style; keep the automatic assignment when absent; on a clash the member who joined first keeps the style and the other is drawn with the first free one; silhouette AND colour must still differ for colour-blind users (same palette as U3). Wait for the contract.
 
+- [ ] V-U3. Find a moment (app plan U8): an action in the trace panel with a standard date-time input (the browser datetime-local control, min and max set to the displayed period, no custom widget); centres the map on the point closest in time (filtered, or raw when the raw view is on) and shows its popup with number, date and time, accuracy, activity if known, and the time difference to the requested moment; if the moment falls in a gap or a still period it shows both neighbours and says nothing was recorded in between (with the reason when the phone gave it); DST days, empty trace, ties; binary search on the sorted trace; unit tests. Same wording as the phone.
+
 ## 1. Finish the rename and the hand-over (blocking for daily use)
 
 - [x] **(user)** Rename the local folder `findme-viewer` → `hopmap-viewer`
