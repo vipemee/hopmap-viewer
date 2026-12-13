@@ -24,7 +24,7 @@ assert.strictEqual(fmtSpan(-5), '0 s');
 
 // ---- every key of the doc exists in the catalogue (the doc table, section 5)
 for (const k of ['status_still', 'status_night_quiet', 'status_moving', 'status_overdue', 'status_overdue_still', 'status_location_off', 'status_permission_missing',
-  'status_recording_disabled', 'status_battery_saver', 'status_no_network', 'status_upload_failing', 'status_upload_failing_corrupt', 'status_upload_failing_refused', 'status_last_gasp_battery_low_nopct', 'status_last_gasp_shutdown',
+  'status_recording_disabled', 'status_battery_saver', 'status_no_network', 'status_upload_failing', 'status_upload_failing_corrupt', 'status_upload_failing_refused', 'status_last_gasp_battery_low', 'status_last_gasp_battery_low_nopct', 'status_last_gasp_shutdown',
   'status_last_gasp_location_off', 'status_last_gasp_permission_revoked', 'status_unknown_old_phone', 'watch_sent', 'watch_answered', 'watch_no_answer', 'watch_refused', 'watch_rate_limited']) {
   assert.ok(typeof en[k] === 'string' && en[k], 'missing key ' + k);
 }
@@ -64,7 +64,7 @@ for (const k of ['status_still', 'status_night_quiet', 'status_moving', 'status_
     [{ reason: 'recording_disabled', reasonSince: at(8, 15) }, 'status_recording_disabled', 'Recording is switched off on this phone since 08:15.', true],
     [{ reason: 'battery_saver', reasonSince: at(8, 15) }, 'status_battery_saver', 'Battery saver is on since 08:15: updates may be late.', false],
     [{ reason: 'no_network', reasonSince: at(7, 30) }, 'status_no_network', 'The phone had no network from 07:30; positions are kept on the phone and sent when it reconnects.', false],
-    [{ reason: 'last_gasp', gasp: 'battery_low', battery: { pct: 14, charging: false } }, 'status_last_gasp_battery_low_nopct', 'Last message at 09:40: battery low. The phone may have switched off.', true],   // an old phone's level is ignored (V-OD c)
+    [{ reason: 'last_gasp', gasp: 'battery_low', battery: { pct: 14, charging: false } }, 'status_last_gasp_battery_low', 'Last message at 09:40: battery low (about 14 %). The phone may have switched off.', true],
     [{ reason: 'last_gasp', gasp: 'battery_low' }, 'status_last_gasp_battery_low_nopct', 'Last message at 09:40: battery low. The phone may have switched off.', true],
     [{ reason: 'last_gasp', gasp: 'shutdown' }, 'status_last_gasp_shutdown', 'Last message at 09:40: the phone was shutting down.', true],
     [{ reason: 'last_gasp', gasp: 'location_off' }, 'status_last_gasp_location_off', 'Last message at 09:40: location was switched off.', true],

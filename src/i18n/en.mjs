@@ -45,6 +45,7 @@ export default {
   'status_upload_failing': 'Uploads have been failing since {since}; positions are kept on the phone and sent when it works again.',
   'status_upload_failing_corrupt': 'Uploads have been failing since {since}: a history file on the server is damaged; the phone is repairing it. Positions are kept on the phone.',
   'status_upload_failing_refused': 'Uploads have been failing since {since}: the server refused them. Positions are kept on the phone and sent when it works again.',
+  'status_last_gasp_battery_low': 'Last message at {at}: battery low (about {pct} %). The phone may have switched off.',
   'status_last_gasp_battery_low_nopct': 'Last message at {at}: battery low. The phone may have switched off.',
   'status_last_gasp_shutdown': 'Last message at {at}: the phone was shutting down.',
   'status_last_gasp_location_off': 'Last message at {at}: location was switched off.',

@@ -58,9 +58,10 @@ export function evaluateStatus(status, { nowMs, lastNewsMs } = {}) {
   if (statusNewer && typeof status.reason === 'string' && !CALM.has(status.reason)) {
     const since = at(num(status.reasonSince) ?? status.at);
     if (status.reason === 'last_gasp' && GASPS.has(status.gasp)) {
-      // No battery level is ever shown (owner decision V-OD c): an old phone may still send status.battery, it is ignored.
-      const key = status.gasp === 'battery_low' ? 'status_last_gasp_battery_low_nopct' : 'status_last_gasp_' + status.gasp;
-      return { key, params: { at: at(status.at) }, tone: 'warn', kind: 'reported', notCurrent: true };
+      // The own paired phone's level is kept (solo viewer, owner decision 2026-12-13); group sharing is not shown by this viewer.
+      const pct = status.battery ? num(status.battery.pct) : null;
+      const key = status.gasp === 'battery_low' ? (pct !== null ? 'status_last_gasp_battery_low' : 'status_last_gasp_battery_low_nopct') : 'status_last_gasp_' + status.gasp;
+      return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : '' }, tone: 'warn', kind: 'reported', notCurrent: true };
     }
     if (PROBLEM_KEY[status.reason]) {
       let key = PROBLEM_KEY[status.reason];

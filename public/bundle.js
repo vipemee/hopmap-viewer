@@ -233,8 +233,9 @@
     if (statusNewer && typeof status.reason === "string" && !CALM.has(status.reason)) {
       const since = at(num(status.reasonSince) ?? status.at);
       if (status.reason === "last_gasp" && GASPS.has(status.gasp)) {
-        const key = status.gasp === "battery_low" ? "status_last_gasp_battery_low_nopct" : "status_last_gasp_" + status.gasp;
-        return { key, params: { at: at(status.at) }, tone: "warn", kind: "reported", notCurrent: true };
+        const pct = status.battery ? num(status.battery.pct) : null;
+        const key = status.gasp === "battery_low" ? pct !== null ? "status_last_gasp_battery_low" : "status_last_gasp_battery_low_nopct" : "status_last_gasp_" + status.gasp;
+        return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : "" }, tone: "warn", kind: "reported", notCurrent: true };
       }
       if (PROBLEM_KEY[status.reason]) {
         let key = PROBLEM_KEY[status.reason];
@@ -660,6 +661,7 @@
     "status_upload_failing": "Uploads have been failing since {since}; positions are kept on the phone and sent when it works again.",
     "status_upload_failing_corrupt": "Uploads have been failing since {since}: a history file on the server is damaged; the phone is repairing it. Positions are kept on the phone.",
     "status_upload_failing_refused": "Uploads have been failing since {since}: the server refused them. Positions are kept on the phone and sent when it works again.",
+    "status_last_gasp_battery_low": "Last message at {at}: battery low (about {pct} %). The phone may have switched off.",
     "status_last_gasp_battery_low_nopct": "Last message at {at}: battery low. The phone may have switched off.",
     "status_last_gasp_shutdown": "Last message at {at}: the phone was shutting down.",
     "status_last_gasp_location_off": "Last message at {at}: location was switched off.",

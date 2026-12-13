@@ -527,7 +527,7 @@ async function run() {
     await waitFor(`!!document.querySelector('.frog-icon.not-current')`, 'dimmed marker');
     ok('reported problem (location off): own sentence, warning tone, the last position is dimmed as not current');
     await sendStatus({ reason: 'last_gasp', gasp: 'battery_low', battery: { pct: 14, charging: false } });
-    await waitFor(`/battery low\\. The phone may have switched off/.test(document.getElementById('statusSentence').textContent) && !/14/.test(document.getElementById('statusSentence').textContent)`, 'last gasp sentence without the level');
+    await waitFor(`/battery low \\(about 14 %\\)/.test(document.getElementById('statusSentence').textContent)`, 'last gasp sentence');
     ok('last gasp (battery low) sentence');
     // upload_failing (phone STATUS-REPORT.md): warning tone, own sentence per detail, never "no network", position dimmed
     await sendStatus({ reason: 'upload_failing', detail: 'corrupt', reasonSince: Date.now() - 300000 });
