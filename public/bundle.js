@@ -233,9 +233,8 @@
     if (statusNewer && typeof status.reason === "string" && !CALM.has(status.reason)) {
       const since = at(num(status.reasonSince) ?? status.at);
       if (status.reason === "last_gasp" && GASPS.has(status.gasp)) {
-        const pct = status.battery ? num(status.battery.pct) : null;
-        const key = status.gasp === "battery_low" ? pct !== null ? "status_last_gasp_battery_low" : "status_last_gasp_battery_low_nopct" : "status_last_gasp_" + status.gasp;
-        return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : "" }, tone: "warn", kind: "reported", notCurrent: true };
+        const key = status.gasp === "battery_low" ? "status_last_gasp_battery_low_nopct" : "status_last_gasp_" + status.gasp;
+        return { key, params: { at: at(status.at) }, tone: "warn", kind: "reported", notCurrent: true };
       }
       if (PROBLEM_KEY[status.reason]) {
         let key = PROBLEM_KEY[status.reason];
@@ -661,7 +660,6 @@
     "status_upload_failing": "Uploads have been failing since {since}; positions are kept on the phone and sent when it works again.",
     "status_upload_failing_corrupt": "Uploads have been failing since {since}: a history file on the server is damaged; the phone is repairing it. Positions are kept on the phone.",
     "status_upload_failing_refused": "Uploads have been failing since {since}: the server refused them. Positions are kept on the phone and sent when it works again.",
-    "status_last_gasp_battery_low": "Last message at {at}: battery low (about {pct} %). The phone may have switched off.",
     "status_last_gasp_battery_low_nopct": "Last message at {at}: battery low. The phone may have switched off.",
     "status_last_gasp_shutdown": "Last message at {at}: the phone was shutting down.",
     "status_last_gasp_location_off": "Last message at {at}: location was switched off.",
@@ -688,8 +686,6 @@
     "days_steps": "{n} steps",
     "days_place": "Place {n}",
     "days_place_unnamed": "Place",
-    "days_not_recorded": "Not recorded",
-    "days_not_recorded_text": "Not recorded {from}-{to} - {reason}",
     "days_avg": "{v} km/h avg",
     "days_origin_chosen": "Chosen on the phone: {chosen}. The phone guessed {guess}.",
     "days_origin_guessed": "Guessed by the phone: {guess}. Corrections are made on the phone.",
@@ -996,10 +992,6 @@
   function tripTitle(trip) {
     return modeLabel(effectiveMode(trip)) + (isGuessed(trip) ? "?" : "");
   }
-  var GAP_REASONS = ["location_off", "permission_missing", "recording_off", "process_restarted", "alarm_late", "service_overdue", "timer_late", "no_fix", "unknown"];
-  function gapReasonText(code) {
-    return t("gap_reason_" + (typeof code === "string" && GAP_REASONS.includes(code) ? code : "unknown"));
-  }
   function isGapOnly(trip) {
     return !!trip && !(trip.moving_s > 0) && !(trip.distance_m > 0) && Array.isArray(trip.gaps) && trip.gaps.length >= 1;
   }
@@ -1052,36 +1044,20 @@
     const off = tzOf(day);
     const rows = [];
     const span = (a, b) => clockTz(a, off) + " - " + clockTz(b, off);
-    const gapRow = (g, from) => ({
-      kind: "gap",
-      start: g.start,
-      end: g.end,
-      key: "gap:" + g.start,
-      from,
-      label: t("days_not_recorded"),
-      when: clockTz(g.start, off) + "-" + clockTz(g.end, off),
-      detail: gapReasonText(g.reason),
-      text: t("days_not_recorded_text", { from: clockTz(g.start, off), to: clockTz(g.end, off), reason: gapReasonText(g.reason) })
-    });
     for (const s of Array.isArray(day.stays) ? day.stays : []) {
       if (!s || !isNum(s.start) || !isNum(s.end)) continue;
       const label = isNum(s.place) ? t("days_place", { n: s.place }) : t("days_place_unnamed");
       rows.push({ kind: "stay", start: s.start, end: s.end, key: "stay:" + s.start, label, when: span(s.start, s.end), text: `${label}  ${span(s.start, s.end)}` });
-      for (const g of Array.isArray(s.gaps) ? s.gaps : []) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, "stay"));
     }
     for (const t2 of Array.isArray(day.trips) ? day.trips : []) {
       if (!t2 || !isNum(t2.start) || !isNum(t2.end)) continue;
-      if (isGapOnly(t2)) {
-        for (const g of t2.gaps) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, "gaponly"));
-        continue;
-      }
+      if (isGapOnly(t2)) continue;
       const partial = Array.isArray(t2.gaps) && t2.gaps.length > 0;
       const title = tripTitle(t2);
       const nums = (partial ? t("days_at_least_sp") : "") + fmtSecs(isNum(t2.moving_s) && t2.moving_s > 0 ? t2.moving_s : (t2.end - t2.start) / 1e3) + " - " + fmtDist(isNum(t2.distance_m) ? t2.distance_m : 0);
       rows.push({ kind: "trip", start: t2.start, end: t2.end, key: "trip:" + t2.start, label: title, when: span(t2.start, t2.end), detail: nums, partial, trip: t2, text: `${title}  ${nums}` });
-      for (const g of partial ? t2.gaps : []) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, "trip"));
     }
-    rows.sort((a, b) => a.start - b.start || (a.kind === "gap" ? 1 : 0) - (b.kind === "gap" ? 1 : 0));
+    rows.sort((a, b) => a.start - b.start);
     return rows;
   }
   function tripCard(trip, tzMin) {
@@ -1422,7 +1398,7 @@
     return h("button", { class: "day-row " + cls, type: "button", onclick, "aria-expanded": expanded == null ? null : String(expanded) }, kids);
   }
   function createDaysView({ el, model, actions }) {
-    const state = { screen: "list", date: null, open: null, speeds: false, view: "list", month: null, selected: null, refocus: null };
+    const state = { screen: "list", date: null, open: null, speeds: false, view: "calendar", month: null, selected: null, refocus: null };
     const nextOffset = (day, daysMap) => {
       const d = new Date(Date.UTC(+day.date.slice(0, 4), +day.date.slice(5, 7) - 1, +day.date.slice(8, 10)) + 864e5).toISOString().slice(0, 10);
       const n = daysMap.get(d);
@@ -1621,8 +1597,7 @@
           }, open));
           if (open) list.append(renderTripCard(day, r.trip));
         } else {
-          const cls = r.kind === "gap" ? "gap" : "stay";
-          list.append(rowButton(cls, r.kind === "gap" ? [h("span", {}, r.text)] : [h("b", {}, r.label), h("span", {}, r.when)], () => actions.showRange(r.start, r.end)));
+          list.append(rowButton("stay", [h("b", {}, r.label), h("span", {}, r.when)], () => actions.showRange(r.start, r.end)));
         }
       }
       wrap.append(list);

@@ -46,7 +46,7 @@ function rowButton(cls, kids, onclick, expanded) {
 }
 
 export function createDaysView({ el, model, actions }) {
-  const state = { screen: 'list', date: null, open: null, speeds: false, view: 'list', month: null, selected: null, refocus: null };
+  const state = { screen: 'list', date: null, open: null, speeds: false, view: 'calendar', month: null, selected: null, refocus: null };
 
   const nextOffset = (day, daysMap) => {
     const d = new Date(Date.UTC(+day.date.slice(0, 4), +day.date.slice(5, 7) - 1, +day.date.slice(8, 10)) + 86400000).toISOString().slice(0, 10);
@@ -180,8 +180,7 @@ export function createDaysView({ el, model, actions }) {
         list.append(rowButton('trip', [h('b', {}, actChip(effectiveMode(r.trip)), r.label), h('span', {}, r.when + ' - ' + r.detail)], () => { state.open = open ? null : r.key; state.speeds = false; render(); }, open));
         if (open) list.append(renderTripCard(day, r.trip));
       } else {
-        const cls = r.kind === 'gap' ? 'gap' : 'stay';
-        list.append(rowButton(cls, r.kind === 'gap' ? [h('span', {}, r.text)] : [h('b', {}, r.label), h('span', {}, r.when)], () => actions.showRange(r.start, r.end)));
+        list.append(rowButton('stay', [h('b', {}, r.label), h('span', {}, r.when)], () => actions.showRange(r.start, r.end)));
       }
     }
     wrap.append(list);

@@ -387,6 +387,9 @@ async function run() {
     await waitFor(`/Parked at (\\d\\d\\.\\d\\d )?\\d\\d:\\d\\d - 29\\d m from the phone position/.test((document.querySelector('.leaflet-popup-content') || {}).textContent || '')`, 'parking popup with the distance');
     ok('parking sign on the map, popup "Parked at HH:MM - N m from the phone position"');
     await js(`document.getElementById('viewDays').click()`);
+    await waitFor(`!!document.querySelector('#daysView table.cal-grid')`, 'the Days tab opens on the calendar (V-OD a)');
+    if ((await js(`[...document.querySelectorAll('#daysView .chip.on')].map((b) => b.textContent).join()`)) !== 'Calendar') throw new Error('Calendar chip not on by default');
+    await js(`[...document.querySelectorAll('#daysView .chip')].find((b) => b.textContent === 'List').click()`);
     await waitFor(`document.querySelectorAll('#daysView .day-list .day-row').length === 2`, 'two day rows (the version-2 day and month file are ignored)');
     const rows = await js(`[...document.querySelectorAll('#daysView .day-list .day-row')].map((r) => r.textContent)`);
     if (!/at least 1\.2 km - 10 min in transit - 8,412 steps/.test(rows[0]) || !/No trip/.test(rows[1]) || /steps/.test(rows[1])) throw new Error('day rows: ' + JSON.stringify(rows));
@@ -437,7 +440,7 @@ async function run() {
     await waitFor(`!!document.querySelector('#daysView .trip-card')`, 'trip card');
     const card = await text('#daysView .trip-card');
     if (!/Walk\? 10:00 - 10:04/.test(card) || !/Guessed by the phone/.test(card) || /confidence|max/i.test(card)) throw new Error('trip card: ' + card);
-    if (!/Not recorded 05:00-06:00 - location was switched off/.test(await text('#daysView'))) throw new Error('gap row missing');
+    if (/Not recorded/.test(await text('#daysView')) || (await js(`document.querySelectorAll('#daysView .day-row.gap').length`)) !== 0) throw new Error('a gap row is drawn (V-OD b)');
     await new Promise((r) => setTimeout(r, 500)); // let the tab colour transition end
     const badD = await js(AUDIT);
     if (badD.length) throw new Error('contrast (Days): ' + JSON.stringify(badD.slice(0, 5)));
@@ -524,7 +527,7 @@ async function run() {
     await waitFor(`!!document.querySelector('.frog-icon.not-current')`, 'dimmed marker');
     ok('reported problem (location off): own sentence, warning tone, the last position is dimmed as not current');
     await sendStatus({ reason: 'last_gasp', gasp: 'battery_low', battery: { pct: 14, charging: false } });
-    await waitFor(`/battery low \\(about 14 %\\)/.test(document.getElementById('statusSentence').textContent)`, 'last gasp sentence');
+    await waitFor(`/battery low\\. The phone may have switched off/.test(document.getElementById('statusSentence').textContent) && !/14/.test(document.getElementById('statusSentence').textContent)`, 'last gasp sentence without the level');
     ok('last gasp (battery low) sentence');
     // upload_failing (phone STATUS-REPORT.md): warning tone, own sentence per detail, never "no network", position dimmed
     await sendStatus({ reason: 'upload_failing', detail: 'corrupt', reasonSince: Date.now() - 300000 });

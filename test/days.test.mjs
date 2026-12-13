@@ -133,15 +133,14 @@ const day = (date, extra = {}) => ({
     ],
   });
   const rows = dayTimeline(d);
-  assert.deepStrictEqual(rows.map((r) => r.kind), ['stay', 'trip', 'stay', 'gap', 'trip', 'gap', 'gap', 'trip']);
+  assert.deepStrictEqual(rows.map((r) => r.kind), ['stay', 'trip', 'stay', 'trip', 'trip']);   // no gap rows (V-OD b)
+  assert.ok(!rows.some((r) => /Not recorded/.test(r.text)));
+  assert.strictEqual(d.stays[1].gaps.length, 1);   // the data keeps its gap flags
   assert.strictEqual(rows[0].text, 'Place 1  00:00 - 07:40');   // zone of the phone (+60 min)
   assert.strictEqual(rows[1].text, 'Vehicle?  24 min - 18 km');
-  assert.strictEqual(rows[3].text, 'Not recorded 11:00-13:00 - location was switched off');
-  assert.strictEqual(rows[4].label, 'Train');               // chosen on the phone: no "?"
-  assert.ok(/^at least /.test(rows[4].detail));             // a trip with a gap is partial
-  assert.strictEqual(rows[5].text, 'Not recorded 17:40-17:50 - reason unknown');   // unknown reason code
-  assert.strictEqual(rows[6].text, 'Not recorded 18:00-21:00 - the app was restarted');
-  assert.strictEqual(rows[7].label, 'Other?');              // unknown mode: "Other", never an error
+  assert.strictEqual(rows[3].label, 'Train');               // chosen on the phone: no "?"
+  assert.ok(/^at least /.test(rows[3].detail));             // a trip with a gap is partial
+  assert.strictEqual(rows[4].label, 'Other?');              // unknown mode: "Other", never an error
   assert.ok(isGapOnly(d.trips[2]) && !isGapOnly(d.trips[0]));
   // gap-only trips are not trips
   assert.strictEqual(rows.filter((r) => r.kind === 'trip').length, 3);
@@ -160,7 +159,7 @@ const day = (date, extra = {}) => ({
   assert.strictEqual(new Date(r.from).toISOString(), '2026-12-10T23:00:00.000Z'); assert.strictEqual(r.to - r.from, 86400000 - 1);
   assert.strictEqual(dayRange({ date: '2026-03-29', tz_offset_min: 60 }, 120).to - dayRange({ date: '2026-03-29', tz_offset_min: 60 }, 120).from, 23 * 3600000 - 1); // a 23 h day
   assert.strictEqual(gapReasonText('no_fix'), 'no position found'); assert.strictEqual(modeLabel('nonsense'), 'Other');
-  console.log('timeline: stays, trips, gaps, gap-only, unknown mode and reason, trip card, zones: OK');
+  console.log('timeline: stays, trips, no gap rows, gap-only, unknown mode and reason, trip card, zones: OK');
 }
 
 // ---- 6. statistics: merged histogram vs exact percentile (tolerance 1.0 km/h, DAYS.md 6.1)

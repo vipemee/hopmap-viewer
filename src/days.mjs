@@ -189,7 +189,7 @@ export function gapReasonText(code) {
 
 /* ---------- Days list (V-D1) ---------- */
 
-/** A trip that holds only a gap (DAYS.md 12.1): shown as "Not recorded", never as a trip, never counted. */
+/** A trip that holds only a gap (DAYS.md 12.1): never drawn, never a trip, never counted. */
 export function isGapOnly(trip) {
   return !!trip && !(trip.moving_s > 0) && !(trip.distance_m > 0) && Array.isArray(trip.gaps) && trip.gaps.length >= 1;
 }
@@ -252,38 +252,29 @@ export function dayRows(daysMap, today) {
 }
 
 /**
- * Rows of the day timeline in time order: stay ("Place 1"), trip (activity, duration, distance), gap (muted,
- * "Not recorded 11:00-13:00 - reason"). A gap inside a stay or a trip, and a gap-only trip, are gap rows;
+ * Rows of the day timeline in time order: stay ("Place 1"), trip (activity, duration, distance).
+ * A silent period (a gap inside a stay or a trip, a gap-only trip) is NOT drawn (owner decision V-OD, 2026-12-13): the
+ * data keeps its gap flags, the reason is told in the trace view, in find a moment and in the status sentence;
  * a trip with a gap is partial ("at least"). Each row: { kind, start, end, label, detail, when, key, ... }.
  */
 export function dayTimeline(day) {
   const off = tzOf(day);
   const rows = [];
   const span = (a, b) => clockTz(a, off) + ' - ' + clockTz(b, off);
-  const gapRow = (g, from) => ({
-    kind: 'gap', start: g.start, end: g.end, key: 'gap:' + g.start, from,
-    label: tx('days_not_recorded'), when: clockTz(g.start, off) + '-' + clockTz(g.end, off), detail: gapReasonText(g.reason),
-    text: tx('days_not_recorded_text', { from: clockTz(g.start, off), to: clockTz(g.end, off), reason: gapReasonText(g.reason) }),
-  });
   for (const s of Array.isArray(day.stays) ? day.stays : []) {
     if (!s || !isNum(s.start) || !isNum(s.end)) continue;
     const label = isNum(s.place) ? tx('days_place', { n: s.place }) : tx('days_place_unnamed');
     rows.push({ kind: 'stay', start: s.start, end: s.end, key: 'stay:' + s.start, label, when: span(s.start, s.end), text: `${label}  ${span(s.start, s.end)}` });
-    for (const g of Array.isArray(s.gaps) ? s.gaps : []) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, 'stay'));
   }
   for (const t of Array.isArray(day.trips) ? day.trips : []) {
     if (!t || !isNum(t.start) || !isNum(t.end)) continue;
-    if (isGapOnly(t)) {
-      for (const g of t.gaps) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, 'gaponly'));
-      continue;
-    }
+    if (isGapOnly(t)) continue;   // a silence, not a trip: nothing drawn
     const partial = Array.isArray(t.gaps) && t.gaps.length > 0;
     const title = tripTitle(t);
     const nums = (partial ? tx('days_at_least_sp') : '') + fmtSecs(isNum(t.moving_s) && t.moving_s > 0 ? t.moving_s : (t.end - t.start) / 1000) + ' - ' + fmtDist(isNum(t.distance_m) ? t.distance_m : 0);
     rows.push({ kind: 'trip', start: t.start, end: t.end, key: 'trip:' + t.start, label: title, when: span(t.start, t.end), detail: nums, partial, trip: t, text: `${title}  ${nums}` });
-    for (const g of partial ? t.gaps : []) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, 'trip'));
   }
-  rows.sort((a, b) => (a.start - b.start) || (a.kind === 'gap' ? 1 : 0) - (b.kind === 'gap' ? 1 : 0));
+  rows.sort((a, b) => a.start - b.start);
   return rows;
 }
 
