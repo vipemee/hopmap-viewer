@@ -37,12 +37,17 @@ const STATE_KEY = { still: 'status_state_still', walking: 'status_state_walking'
 /** MV4: state unknown = no usable position; any word this reader does not know is read the same way (STATUS-REPORT.md: never as movement). */
 const isUnknownState = (state) => typeof state === 'string' && !Object.hasOwn(STATE_KEY, state);
 
+/** ST1-3: the provider of the last fix (`lastFixSrc`), as the word the sentence shows; absent or unknown value = no source. */
+const SOURCE_LABEL = { gps: 'GPS', network: 'network', fused: 'fused' };
+export const sourceLabel = (src) => (typeof src === 'string' && Object.hasOwn(SOURCE_LABEL, src) ? SOURCE_LABEL[src] : null);
+
 const num = (x) => (Number.isFinite(x) ? x : null);
 
 /**
  * @param status     the picked status object, or null (old phone, none yet)
  * @param opts       { nowMs, lastNewsMs } lastNewsMs = when the phone last uploaded trace data (0 / NaN if unknown)
- * @returns null (nothing to say) or { key, params, tone: 'info'|'ok'|'warn'|'overdue', kind, notCurrent }
+ * @returns null (nothing to say) or { key, params, tone: 'info'|'ok'|'warn'|'overdue', kind, notCurrent, badge }
+ *          badge = the marker carries the small warning badge (ST1: a reported problem, or the status is late)
  */
 export function evaluateStatus(status, { nowMs, lastNewsMs } = {}) {
   const news = num(lastNewsMs) || 0;
@@ -51,7 +56,7 @@ export function evaluateStatus(status, { nowMs, lastNewsMs } = {}) {
   const usable = status && status.v === 1 && num(status.at) !== null;
   if (!usable) {
     if (!news) return null;
-    return { key: 'status_unknown_old_phone', params: { at: at(news) }, tone: 'info', kind: 'old_phone', notCurrent: false };
+    return { key: 'status_unknown_old_phone', params: { at: at(news) }, tone: 'info', kind: 'old_phone', notCurrent: false, badge: false };
   }
 
   const statusNewer = status.at >= news;
@@ -64,12 +69,12 @@ export function evaluateStatus(status, { nowMs, lastNewsMs } = {}) {
       // The own paired phone's level is kept (solo viewer, owner decision 2026-12-13); group sharing is not shown by this viewer.
       const pct = status.battery ? num(status.battery.pct) : null;
       const key = status.gasp === 'battery_low' ? (pct !== null ? 'status_last_gasp_battery_low' : 'status_last_gasp_battery_low_nopct') : 'status_last_gasp_' + status.gasp;
-      return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : '' }, tone: 'warn', kind: 'reported', notCurrent: true };
+      return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : '' }, tone: 'warn', kind: 'reported', notCurrent: true, badge: true };
     }
     if (PROBLEM_KEY[status.reason]) {
       let key = PROBLEM_KEY[status.reason];
       if (status.reason === 'upload_failing' && typeof status.detail === 'string' && Object.hasOwn(UPLOAD_DETAIL_KEY, status.detail)) key = UPLOAD_DETAIL_KEY[status.detail];
-      return { key, params: { since, at: at(status.at) }, tone: 'warn', kind: 'reported', notCurrent: NOT_CURRENT_REASONS.has(status.reason) };
+      return { key, params: { since, at: at(status.at) }, tone: 'warn', kind: 'reported', notCurrent: NOT_CURRENT_REASONS.has(status.reason), badge: true };
     }
     // an unknown reason code (newer phone): fall through to what we can still say honestly
   }
@@ -87,33 +92,36 @@ export function evaluateStatus(status, { nowMs, lastNewsMs } = {}) {
   }
   if (nextBy === null) {
     // a status without any promise says nothing about silence: the plain "last seen"
-    return { key: 'status_unknown_old_phone', params: { at: at(lastNews) }, tone: 'info', kind: 'old_phone', notCurrent: false };
+    return { key: 'status_unknown_old_phone', params: { at: at(lastNews) }, tone: 'info', kind: 'old_phone', notCurrent: false, badge: false };
   }
 
   if (nowMs > nextBy + SKEW_MS) {
     const every = fmtSpan(declared ?? DEFAULT_MOVING_DECLARED_MS, { approx: true });
     if (statusNewer && state === 'still') {
-      return { key: 'status_overdue_still', params: { at: at(lastNews), every, since: at(num(status.stillSince) ?? status.at) }, tone: 'overdue', kind: 'overdue', notCurrent: true };
+      // ST1-3: late = "Probably here ..." (replaces status_overdue_still), with the badge
+      return { key: 'status_probably_still', params: { since: at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at), at: at(lastNews) }, tone: 'overdue', kind: 'overdue', notCurrent: true, badge: true };
     }
     const lastState = statusNewer && state !== null ? (Object.hasOwn(STATE_KEY, state) ? STATE_KEY[state] : 'status_state_unknown') : 'status_state_moving';
-    return { key: 'status_overdue', params: { at: at(lastNews), every, laststate: lastState }, tone: 'overdue', kind: 'overdue', notCurrent: true };
+    return { key: 'status_overdue', params: { at: at(lastNews), every, laststate: lastState }, tone: 'overdue', kind: 'overdue', notCurrent: true, badge: true };
   }
 
   // 3. Announced quiet period.
   if (statusNewer && state === 'still') {
     const night = status.reason === 'night_quiet' || status.mode === 'night';
+    const source = sourceLabel(status.lastFixSrc);
+    const since = at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at);
     return {
-      key: night ? 'status_night_quiet' : 'status_still',
-      params: { since: at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at), at: at(status.at), next: at(nextBy) },
-      tone: 'ok', kind: 'quiet', notCurrent: false,
+      key: night ? 'status_night_quiet' : (source ? 'status_here_still' : 'status_here_still_nosrc'),
+      params: night ? { since, at: at(status.at) } : source ? { since, at: at(status.at), source } : { since, at: at(status.at) },
+      tone: 'ok', kind: 'quiet', notCurrent: false, badge: false,
     };
   }
 
   // 3b. The phone cannot tell its movement (state unknown, no reason given): never drawn as moving or still.
   if (statusNewer && isUnknownState(state)) {
-    return { key: 'status_state_unknown_now', params: { at: at(status.at) }, tone: 'info', kind: 'unknown', notCurrent: true };
+    return { key: 'status_state_unknown_now', params: { at: at(status.at) }, tone: 'info', kind: 'unknown', notCurrent: true, badge: false };
   }
 
   // 4. Moving, inside its promise.
-  return { key: 'status_moving', params: { ago: fmtSpan(nowMs - lastNews) }, tone: 'ok', kind: 'moving', notCurrent: false };
+  return { key: 'status_moving', params: { ago: fmtSpan(nowMs - lastNews) }, tone: 'ok', kind: 'moving', notCurrent: false, badge: false };
 }

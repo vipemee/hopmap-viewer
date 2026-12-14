@@ -221,6 +221,8 @@
   var GASPS = /* @__PURE__ */ new Set(["battery_low", "shutdown", "location_off", "permission_revoked"]);
   var STATE_KEY = { still: "status_state_still", walking: "status_state_walking", vehicle: "status_state_vehicle" };
   var isUnknownState = (state) => typeof state === "string" && !Object.hasOwn(STATE_KEY, state);
+  var SOURCE_LABEL = { gps: "GPS", network: "network", fused: "fused" };
+  var sourceLabel = (src) => typeof src === "string" && Object.hasOwn(SOURCE_LABEL, src) ? SOURCE_LABEL[src] : null;
   var num = (x) => Number.isFinite(x) ? x : null;
   function evaluateStatus(status, { nowMs, lastNewsMs: lastNewsMs2 } = {}) {
     const news = num(lastNewsMs2) || 0;
@@ -228,7 +230,7 @@
     const usable = status && status.v === 1 && num(status.at) !== null;
     if (!usable) {
       if (!news) return null;
-      return { key: "status_unknown_old_phone", params: { at: at(news) }, tone: "info", kind: "old_phone", notCurrent: false };
+      return { key: "status_unknown_old_phone", params: { at: at(news) }, tone: "info", kind: "old_phone", notCurrent: false, badge: false };
     }
     const statusNewer = status.at >= news;
     const state = typeof status.state === "string" ? status.state : null;
@@ -237,12 +239,12 @@
       if (status.reason === "last_gasp" && GASPS.has(status.gasp)) {
         const pct = status.battery ? num(status.battery.pct) : null;
         const key = status.gasp === "battery_low" ? pct !== null ? "status_last_gasp_battery_low" : "status_last_gasp_battery_low_nopct" : "status_last_gasp_" + status.gasp;
-        return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : "" }, tone: "warn", kind: "reported", notCurrent: true };
+        return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : "" }, tone: "warn", kind: "reported", notCurrent: true, badge: true };
       }
       if (PROBLEM_KEY[status.reason]) {
         let key = PROBLEM_KEY[status.reason];
         if (status.reason === "upload_failing" && typeof status.detail === "string" && Object.hasOwn(UPLOAD_DETAIL_KEY, status.detail)) key = UPLOAD_DETAIL_KEY[status.detail];
-        return { key, params: { since, at: at(status.at) }, tone: "warn", kind: "reported", notCurrent: NOT_CURRENT_REASONS.has(status.reason) };
+        return { key, params: { since, at: at(status.at) }, tone: "warn", kind: "reported", notCurrent: NOT_CURRENT_REASONS.has(status.reason), badge: true };
       }
     }
     const lastNews = Math.max(news, status.at);
@@ -255,30 +257,33 @@
       nextBy = status.at + declared + slackFor(declared);
     }
     if (nextBy === null) {
-      return { key: "status_unknown_old_phone", params: { at: at(lastNews) }, tone: "info", kind: "old_phone", notCurrent: false };
+      return { key: "status_unknown_old_phone", params: { at: at(lastNews) }, tone: "info", kind: "old_phone", notCurrent: false, badge: false };
     }
     if (nowMs > nextBy + SKEW_MS) {
       const every = fmtSpan(declared ?? DEFAULT_MOVING_DECLARED_MS, { approx: true });
       if (statusNewer && state === "still") {
-        return { key: "status_overdue_still", params: { at: at(lastNews), every, since: at(num(status.stillSince) ?? status.at) }, tone: "overdue", kind: "overdue", notCurrent: true };
+        return { key: "status_probably_still", params: { since: at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at), at: at(lastNews) }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
       }
       const lastState = statusNewer && state !== null ? Object.hasOwn(STATE_KEY, state) ? STATE_KEY[state] : "status_state_unknown" : "status_state_moving";
-      return { key: "status_overdue", params: { at: at(lastNews), every, laststate: lastState }, tone: "overdue", kind: "overdue", notCurrent: true };
+      return { key: "status_overdue", params: { at: at(lastNews), every, laststate: lastState }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
     }
     if (statusNewer && state === "still") {
       const night = status.reason === "night_quiet" || status.mode === "night";
+      const source = sourceLabel(status.lastFixSrc);
+      const since = at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at);
       return {
-        key: night ? "status_night_quiet" : "status_still",
-        params: { since: at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at), at: at(status.at), next: at(nextBy) },
+        key: night ? "status_night_quiet" : source ? "status_here_still" : "status_here_still_nosrc",
+        params: night ? { since, at: at(status.at) } : source ? { since, at: at(status.at), source } : { since, at: at(status.at) },
         tone: "ok",
         kind: "quiet",
-        notCurrent: false
+        notCurrent: false,
+        badge: false
       };
     }
     if (statusNewer && isUnknownState(state)) {
-      return { key: "status_state_unknown_now", params: { at: at(status.at) }, tone: "info", kind: "unknown", notCurrent: true };
+      return { key: "status_state_unknown_now", params: { at: at(status.at) }, tone: "info", kind: "unknown", notCurrent: true, badge: false };
     }
-    return { key: "status_moving", params: { ago: fmtSpan(nowMs - lastNews) }, tone: "ok", kind: "moving", notCurrent: false };
+    return { key: "status_moving", params: { ago: fmtSpan(nowMs - lastNews) }, tone: "ok", kind: "moving", notCurrent: false, badge: false };
   }
 
   // src/pairing.mjs
@@ -653,11 +658,13 @@
     "watch_fix_title": "Position asked from the phone",
     "watch_fix_popup": "At {at}{acc}.",
     // V-F9: status sentences (hopmap docs/STATUS-REPORT.md section 5). PROPOSAL wording, owner decision q3 pending.
-    "status_still": "Probably here: still since {since}. Checked {at}, next news expected by {next}.",
-    "status_night_quiet": "Probably here: night mode, still since {since}. Checked {at}, next news expected by {next}.",
+    "status_here_still": "Here, still since {since} (checked {at}, {source}).",
+    "status_here_still_nosrc": "Here, still since {since} (checked {at}).",
+    "status_probably_still": "Probably here, still since {since}; last check {at}.",
+    "status_night_quiet": "Here, still since {since} (night mode, checked {at}).",
+    "status_warning": "Warning: {text}",
     "status_moving": "Moving, updated {ago} ago.",
     "status_overdue": "No news since {at} (expected every {every}). Last known: {laststate}. It may be in a tunnel or without network. Do not assume this is the current position.",
-    "status_overdue_still": "No news since {at} (expected every {every}). Last known: still at this place since {since}.",
     "status_location_off": "Location is switched off on this phone since {since}.",
     "status_permission_missing": "HopMap has no location permission on this phone since {since}.",
     "status_recording_disabled": "Recording is switched off on this phone since {since}.",
@@ -4660,15 +4667,39 @@ ${rBlocks.join(",\n")}
   var watchMarker = null;
   var lastNewsMs = 0;
   var currentFrog = null;
-  function applyCurrentDim(notCurrent) {
+  function statusSentenceOf(ev) {
+    if (!ev) return "";
+    const params = { ...ev.params };
+    if (params.laststate) params.laststate = t(params.laststate);
+    return t(ev.key, params);
+  }
+  function applyCurrentDim(ev) {
     const m = currentFrog;
     if (!m) return;
+    const notCurrent = !!(ev && ev.notCurrent);
+    const sentence = statusSentenceOf(ev);
     const el = m.getElement && m.getElement();
-    if (el) el.classList.toggle("not-current", !!notCurrent);
+    if (el) {
+      el.classList.toggle("not-current", notCurrent);
+      let badge = el.querySelector(".frog-badge");
+      if (ev && ev.badge) {
+        const text = t("status_warning", { text: sentence });
+        if (!badge) {
+          badge = document.createElement("span");
+          badge.className = "frog-badge";
+          badge.setAttribute("role", "img");
+          badge.textContent = "!";
+          el.appendChild(badge);
+        }
+        badge.setAttribute("aria-label", text);
+        badge.title = text;
+      } else if (badge) badge.remove();
+    }
     const pop = m.getPopup && m.getPopup();
     if (pop) {
       if (m._origPopup === void 0) m._origPopup = pop.getContent();
-      pop.setContent(notCurrent && typeof m._origPopup === "string" ? m._origPopup.replace("Current position", escHtml(t("status_not_current"))) : m._origPopup);
+      const base = notCurrent && typeof m._origPopup === "string" ? m._origPopup.replace("Current position", escHtml(t("status_not_current"))) : m._origPopup;
+      pop.setContent(typeof base === "string" && sentence ? `${base}<p class="popup-status ${escHtml(ev.tone)}">${escHtml(sentence)}</p>` : base);
     }
   }
   function newsTimeOf(entry, file) {
@@ -4779,11 +4810,7 @@ ${rBlocks.join(",\n")}
     }
     const status = statusOf(dir);
     const ev = evaluateStatus(status, { nowMs: Date.now(), lastNewsMs });
-    const params = ev ? { ...ev.params } : {};
-    if (params.laststate) params.laststate = t(params.laststate);
-    $("statusSentence").textContent = ev ? t(ev.key, params) : "";
-    box.className = "phone-status" + (ev && ev.tone === "warn" ? " warn" : ev && ev.tone === "overdue" ? " overdue" : "");
-    applyCurrentDim(!!(ev && ev.notCurrent));
+    applyCurrentDim(ev);
     const mine = watch.dir === dir;
     const answer = mine ? answerFor(watch.lease, status) : null;
     const view = mine ? leaseView(watch.lease, Date.now(), answer) : { name: "idle" };

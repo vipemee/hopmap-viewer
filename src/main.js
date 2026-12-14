@@ -2716,16 +2716,46 @@ let watchMarker = null;          // the fresh position of a watch answer
 let lastNewsMs = 0;              // when the active phone's trace was last uploaded
 let currentFrog = null;          // marker of the selected phone's current position (dimmed when it is not current)
 
-/** V-F9: an overdue phone, or one that reported a problem, is never presented as a position: dim the marker and say so. */
-function applyCurrentDim(notCurrent) {
+/** The status sentence of an evaluation, in words (the `laststate` key is resolved here). */
+function statusSentenceOf(ev) {
+  if (!ev) return '';
+  const params = { ...ev.params };
+  if (params.laststate) params.laststate = t(params.laststate);
+  return t(ev.key, params);
+}
+
+/**
+ * V-F9 / V-ST1: an overdue phone, or one that reported a problem, is never presented as a position: dim the marker and say so.
+ * The status sentence is shown ONLY in the popup of the touched marker; a small warning badge (amber "!", with an
+ * accessible text) flags a problem or a late status without touching; a normal status shows nothing.
+ */
+function applyCurrentDim(ev) {
   const m = currentFrog;
   if (!m) return;
+  const notCurrent = !!(ev && ev.notCurrent);
+  const sentence = statusSentenceOf(ev);
   const el = m.getElement && m.getElement();
-  if (el) el.classList.toggle('not-current', !!notCurrent);
+  if (el) {
+    el.classList.toggle('not-current', notCurrent);
+    let badge = el.querySelector('.frog-badge');
+    if (ev && ev.badge) {
+      const text = t('status_warning', { text: sentence });
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'frog-badge';
+        badge.setAttribute('role', 'img');
+        badge.textContent = '!';
+        el.appendChild(badge);
+      }
+      badge.setAttribute('aria-label', text);
+      badge.title = text;
+    } else if (badge) badge.remove();
+  }
   const pop = m.getPopup && m.getPopup();
   if (pop) {
     if (m._origPopup === undefined) m._origPopup = pop.getContent();
-    pop.setContent(notCurrent && typeof m._origPopup === 'string' ? m._origPopup.replace('Current position', escHtml(t('status_not_current'))) : m._origPopup);
+    const base = notCurrent && typeof m._origPopup === 'string' ? m._origPopup.replace('Current position', escHtml(t('status_not_current'))) : m._origPopup;
+    pop.setContent(typeof base === 'string' && sentence ? `${base}<p class="popup-status ${escHtml(ev.tone)}">${escHtml(sentence)}</p>` : base);
   }
 }
 
@@ -2825,11 +2855,7 @@ function renderStatusBox() {
   if (!show) { removeWatchMarker(); return; }
   const status = statusOf(dir);
   const ev = evaluateStatus(status, { nowMs: Date.now(), lastNewsMs });
-  const params = ev ? { ...ev.params } : {};
-  if (params.laststate) params.laststate = t(params.laststate);
-  $('statusSentence').textContent = ev ? t(ev.key, params) : '';
-  box.className = 'phone-status' + (ev && ev.tone === 'warn' ? ' warn' : ev && ev.tone === 'overdue' ? ' overdue' : '');
-  applyCurrentDim(!!(ev && ev.notCurrent));
+  applyCurrentDim(ev);
   const mine = watch.dir === dir;
   const answer = mine ? answerFor(watch.lease, status) : null;
   const view = mine ? leaseView(watch.lease, Date.now(), answer) : { name: 'idle' };

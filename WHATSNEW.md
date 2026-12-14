@@ -2,6 +2,12 @@
 
 Per-release novelties, by category. Newest first.
 
+## Unreleased
+
+### Improvements
+
+- Phone status only on touch (V-ST1, owner decisions 2026-12-14): the permanent status line in the right panel is gone. The sentence now appears only in the popup of the phone's marker on the map, and a small amber "!" badge on the marker (with a text for screen readers and a tooltip, "Warning: ...") shows without touching when the phone reported a problem (no network, no GPS signal, uploads failing, location off, permission missing, recording off, battery saver, last message before silence) or when its status is late. A normal status shows nothing. New wording: "Here, still since 02:10 (checked 09:40, GPS)." while the check is on time (the source, GPS, network or fused, comes from the phone and is left out when unknown), "Probably here, still since 02:10; last check 09:40." when the check is late, "Here, still since 02:10 (night mode, checked 09:40)." at night. The marker is still dimmed when the position is not necessarily current. The "Request position now" button and its lines are unchanged.
+
 ## 0.1.0-beta4 (works with phone app 0.1.0-beta33) (V-MV, works with phone app after MV4)
 
 ### Improvements

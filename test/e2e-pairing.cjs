@@ -476,11 +476,14 @@ async function run() {
   {
     const DEV = 'mydevice', WREQ = 'HopMap/solo/mydevice/watch.req', SEALED_STATUS = 'HopMap/solo/mydevice/status.sealed';
     await waitFor(`!document.getElementById('phoneStatus').hidden`, 'status box');
+    // V-ST1: no permanent status line; the sentence is read from the popup of the touched marker (a click opens it, a second click closes it again)
+    if (await js(`!!document.getElementById('statusSentence')`)) throw new Error('a permanent status line is still there');
+    await js(`window.__sentence = () => { for (const el of document.querySelectorAll('.frog-icon')) { el.click(); const p = document.querySelector('.leaflet-popup-content .popup-status'); const txt = p ? p.textContent : ''; el.click(); if (txt) return txt; } return ''; }; window.__badge = () => { const b = document.querySelector('.frog-badge'); return b ? { text: b.getAttribute('aria-label'), title: b.title } : null; }; true`);
     if (files.has(WREQ)) throw new Error('watch.req written before any request');
     // V-F9: a phone without status.sealed: "Last seen", nothing else, no warning colour
-    await waitFor(`/Last seen .*does not announce its status/.test(document.getElementById('statusSentence').textContent)`, 'old-phone sentence');
-    if (await js(`document.getElementById('phoneStatus').className`) !== 'phone-status') throw new Error('old phone shown with a warning tone');
-    ok('old phone (no status.sealed): "Last seen", no "phone dead", no warning');
+    await waitFor(`/Last seen .*does not announce its status/.test(window.__sentence())`, 'old-phone sentence');
+    if (await js(`!!window.__badge()`)) throw new Error('old phone shown with a warning badge');
+    ok('old phone (no status.sealed): "Last seen" in the popup only, no "phone dead", no badge');
     const markers0 = await js(`document.querySelectorAll('.leaflet-marker-icon').length`);
     await js(`document.getElementById('watchBtn').click()`);
     await waitFor(`/Request sent at/.test(document.getElementById('watchLine').textContent)`, 'request sent line');
@@ -510,9 +513,9 @@ async function run() {
     ok('status.sealed read with a conditional GET (304 seen)');
 
     // V-F9: the sentence under the position, announced quiet period, then a reported problem (warning, marker dimmed), then back to normal
-    await waitFor(`/^Probably here: still since \\d\\d:\\d\\d\\. Checked \\d\\d:\\d\\d, next news expected by/.test(document.getElementById('statusSentence').textContent)`, 'still sentence');
-    if (await js(`document.getElementById('phoneStatus').className`) !== 'phone-status') throw new Error('announced quiet period shown with a warning tone');
-    ok('announced quiet period: "Probably here: still since ..." (no warning)');
+    await waitFor(`/^Here, still since \\d\\d:\\d\\d \\(checked \\d\\d:\\d\\d\\)\\.$/.test(window.__sentence())`, 'still sentence');
+    if (await js(`!!window.__badge()`)) throw new Error('announced quiet period shown with a warning badge');
+    ok('announced quiet period: "Here, still since ... (checked ...)" in the popup, no badge');
     const sendStatus = async (extra) => {
       const t0 = Date.now();
       seq += 1;
@@ -522,29 +525,37 @@ async function run() {
     };
     let seq = 1;
     await sendStatus({ reason: 'location_off', reasonSince: Date.now() - 300000 });
-    await waitFor(`/^Location is switched off on this phone since/.test(document.getElementById('statusSentence').textContent)`, 'location off sentence');
-    if (!/warn/.test(await js(`document.getElementById('phoneStatus').className`))) throw new Error('reported problem without warning tone');
+    await waitFor(`/^Location is switched off on this phone since/.test(window.__sentence())`, 'location off sentence');
+    if (!(await js(`!!window.__badge()`))) throw new Error('reported problem without the warning badge');
     await waitFor(`!!document.querySelector('.frog-icon.not-current')`, 'dimmed marker');
     ok('reported problem (location off): own sentence, warning tone, the last position is dimmed as not current');
     await sendStatus({ reason: 'last_gasp', gasp: 'battery_low', battery: { pct: 14, charging: false } });
-    await waitFor(`/battery low \\(about 14 %\\)/.test(document.getElementById('statusSentence').textContent)`, 'last gasp sentence');
+    await waitFor(`/battery low \\(about 14 %\\)/.test(window.__sentence())`, 'last gasp sentence');
     ok('last gasp (battery low) sentence');
     // upload_failing (phone STATUS-REPORT.md): warning tone, own sentence per detail, never "no network", position dimmed
     await sendStatus({ reason: 'upload_failing', detail: 'corrupt', reasonSince: Date.now() - 300000 });
-    await waitFor(`/^Uploads have been failing since .*a history file on the server is damaged/.test(document.getElementById('statusSentence').textContent)`, 'upload failing (corrupt) sentence');
-    if (!/warn/.test(await js(`document.getElementById('phoneStatus').className`))) throw new Error('upload_failing without warning tone');
+    await waitFor(`/^Uploads have been failing since .*a history file on the server is damaged/.test(window.__sentence())`, 'upload failing (corrupt) sentence');
+    if (!(await js(`!!window.__badge()`))) throw new Error('upload_failing without the warning badge');
     await waitFor(`!!document.querySelector('.frog-icon.not-current')`, 'dimmed marker (upload failing)');
     await sendStatus({ reason: 'upload_failing', detail: 'future-value', reasonSince: Date.now() - 300000 });
-    await waitFor(`/^Uploads have been failing since \\d\\d:\\d\\d; positions are kept on the phone/.test(document.getElementById('statusSentence').textContent)`, 'upload failing plain sentence');
+    await waitFor(`/^Uploads have been failing since \\d\\d:\\d\\d; positions are kept on the phone/.test(window.__sentence())`, 'upload failing plain sentence');
     ok('upload_failing: own sentence (corrupt, then an unknown detail gives the plain one), warning tone, position dimmed');
     // MV4 no_gps_fix: state unknown, warning tone, position not necessarily current
     await sendStatus({ state: 'unknown', reason: 'no_gps_fix', reasonSince: Date.now() - 300000 });
-    await waitFor(`/^No GPS signal since \\d\\d:\\d\\d: the phone only gets coarse positions, so the movement is unknown/.test(document.getElementById('statusSentence').textContent)`, 'no GPS signal sentence');
-    if (!/warn/.test(await js(`document.getElementById('phoneStatus').className`))) throw new Error('no_gps_fix without warning tone');
+    await waitFor(`/^No GPS signal since \\d\\d:\\d\\d: the phone only gets coarse positions, so the movement is unknown/.test(window.__sentence())`, 'no GPS signal sentence');
+    if (!(await js(`!!window.__badge()`))) throw new Error('no_gps_fix without the warning badge');
     await waitFor(`!!document.querySelector('.frog-icon.not-current')`, 'dimmed marker (no GPS signal)');
     ok('no_gps_fix: own sentence, warning tone, position dimmed as not current');
+    // ST1: a late status (past nextNewsBy): "Probably here, ...", the badge says so, the position is dimmed
+    await sendStatus({ nextNewsBy: Date.now() - 600000, lastFixSrc: 'gps' });
+    await waitFor(`/^Probably here, still since \\d\\d:\\d\\d; last check \\d\\d:\\d\\d\\.$/.test(window.__sentence()) && !!document.querySelector('.frog-icon.not-current')`, 'late sentence');
+    if (!/^Warning: Probably here/.test((await js(`window.__badge()`) || {}).text || '')) throw new Error('late status: the badge has no accessible text');
+    ok('late status: "Probably here ... last check ...", warning badge with its text, position dimmed');
+    await sendStatus({ lastFixSrc: 'gps' });
+    await waitFor(`/^Here, still since \\d\\d:\\d\\d \\(checked \\d\\d:\\d\\d, GPS\\)\\.$/.test(window.__sentence())`, 'fresh sentence with the source');
+    ok('fresh status with lastFixSrc: the source is named');
     await sendStatus({});
-    await waitFor(`/^Probably here: still since/.test(document.getElementById('statusSentence').textContent) && !document.querySelector('.frog-icon.not-current')`, 'back to normal');
+    await waitFor(`/^Here, still since/.test(window.__sentence()) && !document.querySelector('.frog-icon.not-current') && !window.__badge()`, 'back to normal');
     ok('problem over: normal sentence, marker back to normal');
     // an old, replayed status (lower seq) is ignored
     const keep = files.get(SEALED_STATUS);
@@ -552,7 +563,7 @@ async function run() {
     await new Promise((r) => setTimeout(r, 4500));
     await js(`document.getElementById('refreshBtn').click()`);
     await new Promise((r) => setTimeout(r, 1500));
-    if (!/^Probably here: still since/.test(await js(`document.getElementById('statusSentence').textContent`))) throw new Error('a replayed lower seq was shown');
+    if (!/^Here, still since/.test(await js(`window.__sentence()`))) throw new Error('a replayed lower seq was shown');
     files.set(SEALED_STATUS, keep);
     ok('replayed status with a lower seq ignored');
 
@@ -588,8 +599,8 @@ async function run() {
     const bounds = await js(`(() => { const loc = ${loc}; const i = document.getElementById('momentInput'); return { min: i.min, max: i.max, off: i.disabled, minOk: i.min === loc(${utc(10, 0)}).slice(0, 16), maxOk: i.max === loc(${utc(10, 4)}).slice(0, 16) }; })()`);
     if (bounds.off || !bounds.minOk || !bounds.maxOk) throw new Error('find a moment: min and max must be the displayed period: ' + JSON.stringify(bounds));
     await ask(utc(10, 2), false);
-    await waitFor(`/A point was recorded exactly then\\./.test(document.getElementById('momentInfo').textContent) && !!document.querySelector('.leaflet-popup-content')`, 'exact moment answered with a popup');
-    const pop = await js(`document.querySelector('.leaflet-popup-content').textContent`);
+    await waitFor(`/A point was recorded exactly then\\./.test(document.getElementById('momentInfo').textContent) && [...document.querySelectorAll('.leaflet-popup-content')].some((e) => /^Point #3, /.test(e.textContent))`, 'exact moment answered with a popup');
+    const pop = await js(`[...document.querySelectorAll('.leaflet-popup-content')].map((e) => e.textContent).find((x) => /^Point #3, /.test(x)) || ''`);
     if (!/^Point #3, /.test(pop) || !/exactly then/.test(pop)) throw new Error('moment popup: ' + pop);
     if (!/Filtered point 3\/5/.test(await js(`document.getElementById('pointInfo').textContent`))) throw new Error('the point panel must show point 3 of 5');
     await ask(utc(10, 2, 20), true);

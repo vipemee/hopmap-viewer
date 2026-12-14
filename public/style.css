@@ -395,8 +395,11 @@ tr.cat-stopped td:first-child { color: var(--amber-text); font-weight: 600; }
 .phone-status { margin: 8px 12px; padding: 8px 10px; border-radius: 8px; background: var(--g-950); color: var(--on-dark-muted); border-left: 3px solid var(--g-500); font-size: 12px; line-height: 1.45; }
 .phone-status p { margin: 0 0 6px; }
 .phone-status p:empty { display: none; }
-.phone-status.warn { background: #3b3112; color: #f6e2a0; border-left-color: #d9a21b; }
-.phone-status.overdue { color: #ffc9c0; border-left-color: #e5604f; }.frog-icon.not-current svg { opacity: .4; filter: grayscale(.8); }
+/* V-ST1: no permanent status line; the sentence is in the popup of the marker, a small amber "!" badge flags a problem or a late status */
+.frog-icon.not-current svg { opacity: .4; filter: grayscale(.8); }
+.frog-badge { position: absolute; right: -3px; top: -5px; width: 15px; height: 15px; border-radius: 50%; background: #f2a30f; color: #1b1300; border: 1.5px solid #fff; font: 700 11px/12px system-ui, sans-serif; text-align: center; box-shadow: 0 1px 2px rgba(0,0,0,.4); pointer-events: none; }
+.popup-status { margin: 6px 0 0; padding-top: 5px; border-top: 1px solid #d6dcd8; }
+.popup-status.warn, .popup-status.overdue { color: #8a4b00; font-weight: 600; }
 
 /* Days and Stats pages (V-D1, V-D4): one line per row, detail on click */
 .days-title { margin: 0 0 10px; font-size: 18px; display: flex; align-items: baseline; gap: 12px; }

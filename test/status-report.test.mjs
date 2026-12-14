@@ -23,7 +23,7 @@ assert.strictEqual(fmtSpan(15 * M, { approx: true }), '~15 min'); assert.strictE
 assert.strictEqual(fmtSpan(-5), '0 s');
 
 // ---- every key of the doc exists in the catalogue (the doc table, section 5)
-for (const k of ['status_still', 'status_night_quiet', 'status_moving', 'status_overdue', 'status_overdue_still', 'status_location_off', 'status_permission_missing',
+for (const k of ['status_here_still', 'status_here_still_nosrc', 'status_probably_still', 'status_warning', 'status_night_quiet', 'status_moving', 'status_overdue', 'status_location_off', 'status_permission_missing',
   'status_recording_disabled', 'status_battery_saver', 'status_no_network', 'status_no_gps_fix', 'status_state_unknown', 'status_state_unknown_now', 'status_upload_failing', 'status_upload_failing_corrupt', 'status_upload_failing_refused', 'status_last_gasp_battery_low', 'status_last_gasp_battery_low_nopct', 'status_last_gasp_shutdown',
   'status_last_gasp_location_off', 'status_last_gasp_permission_revoked', 'status_unknown_old_phone', 'watch_sent', 'watch_answered', 'watch_no_answer', 'watch_refused', 'watch_rate_limited']) {
   assert.ok(typeof en[k] === 'string' && en[k], 'missing key ' + k);
@@ -32,22 +32,21 @@ for (const k of ['status_still', 'status_night_quiet', 'status_moving', 'status_
 // ---- case 1: announced quiet period
 {
   const ev = evaluateStatus(status(), { nowMs: NOW, lastNewsMs: at(9, 0) });
-  assert.strictEqual(ev.key, 'status_still'); assert.strictEqual(ev.kind, 'quiet'); assert.strictEqual(ev.tone, 'ok'); assert.strictEqual(ev.notCurrent, false);
-  assert.ok(/still since 02:10\. Checked 09:40, next news expected by \d\d:\d\d\./.test(say(ev)));
-  // next news = at + 30 min + slack max(2 min, 75 %) = 09:40 + 30 + 22.5 min = 10:32:30
-  assert.strictEqual(ev.params.next, fmtClock(at(9, 40) + 30 * M + 22.5 * M, NOW));
+  assert.strictEqual(ev.key, 'status_here_still_nosrc'); assert.strictEqual(ev.kind, 'quiet'); assert.strictEqual(ev.badge, false); assert.strictEqual(ev.tone, 'ok'); assert.strictEqual(ev.notCurrent, false);
+  assert.strictEqual(say(ev), 'Here, still since 02:10 (checked 09:40).');
   const night = evaluateStatus(status({ reason: 'night_quiet', mode: 'night', declaredMs: 15 * M, nextNewsBy: at(9, 40) + 15 * M + slackFor(15 * M) }), { nowMs: NOW, lastNewsMs: at(9, 0) });
-  assert.strictEqual(night.key, 'status_night_quiet'); assert.ok(/^Probably here: night mode/.test(say(night)));
+  assert.strictEqual(night.key, 'status_night_quiet'); assert.strictEqual(say(night), 'Here, still since 02:10 (night mode, checked 09:40).'); assert.strictEqual(night.badge, false);
 }
 
 // ---- case 2: overdue (the phone is silent past its promise)
 {
   const late = at(11, 0);   // promise ran out at 10:32:30
   const ev = evaluateStatus(status(), { nowMs: late, lastNewsMs: at(9, 0) });
-  assert.strictEqual(ev.key, 'status_overdue_still'); assert.strictEqual(ev.tone, 'overdue'); assert.strictEqual(ev.notCurrent, true);
-  assert.strictEqual(say(ev), 'No news since 09:40 (expected every ~30 min). Last known: still at this place since 02:10.');
+  assert.strictEqual(ev.key, 'status_probably_still'); assert.strictEqual(ev.tone, 'overdue'); assert.strictEqual(ev.notCurrent, true); assert.strictEqual(ev.badge, true);
+  assert.strictEqual(say(ev), 'Probably here, still since 02:10; last check 09:40.');
+  assert.strictEqual(say(evaluateStatus(status({ lastFixSrc: 'gps' }), { nowMs: late, lastNewsMs: at(9, 0) })), 'Probably here, still since 02:10; last check 09:40.', 'late sentence has no source');
   const mov = evaluateStatus(status({ state: 'vehicle', reason: 'none', declaredMs: 5 * M, nextNewsBy: at(9, 40) + 5 * M + slackFor(5 * M) }), { nowMs: at(10, 0), lastNewsMs: at(9, 40) });
-  assert.strictEqual(mov.key, 'status_overdue'); assert.strictEqual(mov.notCurrent, true);
+  assert.strictEqual(mov.key, 'status_overdue'); assert.strictEqual(mov.notCurrent, true); assert.strictEqual(mov.badge, true);
   assert.strictEqual(say(mov), 'No news since 09:40 (expected every ~5 min). Last known: in a vehicle. It may be in a tunnel or without network. Do not assume this is the current position.');
   // only after the promise: right at the limit it is still "as announced"
   const edge = status();
@@ -110,7 +109,7 @@ for (const k of ['status_still', 'status_night_quiet', 'status_moving', 'status_
   // an upload_failing status older than the last news: the phone recovered and uploaded since
   assert.strictEqual(run({ reason: 'upload_failing', reasonSince: since, at: at(8, 50) }, { lastNewsMs: at(9, 55) }).kind, 'moving');
   // old phone / no reason: unaffected
-  assert.strictEqual(run({}).key, 'status_still');
+  assert.strictEqual(run({}).key, 'status_here_still_nosrc');
   assert.strictEqual(evaluateStatus(null, { nowMs: NOW, lastNewsMs: at(9, 0) }).key, 'status_unknown_old_phone');
 }
 
@@ -174,7 +173,7 @@ for (const k of ['status_still', 'status_night_quiet', 'status_moving', 'status_
   // a status older than the last news: the phone found its signal and uploaded since
   assert.strictEqual(run({ state: 'unknown', reason: 'no_gps_fix', reasonSince: since, at: at(9, 20) }, { lastNewsMs: at(9, 55) }).kind, 'moving');
   // old phone and old statuses unaffected
-  assert.strictEqual(run({}).key, 'status_still');
+  assert.strictEqual(run({}).key, 'status_here_still_nosrc');
   assert.strictEqual(evaluateStatus(null, { nowMs: NOW, lastNewsMs: at(9, 0) }).key, 'status_unknown_old_phone');
 
   // state unknown (or a word this reader does not know) is never movement: not "moving", not "still"
@@ -187,6 +186,37 @@ for (const k of ['status_still', 'status_night_quiet', 'status_moving', 'status_
   }
   // an unknown value in other fields stays tolerated
   assert.strictEqual(run({ state: 'unknown', reason: 'no_gps_fix_v2' }).kind, 'unknown');
+}
+
+// ---- ST1: source of the fix (lastFixSrc), fresh vs late, badge
+{
+  const fresh = (extra) => evaluateStatus(status(extra), { nowMs: NOW, lastNewsMs: at(9, 0) });
+  for (const [src, word] of [['gps', 'GPS'], ['network', 'network'], ['fused', 'fused']]) {
+    const ev = fresh({ lastFixSrc: src });
+    assert.strictEqual(ev.key, 'status_here_still'); assert.strictEqual(say(ev), `Here, still since 02:10 (checked 09:40, ${word}).`);
+  }
+  // absent, unknown, wrongly typed or differently cased: no source in the sentence
+  for (const bad of [undefined, null, 'satellite', '', 'GPS', 7, {}, []]) {
+    const ev = fresh(bad === undefined ? {} : { lastFixSrc: bad });
+    assert.strictEqual(ev.key, 'status_here_still_nosrc', String(bad)); assert.strictEqual(say(ev), 'Here, still since 02:10 (checked 09:40).');
+  }
+  // night mode never shows the source
+  assert.strictEqual(say(fresh({ reason: 'night_quiet', mode: 'night', lastFixSrc: 'gps' })), 'Here, still since 02:10 (night mode, checked 09:40).');
+  // the badge: every problem reason, and late; nothing for a normal status
+  for (const reason of ['no_network', 'no_gps_fix', 'upload_failing', 'location_off', 'permission_missing', 'recording_disabled', 'battery_saver']) {
+    const ev = fresh({ reason, reasonSince: at(8, 0), state: reason === 'no_gps_fix' ? 'unknown' : 'still' });
+    assert.strictEqual(ev.badge, true, reason);
+  }
+  for (const gasp of ['battery_low', 'shutdown']) assert.strictEqual(fresh({ reason: 'last_gasp', gasp }).badge, true, 'last_gasp ' + gasp);
+  assert.strictEqual(fresh({}).badge, false, 'normal still');
+  assert.strictEqual(fresh({ reason: 'none', state: 'walking', declaredMs: 5 * M, nextNewsBy: at(9, 58) + 5 * M + slackFor(5 * M), at: at(9, 58) }).badge, false, 'normal moving');
+  assert.strictEqual(fresh({ reason: 'something_new' }).badge, false, 'unknown reason code, not late: no badge');
+  assert.strictEqual(evaluateStatus(null, { nowMs: NOW, lastNewsMs: at(9, 0) }).badge, false, 'old phone');
+  // late = past the announced next-news time: the badge appears, the position is dimmed
+  const edge = status();
+  assert.strictEqual(evaluateStatus(edge, { nowMs: edge.nextNewsBy, lastNewsMs: at(9, 0) }).badge, false);
+  assert.strictEqual(evaluateStatus(edge, { nowMs: edge.nextNewsBy + 2 * M, lastNewsMs: at(9, 0) }).badge, true);
+  assert.strictEqual(t('status_warning', { text: 'x' }), 'Warning: x');
 }
 
 console.log('status-report test OK');
