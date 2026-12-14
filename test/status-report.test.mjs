@@ -24,7 +24,7 @@ assert.strictEqual(fmtSpan(-5), '0 s');
 
 // ---- every key of the doc exists in the catalogue (the doc table, section 5)
 for (const k of ['status_still', 'status_night_quiet', 'status_moving', 'status_overdue', 'status_overdue_still', 'status_location_off', 'status_permission_missing',
-  'status_recording_disabled', 'status_battery_saver', 'status_no_network', 'status_upload_failing', 'status_upload_failing_corrupt', 'status_upload_failing_refused', 'status_last_gasp_battery_low', 'status_last_gasp_battery_low_nopct', 'status_last_gasp_shutdown',
+  'status_recording_disabled', 'status_battery_saver', 'status_no_network', 'status_no_gps_fix', 'status_state_unknown', 'status_state_unknown_now', 'status_upload_failing', 'status_upload_failing_corrupt', 'status_upload_failing_refused', 'status_last_gasp_battery_low', 'status_last_gasp_battery_low_nopct', 'status_last_gasp_shutdown',
   'status_last_gasp_location_off', 'status_last_gasp_permission_revoked', 'status_unknown_old_phone', 'watch_sent', 'watch_answered', 'watch_no_answer', 'watch_refused', 'watch_rate_limited']) {
   assert.ok(typeof en[k] === 'string' && en[k], 'missing key ' + k);
 }
@@ -147,6 +147,46 @@ for (const k of ['status_still', 'status_night_quiet', 'status_moving', 'status_
   assert.strictEqual(calc.kind, 'quiet');
   // unknown extra fields are harmless
   assert.strictEqual(evaluateStatus(status({ future: { a: 1 } }), { nowMs: NOW, lastNewsMs: at(9, 0) }).kind, 'quiet');
+}
+
+// ---- MV4: reason no_gps_fix (STATUS-REPORT.md: after battery_saver, before no_network), state unknown
+{
+  const run = (extra, over = {}) => evaluateStatus(status(extra), { nowMs: NOW, lastNewsMs: at(9, 0), ...over });
+  const since = at(9, 5);
+  const SENTENCE = 'No GPS signal since 09:05: the phone only gets coarse positions, so the movement is unknown. Positions are kept when it finds the signal again.';
+  // alone: its own sentence, warning tone, the position is not necessarily current
+  const ev = run({ state: 'unknown', reason: 'no_gps_fix', reasonSince: since });
+  assert.strictEqual(ev.key, 'status_no_gps_fix'); assert.strictEqual(ev.kind, 'reported'); assert.strictEqual(ev.tone, 'warn'); assert.strictEqual(ev.notCurrent, true);
+  assert.strictEqual(say(ev), SENTENCE);
+  // without reasonSince: the time of the status; without any time the sentence is still given (no crash)
+  assert.strictEqual(say(run({ state: 'unknown', reason: 'no_gps_fix', reasonSince: undefined })), SENTENCE.replace('09:05', '09:40'));
+  assert.strictEqual(run({ state: 'unknown', reason: 'no_gps_fix', reasonSince: 'x' }).key, 'status_no_gps_fix');
+  // still a reported problem while the phone is silent (not "overdue", not "moving")
+  assert.strictEqual(run({ state: 'unknown', reason: 'no_gps_fix', reasonSince: since }, { nowMs: at(15, 0) }).kind, 'reported');
+  // priority is the phone's (one reason per status): whatever reason arrives keeps its own sentence, no_gps_fix never borrows another
+  for (const [reason, key] of [['location_off', 'status_location_off'], ['permission_missing', 'status_permission_missing'], ['recording_disabled', 'status_recording_disabled'],
+    ['battery_saver', 'status_battery_saver'], ['no_network', 'status_no_network'], ['upload_failing', 'status_upload_failing']]) {
+    assert.strictEqual(run({ state: 'unknown', reason, reasonSince: since }).key, key, reason + ' keeps its sentence even with state unknown');
+  }
+  // no_network does NOT make the position not-current, no_gps_fix does
+  assert.strictEqual(run({ reason: 'no_network', reasonSince: since }).notCurrent, false);
+  // the contract order, as the phone sends it: no_gps_fix ranks after battery_saver and before no_network (documented in the sentence table)
+  // a status older than the last news: the phone found its signal and uploaded since
+  assert.strictEqual(run({ state: 'unknown', reason: 'no_gps_fix', reasonSince: since, at: at(9, 20) }, { lastNewsMs: at(9, 55) }).kind, 'moving');
+  // old phone and old statuses unaffected
+  assert.strictEqual(run({}).key, 'status_still');
+  assert.strictEqual(evaluateStatus(null, { nowMs: NOW, lastNewsMs: at(9, 0) }).key, 'status_unknown_old_phone');
+
+  // state unknown (or a word this reader does not know) is never movement: not "moving", not "still"
+  for (const state of ['unknown', 'teleporting', '']) {
+    const calm = run({ state, reason: 'none', declaredMs: 5 * M, nextNewsBy: at(9, 40) + 5 * M + slackFor(5 * M) }, { nowMs: at(9, 42) });
+    assert.strictEqual(calm.kind, 'unknown', state); assert.strictEqual(calm.notCurrent, true);
+    assert.ok(!/moving|still|walking|vehicle/i.test(say(calm)), 'no movement word: ' + say(calm));
+    const late = run({ state, reason: 'none', declaredMs: 5 * M, nextNewsBy: at(9, 40) + 5 * M + slackFor(5 * M) }, { nowMs: at(12, 0) });
+    assert.strictEqual(late.key, 'status_overdue'); assert.ok(/Last known: unknown\./.test(say(late)), say(late));
+  }
+  // an unknown value in other fields stays tolerated
+  assert.strictEqual(run({ state: 'unknown', reason: 'no_gps_fix_v2' }).kind, 'unknown');
 }
 
 console.log('status-report test OK');

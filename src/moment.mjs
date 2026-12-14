@@ -139,7 +139,7 @@ export function momentDuration(seconds) {
   return r === 0 ? h + ' h' : h + ' h ' + r;
 }
 
-const REASONS = ['process_restarted', 'alarm_late', 'service_overdue', 'timer_late', 'location_off', 'permission_missing', 'recording_off', 'no_fix', 'unknown'];
+const REASONS = ['process_restarted', 'alarm_late', 'service_overdue', 'timer_late', 'location_off', 'permission_missing', 'recording_off', 'no_fix', 'no_gps_fix', 'unknown'];
 const ACTIVITY = { walking: 'find_moment_act_walking', vehicle: 'find_moment_act_vehicle', stopped: 'find_moment_act_stopped' };
 
 /**

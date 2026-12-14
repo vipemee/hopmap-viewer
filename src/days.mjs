@@ -181,7 +181,7 @@ export const isGuessed = (trip) => !(trip && typeof trip.mode_user === 'string' 
 /** "Vehicle?" while only guessed, "Car" once the owner chose it. */
 export function tripTitle(trip) { return modeLabel(effectiveMode(trip)) + (isGuessed(trip) ? '?' : ''); }
 
-const GAP_REASONS = ['location_off', 'permission_missing', 'recording_off', 'process_restarted', 'alarm_late', 'service_overdue', 'timer_late', 'no_fix', 'unknown'];
+const GAP_REASONS = ['location_off', 'permission_missing', 'recording_off', 'process_restarted', 'alarm_late', 'service_overdue', 'timer_late', 'no_fix', 'no_gps_fix', 'unknown'];
 /** Plain words for a gap reason code; an unknown code reads as "reason unknown". */
 export function gapReasonText(code) {
   return tx('gap_reason_' + (typeof code === 'string' && GAP_REASONS.includes(code) ? code : 'unknown'));

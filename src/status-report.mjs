@@ -24,15 +24,18 @@ const PROBLEM_KEY = {
   permission_missing: 'status_permission_missing',
   recording_disabled: 'status_recording_disabled',
   battery_saver: 'status_battery_saver',
+  no_gps_fix: 'status_no_gps_fix',
   no_network: 'status_no_network',
   upload_failing: 'status_upload_failing',
 };
 /** `detail` of upload_failing (a newer phone may send other values: they get the plain sentence). */
 const UPLOAD_DETAIL_KEY = { corrupt: 'status_upload_failing_corrupt', refused: 'status_upload_failing_refused' };
 /** A reported problem after which the last position cannot be taken as the current one. */
-const NOT_CURRENT_REASONS = new Set(['location_off', 'permission_missing', 'recording_disabled', 'last_gasp', 'upload_failing']);
+const NOT_CURRENT_REASONS = new Set(['location_off', 'permission_missing', 'recording_disabled', 'last_gasp', 'upload_failing', 'no_gps_fix']);
 const GASPS = new Set(['battery_low', 'shutdown', 'location_off', 'permission_revoked']);
 const STATE_KEY = { still: 'status_state_still', walking: 'status_state_walking', vehicle: 'status_state_vehicle' };
+/** MV4: state unknown = no usable position; any word this reader does not know is read the same way (STATUS-REPORT.md: never as movement). */
+const isUnknownState = (state) => typeof state === 'string' && !Object.hasOwn(STATE_KEY, state);
 
 const num = (x) => (Number.isFinite(x) ? x : null);
 
@@ -92,7 +95,7 @@ export function evaluateStatus(status, { nowMs, lastNewsMs } = {}) {
     if (statusNewer && state === 'still') {
       return { key: 'status_overdue_still', params: { at: at(lastNews), every, since: at(num(status.stillSince) ?? status.at) }, tone: 'overdue', kind: 'overdue', notCurrent: true };
     }
-    const lastState = STATE_KEY[state] && statusNewer ? STATE_KEY[state] : 'status_state_moving';
+    const lastState = statusNewer && state !== null ? (Object.hasOwn(STATE_KEY, state) ? STATE_KEY[state] : 'status_state_unknown') : 'status_state_moving';
     return { key: 'status_overdue', params: { at: at(lastNews), every, laststate: lastState }, tone: 'overdue', kind: 'overdue', notCurrent: true };
   }
 
@@ -104,6 +107,11 @@ export function evaluateStatus(status, { nowMs, lastNewsMs } = {}) {
       params: { since: at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at), at: at(status.at), next: at(nextBy) },
       tone: 'ok', kind: 'quiet', notCurrent: false,
     };
+  }
+
+  // 3b. The phone cannot tell its movement (state unknown, no reason given): never drawn as moving or still.
+  if (statusNewer && isUnknownState(state)) {
+    return { key: 'status_state_unknown_now', params: { at: at(status.at) }, tone: 'info', kind: 'unknown', notCurrent: true };
   }
 
   // 4. Moving, inside its promise.

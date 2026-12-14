@@ -158,7 +158,7 @@ const day = (date, extra = {}) => ({
   const r = dayRange({ date: '2026-12-11', tz_offset_min: TZ });
   assert.strictEqual(new Date(r.from).toISOString(), '2026-12-10T23:00:00.000Z'); assert.strictEqual(r.to - r.from, 86400000 - 1);
   assert.strictEqual(dayRange({ date: '2026-03-29', tz_offset_min: 60 }, 120).to - dayRange({ date: '2026-03-29', tz_offset_min: 60 }, 120).from, 23 * 3600000 - 1); // a 23 h day
-  assert.strictEqual(gapReasonText('no_fix'), 'no position found'); assert.strictEqual(modeLabel('nonsense'), 'Other');
+  assert.strictEqual(gapReasonText('no_fix'), 'no position found'); assert.strictEqual(gapReasonText('no_gps_fix'), 'there was no GPS signal'); assert.strictEqual(gapReasonText('no_gps_fixx'), 'reason unknown'); assert.strictEqual(modeLabel('nonsense'), 'Other');
   console.log('timeline: stays, trips, no gap rows, gap-only, unknown mode and reason, trip card, zones: OK');
 }
 

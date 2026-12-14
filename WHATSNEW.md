@@ -2,6 +2,12 @@
 
 Per-release novelties, by category. Newest first.
 
+## Unreleased (V-MV, works with phone app after MV4)
+
+### Improvements
+
+- No GPS signal (V-MV): when the phone says it only gets coarse positions, the status line reads "No GPS signal since 14:20: the phone only gets coarse positions, so the movement is unknown. Positions are kept when it finds the signal again." in the warning tone, and the position on the map is shown as "not necessarily current". A gap in the trace caused by this says "there was no GPS signal" (trace view and Find a moment). A movement state "unknown" from the phone is shown as no usable position, never as walking, still or moving; unknown values from a newer phone are tolerated.
+
 ## 0.1.0-beta3 (works with phone app 0.1.0-beta32)
 
 ### Improvements

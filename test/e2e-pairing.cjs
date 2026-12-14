@@ -537,6 +537,12 @@ async function run() {
     await sendStatus({ reason: 'upload_failing', detail: 'future-value', reasonSince: Date.now() - 300000 });
     await waitFor(`/^Uploads have been failing since \\d\\d:\\d\\d; positions are kept on the phone/.test(document.getElementById('statusSentence').textContent)`, 'upload failing plain sentence');
     ok('upload_failing: own sentence (corrupt, then an unknown detail gives the plain one), warning tone, position dimmed');
+    // MV4 no_gps_fix: state unknown, warning tone, position not necessarily current
+    await sendStatus({ state: 'unknown', reason: 'no_gps_fix', reasonSince: Date.now() - 300000 });
+    await waitFor(`/^No GPS signal since \\d\\d:\\d\\d: the phone only gets coarse positions, so the movement is unknown/.test(document.getElementById('statusSentence').textContent)`, 'no GPS signal sentence');
+    if (!/warn/.test(await js(`document.getElementById('phoneStatus').className`))) throw new Error('no_gps_fix without warning tone');
+    await waitFor(`!!document.querySelector('.frog-icon.not-current')`, 'dimmed marker (no GPS signal)');
+    ok('no_gps_fix: own sentence, warning tone, position dimmed as not current');
     await sendStatus({});
     await waitFor(`/^Probably here: still since/.test(document.getElementById('statusSentence').textContent) && !document.querySelector('.frog-icon.not-current')`, 'back to normal');
     ok('problem over: normal sentence, marker back to normal');

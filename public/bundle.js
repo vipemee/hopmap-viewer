@@ -212,13 +212,15 @@
     permission_missing: "status_permission_missing",
     recording_disabled: "status_recording_disabled",
     battery_saver: "status_battery_saver",
+    no_gps_fix: "status_no_gps_fix",
     no_network: "status_no_network",
     upload_failing: "status_upload_failing"
   };
   var UPLOAD_DETAIL_KEY = { corrupt: "status_upload_failing_corrupt", refused: "status_upload_failing_refused" };
-  var NOT_CURRENT_REASONS = /* @__PURE__ */ new Set(["location_off", "permission_missing", "recording_disabled", "last_gasp", "upload_failing"]);
+  var NOT_CURRENT_REASONS = /* @__PURE__ */ new Set(["location_off", "permission_missing", "recording_disabled", "last_gasp", "upload_failing", "no_gps_fix"]);
   var GASPS = /* @__PURE__ */ new Set(["battery_low", "shutdown", "location_off", "permission_revoked"]);
   var STATE_KEY = { still: "status_state_still", walking: "status_state_walking", vehicle: "status_state_vehicle" };
+  var isUnknownState = (state) => typeof state === "string" && !Object.hasOwn(STATE_KEY, state);
   var num = (x) => Number.isFinite(x) ? x : null;
   function evaluateStatus(status, { nowMs, lastNewsMs: lastNewsMs2 } = {}) {
     const news = num(lastNewsMs2) || 0;
@@ -260,7 +262,7 @@
       if (statusNewer && state === "still") {
         return { key: "status_overdue_still", params: { at: at(lastNews), every, since: at(num(status.stillSince) ?? status.at) }, tone: "overdue", kind: "overdue", notCurrent: true };
       }
-      const lastState = STATE_KEY[state] && statusNewer ? STATE_KEY[state] : "status_state_moving";
+      const lastState = statusNewer && state !== null ? Object.hasOwn(STATE_KEY, state) ? STATE_KEY[state] : "status_state_unknown" : "status_state_moving";
       return { key: "status_overdue", params: { at: at(lastNews), every, laststate: lastState }, tone: "overdue", kind: "overdue", notCurrent: true };
     }
     if (statusNewer && state === "still") {
@@ -272,6 +274,9 @@
         kind: "quiet",
         notCurrent: false
       };
+    }
+    if (statusNewer && isUnknownState(state)) {
+      return { key: "status_state_unknown_now", params: { at: at(status.at) }, tone: "info", kind: "unknown", notCurrent: true };
     }
     return { key: "status_moving", params: { ago: fmtSpan(nowMs - lastNews) }, tone: "ok", kind: "moving", notCurrent: false };
   }
@@ -657,6 +662,7 @@
     "status_permission_missing": "HopMap has no location permission on this phone since {since}.",
     "status_recording_disabled": "Recording is switched off on this phone since {since}.",
     "status_battery_saver": "Battery saver is on since {since}: updates may be late.",
+    "status_no_gps_fix": "No GPS signal since {since}: the phone only gets coarse positions, so the movement is unknown. Positions are kept when it finds the signal again.",
     "status_no_network": "The phone had no network from {since}; positions are kept on the phone and sent when it reconnects.",
     "status_upload_failing": "Uploads have been failing since {since}; positions are kept on the phone and sent when it works again.",
     "status_upload_failing_corrupt": "Uploads have been failing since {since}: a history file on the server is damaged; the phone is repairing it. Positions are kept on the phone.",
@@ -672,6 +678,8 @@
     "status_state_walking": "walking",
     "status_state_vehicle": "in a vehicle",
     "status_state_moving": "moving",
+    "status_state_unknown": "unknown",
+    "status_state_unknown_now": "Last news {at}. The movement is unknown, so this position is not necessarily current.",
     "status_not_current": "Last known position (not necessarily current)",
     // V-D1 to V-D6: days, trips, statistics, parking (hopmap docs/DAYS.md, DAYS-UX.md). PROPOSAL wording, owner decision pending.
     "days_none": "This phone does not send day summaries",
@@ -736,6 +744,7 @@
     "gap_reason_service_overdue": "the phone was asleep",
     "gap_reason_timer_late": "the phone was asleep",
     "gap_reason_no_fix": "no position found",
+    "gap_reason_no_gps_fix": "there was no GPS signal",
     "gap_reason_unknown": "reason unknown",
     "stats_title": "Stats",
     "stats_no_phone": "Select a paired phone (Murena live) to see its statistics.",
@@ -803,6 +812,7 @@
     "trace_gap_reason_permission_missing": "the location permission was missing",
     "trace_gap_reason_recording_off": "recording was switched off",
     "trace_gap_reason_no_fix": "no usable position could be measured",
+    "trace_gap_reason_no_gps_fix": "there was no GPS signal",
     "trace_gap_reason_unknown": "reason unknown",
     "gpx_done": "Downloaded {name}: {tracks} track(s)",
     "gpx_parts": ", exported in {parts} parts (there is a gap in the recording)",
@@ -2110,7 +2120,7 @@
     const h2 = Math.floor(min / 60), r = min % 60;
     return r === 0 ? h2 + " h" : h2 + " h " + r;
   }
-  var REASONS = ["process_restarted", "alarm_late", "service_overdue", "timer_late", "location_off", "permission_missing", "recording_off", "no_fix", "unknown"];
+  var REASONS = ["process_restarted", "alarm_late", "service_overdue", "timer_late", "location_off", "permission_missing", "recording_off", "no_fix", "no_gps_fix", "unknown"];
   var ACTIVITY = { walking: "find_moment_act_walking", vehicle: "find_moment_act_vehicle", stopped: "find_moment_act_stopped" };
   function outsideText(requestedMs, bounds, offsetAt = localOffsetAt) {
     if (bounds.containsMinute(requestedMs)) return "";
@@ -3559,7 +3569,7 @@ ${rBlocks.join(",\n")}
     vehicle: { icon: "\u{1F697}", label: "vehicle", cls: "cat-vehicle" },
     walking: { icon: "\u{1F6B6}", label: "walking", cls: "cat-walking" },
     stopped: { icon: "\u{1F6D1}", label: "stopped", cls: "cat-stopped" },
-    unknown: { icon: "\u2753", label: "unknown (no movement property)", cls: "" }
+    unknown: { icon: "\u2753", label: "unknown (no movement property, or no usable GPS position)", cls: "" }
   };
   var lastPhases = [];
   var phaseLayer = null;
@@ -3574,6 +3584,7 @@ ${rBlocks.join(",\n")}
   function motionVerdict(p, prev, th) {
     const mv = p.f.properties?.movement;
     if (!mv) return { v: "unknown", why: "no movement property" };
+    if (!["stopped", "walking", "vehicle"].includes(mv)) return { v: "unknown", why: "movement unknown (no usable position)" };
     const acc = p.f.properties?.accuracy_m ?? null;
     const prevAcc = prev ? prev.f.properties?.accuracy_m ?? null : null;
     const s = typeof p.f.properties?.steps === "number" ? p.f.properties.steps : null;

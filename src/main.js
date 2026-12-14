@@ -1564,7 +1564,7 @@ const PHASE_CAT = {
   vehicle: { icon: '🚗', label: 'vehicle', cls: 'cat-vehicle' },
   walking: { icon: '🚶', label: 'walking', cls: 'cat-walking' },
   stopped: { icon: '🛑', label: 'stopped', cls: 'cat-stopped' },
-  unknown: { icon: '❓', label: 'unknown (no movement property)', cls: '' },
+  unknown: { icon: '❓', label: 'unknown (no movement property, or no usable GPS position)', cls: '' },
 };
 
 let lastPhases = [];   // phases of the raw trace (right-dock timeline + phase isolation)
@@ -1589,6 +1589,7 @@ function motionThresholds() {
 function motionVerdict(p, prev, th) {
   const mv = p.f.properties?.movement;
   if (!mv) return { v: 'unknown', why: 'no movement property' };
+  if (!['stopped', 'walking', 'vehicle'].includes(mv)) return { v: 'unknown', why: 'movement unknown (no usable position)' };
   const acc = p.f.properties?.accuracy_m ?? null;
   const prevAcc = prev ? (prev.f.properties?.accuracy_m ?? null) : null;
   const s = typeof p.f.properties?.steps === 'number' ? p.f.properties.steps : null;

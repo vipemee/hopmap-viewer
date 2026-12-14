@@ -154,4 +154,22 @@ const PARIS = zoneOffset('Europe/Paris');
   console.log('moment: lines with the phone wording (exact, before, after, gap with reason, other side, no day, still): OK');
 }
 
+// ---- MV4: gap reason no_gps_fix, and a point whose movement is unknown (no usable position)
+{
+  const at = (s) => fromInputValue(s, PARIS);
+  const pt = (s, num, props = {}) => P(at(s), props, num);
+  const idx = momentIndex([
+    pt('2026-12-10T08:00', 1, { movement: 'walking' }),
+    pt('2026-12-10T08:40', 2, { gap_reason: 'no_gps_fix', movement: 'unknown' }), pt('2026-12-10T08:45', 3, { movement: 'unknown' }),
+  ]);
+  const q = at('2026-12-10T08:20'); const r = findInIndex(idx, q);
+  const lines = momentLines(r, idx, q, PARIS).lines;
+  assert.ok(r.inGap);
+  assert.ok(lines.includes('Before this point: there was no GPS signal'), 'the no_gps_fix reason is told');
+  // a moment on the unknown point: no activity line (never walking, still or in a vehicle)
+  const q2 = at('2026-12-10T08:45'); const r2 = findInIndex(idx, q2);
+  assert.ok(!momentLines(r2, idx, q2, PARIS).lines.some((l) => /^Activity then/.test(l)), 'movement unknown prints no activity');
+  console.log('moment: no_gps_fix reason and unknown movement: OK');
+}
+
 console.log('moment.test: all OK');
