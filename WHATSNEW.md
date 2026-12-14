@@ -2,7 +2,7 @@
 
 Per-release novelties, by category. Newest first.
 
-## Unreleased (V-MV, works with phone app after MV4)
+## 0.1.0-beta4 (works with phone app 0.1.0-beta33) (V-MV, works with phone app after MV4)
 
 ### Improvements
 
