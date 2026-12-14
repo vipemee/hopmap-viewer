@@ -12,6 +12,7 @@ import {
 } from './watch-request.mjs';
 import { fmtClock, fmtSpan } from './clock-text.mjs';
 import { evaluateStatus } from './status-report.mjs';
+import { resolveStyles, wishOf, joinedOf } from './style-assign.mjs';
 import * as Pair from './pairing.mjs';
 import { lastFixIso } from './last-fix.mjs';
 import { sortByTime, numberPoints, pointClass, drawnPoints, currentPosition, isDefinitive } from './trace-display.mjs';
@@ -385,6 +386,7 @@ function drawOverlay(dir, sets) {
   if (old && map.hasLayer(old.layer)) map.removeLayer(old.layer);
   const pts = toPtsLocal(applyRange(sets).filtered, rangeNumbers(sets.filtered));
   const layer = L.layerGroup();
+  if (notePayloadLook(dir, sets.filtered)) queueMicrotask(redrawLooks);
   if (pts.length) {
     const st = deviceStyle(dir);
     addHopTrace(layer, pts, null, st);
@@ -520,13 +522,51 @@ const DEVICE_STYLES = [
   { kind: 'toad',     name: 'Toad',      fill: '#d99a2b', stroke: '#8a5a07', arc: '#b9770e', pad: '#e3b95f' },
   { kind: 'tadpole',  name: 'Tadpole',   fill: '#4a90c2', stroke: '#1f5f8b', arc: '#2b6a96', pad: '#82b6da' },
   { kind: 'treefrog', name: 'Tree frog', fill: '#b565d9', stroke: '#6d2f8c', arc: '#8e44ad', pad: '#cb96e2' },
+  // V-U2: the phone's eight looks (hopmap docs/STATUS-REPORT.md section 10): the same silhouettes again, each in another colour
+  { kind: 'frog',     name: 'Red frog',       fill: '#e06c5a', stroke: '#9a3426', arc: '#c4533f', pad: '#eba194' },
+  { kind: 'toad',     name: 'Teal toad',      fill: '#2fb5a5', stroke: '#16786d', arc: '#1f9486', pad: '#7fd3c8' },
+  { kind: 'tadpole',  name: 'Pink tadpole',   fill: '#e07aa8', stroke: '#9c3d6c', arc: '#c45a8b', pad: '#eda9c8' },
+  { kind: 'treefrog', name: 'Slate tree frog', fill: '#7b8fa3', stroke: '#3f5266', arc: '#5d7288', pad: '#a9b8c6' },
 ];
 const REPLAY_STYLE = { kind: 'frog', fill: '#f2b705', stroke: '#a87b00' };
 
-/** A phone keeps its animal for good: the index is stored with its pairing (keychain) when it is paired. */
+/**
+ * A phone keeps its animal for good: the index is stored with its pairing (keychain) when it is paired.
+ * V-U2: when the phone's position carries `hopmap_style` (and `hopmap_joined`), the clash rule of the contract decides (src/style-assign.mjs);
+ * without these properties the stored animal stays. The viewer sends nothing.
+ */
+const payloadLook = new Map();   // dir -> { wish, joined } read from the latest position that carries them
 function deviceStyle(dir) {
-  const pr = pairings.find((x) => dirOf(x.sealedPath) === dir);
-  return DEVICE_STYLES[(pr && Number.isInteger(pr.style) ? pr.style : 0) % DEVICE_STYLES.length];
+  const entries = pairings.map((x) => {
+    const d = dirOf(x.sealedPath), p = payloadLook.get(d);
+    return { key: d, wish: p ? p.wish : null, joined: p ? p.joined : null, stored: Number.isInteger(x.style) ? x.style : undefined };
+  });
+  const idx = resolveStyles(entries, DEVICE_STYLES.length).get(dir);
+  return DEVICE_STYLES[idx === undefined ? 0 : idx];
+}
+
+/** Reads `hopmap_style` / `hopmap_joined` from the newest position that has them; true when what the viewer knows changed. */
+function notePayloadLook(dir, features) {
+  let best = null, bestTs = -Infinity;
+  for (const f of features || []) {
+    const pr = f && f.properties;
+    if (!pr || (wishOf(pr) === null && joinedOf(pr) === null)) continue;
+    const ts = Date.parse(pr.timestamp);
+    const k = Number.isFinite(ts) ? ts : 0;
+    if (k >= bestTs) { best = pr; bestTs = k; }
+  }
+  const next = best ? { wish: wishOf(best), joined: joinedOf(best) } : null;
+  const prev = payloadLook.get(dir) || null;
+  if ((prev && prev.wish) === (next && next.wish) && (prev && prev.joined) === (next && next.joined)) return false;
+  if (next) payloadLook.set(dir, next); else payloadLook.delete(dir);
+  return true;
+}
+let mainDrawnStyle = null;   // the look the selected phone was last drawn with
+function redrawLooks() {
+  redrawOverlays();
+  renderDeviceList();
+  // another phone's payload may change the look of the selected one (a clash): draw it again
+  if (appMode === 'murena' && activeStore && sealedSets && mainDrawnStyle && deviceStyle(activeStore) !== mainDrawnStyle) drawTraceSets(sealedSets);
 }
 
 /** Gives every pairing without an animal the first free one (older saved pairings get theirs here). */
@@ -1326,7 +1366,9 @@ stepPts = currentStepPts();
   const filteredLayer = L.layerGroup();
   if (filteredPts.length) {
     const latlngs = filteredPts.map((p) => [p.lat, p.lon]);
+    if (appMode === 'murena' && activeStore && notePayloadLook(activeStore, sealedSets ? sealedSets.filtered : [])) queueMicrotask(redrawLooks);
     const st = appMode === 'murena' && activeStore ? deviceStyle(activeStore) : DEVICE_STYLES[0];
+    mainDrawnStyle = st;
     addHopTrace(filteredLayer, filteredPts, (p) => userStepTo(filteredPtsArr.indexOf(p)), st, colorByMotion);
     const cur = currentPosition(filteredPts, showAllPts);
     const last = cur.point;

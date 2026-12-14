@@ -286,6 +286,54 @@
     return { key: "status_moving", params: { ago: fmtSpan(nowMs - lastNews) }, tone: "ok", kind: "moving", notCurrent: false, badge: false };
   }
 
+  // src/style-assign.mjs
+  var STYLE_COUNT = 8;
+  function wishOf(props, count = STYLE_COUNT) {
+    const v = props && typeof props === "object" ? props.hopmap_style : void 0;
+    return typeof v === "number" && Number.isInteger(v) && v >= 0 && v < count ? v : null;
+  }
+  function joinedOf(props) {
+    const v = props && typeof props === "object" ? props.hopmap_joined : void 0;
+    return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+  }
+  var inRange = (x, count) => Number.isInteger(x) && x >= 0 && x < count ? x : null;
+  function resolveStyles(entries, count = STYLE_COUNT) {
+    const order = [...entries].sort((a, b) => {
+      const ja = a.joined ?? Infinity, jb = b.joined ?? Infinity;
+      if (ja !== jb) return ja < jb ? -1 : 1;
+      return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+    });
+    const result = /* @__PURE__ */ new Map();
+    const taken = /* @__PURE__ */ new Set();
+    for (const e of order) {
+      const w = inRange(e.wish, count);
+      if (w !== null && !taken.has(w)) {
+        result.set(e.key, w);
+        taken.add(w);
+      }
+    }
+    for (const e of order) {
+      if (result.has(e.key)) continue;
+      const keep = inRange(e.stored, count);
+      if (keep !== null && !taken.has(keep)) {
+        result.set(e.key, keep);
+        taken.add(keep);
+      }
+    }
+    for (const e of order) {
+      if (result.has(e.key)) continue;
+      let idx = -1;
+      for (let i = 0; i < count; i++) if (!taken.has(i)) {
+        idx = i;
+        break;
+      }
+      if (idx < 0) idx = result.size % count;
+      result.set(e.key, idx);
+      taken.add(idx);
+    }
+    return result;
+  }
+
   // src/pairing.mjs
   var enc2 = new TextEncoder();
   var LABEL = enc2.encode("HopMap-pair-v2");
@@ -2477,6 +2525,7 @@
     if (old && map.hasLayer(old.layer)) map.removeLayer(old.layer);
     const pts = toPtsLocal(applyRange(sets).filtered, rangeNumbers(sets.filtered));
     const layer = L.layerGroup();
+    if (notePayloadLook(dir, sets.filtered)) queueMicrotask(redrawLooks);
     if (pts.length) {
       const st = deviceStyle(dir);
       addHopTrace2(layer, pts, null, st);
@@ -2604,12 +2653,47 @@
     { kind: "frog", name: "Frog", fill: "#3cb371", stroke: "#1d6b42", arc: "#2e8b57", pad: "#5fae7a" },
     { kind: "toad", name: "Toad", fill: "#d99a2b", stroke: "#8a5a07", arc: "#b9770e", pad: "#e3b95f" },
     { kind: "tadpole", name: "Tadpole", fill: "#4a90c2", stroke: "#1f5f8b", arc: "#2b6a96", pad: "#82b6da" },
-    { kind: "treefrog", name: "Tree frog", fill: "#b565d9", stroke: "#6d2f8c", arc: "#8e44ad", pad: "#cb96e2" }
+    { kind: "treefrog", name: "Tree frog", fill: "#b565d9", stroke: "#6d2f8c", arc: "#8e44ad", pad: "#cb96e2" },
+    // V-U2: the phone's eight looks (hopmap docs/STATUS-REPORT.md section 10): the same silhouettes again, each in another colour
+    { kind: "frog", name: "Red frog", fill: "#e06c5a", stroke: "#9a3426", arc: "#c4533f", pad: "#eba194" },
+    { kind: "toad", name: "Teal toad", fill: "#2fb5a5", stroke: "#16786d", arc: "#1f9486", pad: "#7fd3c8" },
+    { kind: "tadpole", name: "Pink tadpole", fill: "#e07aa8", stroke: "#9c3d6c", arc: "#c45a8b", pad: "#eda9c8" },
+    { kind: "treefrog", name: "Slate tree frog", fill: "#7b8fa3", stroke: "#3f5266", arc: "#5d7288", pad: "#a9b8c6" }
   ];
   var REPLAY_STYLE = { kind: "frog", fill: "#f2b705", stroke: "#a87b00" };
+  var payloadLook = /* @__PURE__ */ new Map();
   function deviceStyle(dir) {
-    const pr = pairings.find((x) => dirOf(x.sealedPath) === dir);
-    return DEVICE_STYLES[(pr && Number.isInteger(pr.style) ? pr.style : 0) % DEVICE_STYLES.length];
+    const entries = pairings.map((x) => {
+      const d = dirOf(x.sealedPath), p = payloadLook.get(d);
+      return { key: d, wish: p ? p.wish : null, joined: p ? p.joined : null, stored: Number.isInteger(x.style) ? x.style : void 0 };
+    });
+    const idx = resolveStyles(entries, DEVICE_STYLES.length).get(dir);
+    return DEVICE_STYLES[idx === void 0 ? 0 : idx];
+  }
+  function notePayloadLook(dir, features) {
+    let best = null, bestTs = -Infinity;
+    for (const f of features || []) {
+      const pr = f && f.properties;
+      if (!pr || wishOf(pr) === null && joinedOf(pr) === null) continue;
+      const ts = Date.parse(pr.timestamp);
+      const k = Number.isFinite(ts) ? ts : 0;
+      if (k >= bestTs) {
+        best = pr;
+        bestTs = k;
+      }
+    }
+    const next = best ? { wish: wishOf(best), joined: joinedOf(best) } : null;
+    const prev = payloadLook.get(dir) || null;
+    if ((prev && prev.wish) === (next && next.wish) && (prev && prev.joined) === (next && next.joined)) return false;
+    if (next) payloadLook.set(dir, next);
+    else payloadLook.delete(dir);
+    return true;
+  }
+  var mainDrawnStyle = null;
+  function redrawLooks() {
+    redrawOverlays();
+    renderDeviceList();
+    if (appMode === "murena" && activeStore && sealedSets && mainDrawnStyle && deviceStyle(activeStore) !== mainDrawnStyle) drawTraceSets(sealedSets);
   }
   function assignStyles(list) {
     const used = new Set(list.filter((x) => Number.isInteger(x.style)).map((x) => x.style % DEVICE_STYLES.length));
@@ -3369,7 +3453,9 @@ ${rBlocks.join(",\n")}
     const filteredLayer = L.layerGroup();
     if (filteredPts.length) {
       const latlngs = filteredPts.map((p) => [p.lat, p.lon]);
+      if (appMode === "murena" && activeStore && notePayloadLook(activeStore, sealedSets ? sealedSets.filtered : [])) queueMicrotask(redrawLooks);
       const st = appMode === "murena" && activeStore ? deviceStyle(activeStore) : DEVICE_STYLES[0];
+      mainDrawnStyle = st;
       addHopTrace2(filteredLayer, filteredPts, (p) => userStepTo(filteredPtsArr.indexOf(p)), st, colorByMotion);
       const cur = currentPosition(filteredPts, showAllPts);
       const last = cur.point;
