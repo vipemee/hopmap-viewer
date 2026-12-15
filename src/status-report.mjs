@@ -12,6 +12,7 @@
  * Without a status (old phone) or with a status this reader cannot use: "Last seen", never "phone dead".
  */
 import { fmtClock, fmtSpan } from './clock-text.mjs';
+import { t } from './i18n/index.mjs';
 
 export const SKEW_MS = 60000;                  // tolerated difference between the phone's clock and this one
 export const DEFAULT_MOVING_DECLARED_MS = 300000; // the phone's usual slot while moving (docs section 3)
@@ -36,12 +37,36 @@ const STATE_KEY = { still: 'status_state_still', walking: 'status_state_walking'
 
 const num = (x) => (Number.isFinite(x) ? x : null);
 
+/** Sources of a position check the phone may name (hopmap ST2: last_check_src). Anything else reads as unknown. */
+const CHECK_KEY = { gps: 'status_check_gps', coarse: 'status_check_coarse', none: 'status_check_none' };
+
+/**
+ * V-I4: what the phone says about its last position check (ST2: `last_check_ts` + `last_check_src` gps|coarse|none),
+ * optional: an older phone has neither and gets null (only what is known is said). A coarse check is never
+ * called GPS; a check time without a known source says the time only; an unknown source word is not repeated.
+ */
+export function lastCheckOf(status) {
+  if (!status) return null;
+  const raw = status.last_check_ts ?? status.lastCheckTs;
+  const ms = typeof raw === 'string' ? Date.parse(raw) : raw;
+  if (!Number.isFinite(ms)) return null;
+  const srcRaw = status.last_check_src ?? status.lastCheckSrc;
+  const src = typeof srcRaw === 'string' && Object.hasOwn(CHECK_KEY, srcRaw.toLowerCase()) ? srcRaw.toLowerCase() : null;
+  return { ms, src };
+}
+
+/** "Last seen 09:12. Last check 09:40: GPS fix." (the last-seen part only when the last accepted fix time is known). */
+function checkText(chk, lastSeenMs, at) {
+  const seen = num(lastSeenMs) ? t('status_last_seen', { at: at(lastSeenMs) }) + ' ' : '';
+  return seen + t(chk.src ? CHECK_KEY[chk.src] : 'status_check_unknown', { at: at(chk.ms) });
+}
+
 /**
  * @param status     the picked status object, or null (old phone, none yet)
- * @param opts       { nowMs, lastNewsMs } lastNewsMs = when the phone last uploaded trace data (0 / NaN if unknown)
+ * @param opts       { nowMs, lastNewsMs, lastSeenMs } lastSeenMs = time of the last accepted fix (optional, V-I4); lastNewsMs = when the phone last uploaded trace data (0 / NaN if unknown)
  * @returns null (nothing to say) or { key, params, tone: 'info'|'ok'|'warn'|'overdue', kind, notCurrent }
  */
-export function evaluateStatus(status, { nowMs, lastNewsMs } = {}) {
+export function evaluateStatus(status, { nowMs, lastNewsMs, lastSeenMs } = {}) {
   const news = num(lastNewsMs) || 0;
   const at = (ms) => fmtClock(ms, nowMs);
 
@@ -98,9 +123,19 @@ export function evaluateStatus(status, { nowMs, lastNewsMs } = {}) {
   // 3. Announced quiet period.
   if (statusNewer && state === 'still') {
     const night = status.reason === 'night_quiet' || status.mode === 'night';
+    const since = at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at);
+    // V-I4: a phone that names its last check says it (never "GPS" for a coarse one); an older phone only says when it sent the status
+    const chk = lastCheckOf(status);
+    if (chk) {
+      return {
+        key: night ? 'status_night_quiet_chk' : 'status_still_chk',
+        params: { since, check: checkText(chk, lastSeenMs, at), next: at(nextBy) },
+        tone: 'ok', kind: 'quiet', notCurrent: false, check: chk,
+      };
+    }
     return {
       key: night ? 'status_night_quiet' : 'status_still',
-      params: { since: at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at), at: at(status.at), next: at(nextBy) },
+      params: { since, at: at(status.at), next: at(nextBy) },
       tone: 'ok', kind: 'quiet', notCurrent: false,
     };
   }

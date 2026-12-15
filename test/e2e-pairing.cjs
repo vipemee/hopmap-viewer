@@ -439,7 +439,7 @@ async function run() {
     ok('status.sealed read with a conditional GET (304 seen)');
 
     // V-F9: the sentence under the position, announced quiet period, then a reported problem (warning, marker dimmed), then back to normal
-    await waitFor(`/^Probably here: still since \\d\\d:\\d\\d\\. Checked \\d\\d:\\d\\d, next news expected by/.test(document.getElementById('statusSentence').textContent)`, 'still sentence');
+    await waitFor(`/^Probably here: still since \\d\\d:\\d\\d\\. Status sent \\d\\d:\\d\\d, next news expected by/.test(document.getElementById('statusSentence').textContent)`, 'still sentence');
     if (await js(`document.getElementById('phoneStatus').className`) !== 'phone-status') throw new Error('announced quiet period shown with a warning tone');
     ok('announced quiet period: "Probably here: still since ..." (no warning)');
     const sendStatus = async (extra) => {

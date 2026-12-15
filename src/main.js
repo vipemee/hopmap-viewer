@@ -2734,7 +2734,9 @@ function renderStatusBox() {
   box.hidden = !show;
   if (!show) { removeWatchMarker(); return; }
   const status = statusOf(dir);
-  const ev = evaluateStatus(status, { nowMs: Date.now(), lastNewsMs });
+  const seenP = filteredPtsArr.length ? currentPosition(filteredPtsArr, showAllPts).point : null;
+  const lastSeenMs = seenP ? Date.parse(seenP.dts || seenP.ts) || seenP.t || 0 : 0;
+  const ev = evaluateStatus(status, { nowMs: Date.now(), lastNewsMs, lastSeenMs });
   const params = ev ? { ...ev.params } : {};
   if (params.laststate) params.laststate = t(params.laststate);
   $('statusSentence').textContent = ev ? t(ev.key, params) : '';

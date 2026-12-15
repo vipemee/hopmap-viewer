@@ -32,8 +32,16 @@ export default {
   'watch_fix_title': 'Position asked from the phone',
   'watch_fix_popup': 'At {at}{acc}.',
   // V-F9: status sentences (hopmap docs/STATUS-REPORT.md section 5). PROPOSAL wording, owner decision q3 pending.
-  'status_still': 'Probably here: still since {since}. Checked {at}, next news expected by {next}.',
-  'status_night_quiet': 'Probably here: night mode, still since {since}. Checked {at}, next news expected by {next}.',
+  'status_still': 'Probably here: still since {since}. Status sent {at}, next news expected by {next}.',
+  'status_still_chk': 'Probably here: still since {since}. {check} Next news expected by {next}.',
+  'status_night_quiet_chk': 'Probably here: night mode, still since {since}. {check} Next news expected by {next}.',
+  // V-I4: last seen = last accepted fix; last check = the phone's own last position check and what it used
+  'status_last_seen': 'Last seen {at}.',
+  'status_check_gps': 'Last check {at}: GPS fix.',
+  'status_check_coarse': 'Last check {at}: approximate position only (network), not GPS.',
+  'status_check_none': 'Last check {at}: no position obtained.',
+  'status_check_unknown': 'Last check {at}.',
+  'status_night_quiet': 'Probably here: night mode, still since {since}. Status sent {at}, next news expected by {next}.',
   'status_moving': 'Moving, updated {ago} ago.',
   'status_overdue': 'No news since {at} (expected every {every}). Last known: {laststate}. It may be in a tunnel or without network. Do not assume this is the current position.',
   'status_overdue_still': 'No news since {at} (expected every {every}). Last known: still at this place since {since}.',

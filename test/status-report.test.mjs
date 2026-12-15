@@ -3,7 +3,7 @@
 import assert from 'assert';
 import { t } from '../src/i18n/index.mjs';
 import en from '../src/i18n/en.mjs';
-import { evaluateStatus, slackFor, DEFAULT_MOVING_DECLARED_MS } from '../src/status-report.mjs';
+import { evaluateStatus, lastCheckOf, slackFor, DEFAULT_MOVING_DECLARED_MS } from '../src/status-report.mjs';
 import { fmtClock, fmtSpan } from '../src/clock-text.mjs';
 
 const M = 60000;
@@ -33,7 +33,7 @@ for (const k of ['status_still', 'status_night_quiet', 'status_moving', 'status_
 {
   const ev = evaluateStatus(status(), { nowMs: NOW, lastNewsMs: at(9, 0) });
   assert.strictEqual(ev.key, 'status_still'); assert.strictEqual(ev.kind, 'quiet'); assert.strictEqual(ev.tone, 'ok'); assert.strictEqual(ev.notCurrent, false);
-  assert.ok(/still since 02:10\. Checked 09:40, next news expected by \d\d:\d\d\./.test(say(ev)));
+  assert.ok(/still since 02:10\. Status sent 09:40, next news expected by \d\d:\d\d\./.test(say(ev)));
   // next news = at + 30 min + slack max(2 min, 75 %) = 09:40 + 30 + 22.5 min = 10:32:30
   assert.strictEqual(ev.params.next, fmtClock(at(9, 40) + 30 * M + 22.5 * M, NOW));
   const night = evaluateStatus(status({ reason: 'night_quiet', mode: 'night', declaredMs: 15 * M, nextNewsBy: at(9, 40) + 15 * M + slackFor(15 * M) }), { nowMs: NOW, lastNewsMs: at(9, 0) });
@@ -147,6 +147,37 @@ for (const k of ['status_still', 'status_night_quiet', 'status_moving', 'status_
   assert.strictEqual(calc.kind, 'quiet');
   // unknown extra fields are harmless
   assert.strictEqual(evaluateStatus(status({ future: { a: 1 } }), { nowMs: NOW, lastNewsMs: at(9, 0) }).kind, 'quiet');
+}
+
+// ---- V-I4: honest "last seen" / "last check" (hopmap ST2: last_check_ts, last_check_src gps|coarse|none), optional fields
+{
+  for (const k of ['status_still_chk', 'status_night_quiet_chk', 'status_last_seen', 'status_check_gps', 'status_check_coarse', 'status_check_none', 'status_check_unknown']) assert.ok(en[k], 'missing key ' + k);
+  const run = (extra, o = {}) => evaluateStatus(status(extra), { nowMs: NOW, lastNewsMs: at(9, 0), ...o });
+  const seen = at(9, 12);
+  const gps = run({ last_check_ts: at(9, 40), last_check_src: 'gps' }, { lastSeenMs: seen });
+  assert.strictEqual(gps.key, 'status_still_chk');
+  assert.ok(/^Probably here: still since 02:10\. Last seen 09:12\. Last check 09:40: GPS fix\. Next news expected by \d\d:\d\d\.$/.test(say(gps)), say(gps));
+  const coarse = run({ last_check_ts: at(9, 40), last_check_src: 'coarse' }, { lastSeenMs: seen });
+  assert.ok(/Last check 09:40: approximate position only \(network\), not GPS\./.test(say(coarse)), say(coarse));
+  assert.ok(!/GPS fix/.test(say(coarse)));
+  const none = run({ last_check_ts: at(9, 40), last_check_src: 'none' });
+  assert.ok(/Last check 09:40: no position obtained\./.test(say(none)) && !/Last seen/.test(say(none)), say(none));
+  // a check time without a source, an unknown source word (never repeated), an ISO time, the camelCase spelling
+  assert.ok(/Last check 09:40\./.test(say(run({ last_check_ts: at(9, 40) }))));
+  assert.ok(/Last check 09:40\./.test(say(run({ last_check_ts: at(9, 40), last_check_src: 'satellite' }))));
+  assert.ok(/Last check 09:40: GPS fix/.test(say(run({ last_check_ts: new Date(at(9, 40)).toISOString(), last_check_src: 'GPS' }))));
+  assert.ok(/Last check 09:40: GPS fix/.test(say(run({ lastCheckTs: at(9, 40), lastCheckSrc: 'gps' }))));
+  // night mode variant
+  const night = run({ reason: 'night_quiet', mode: 'night', last_check_ts: at(9, 40), last_check_src: 'coarse' });
+  assert.strictEqual(night.key, 'status_night_quiet_chk'); assert.ok(/^Probably here: night mode/.test(say(night)));
+  // an older phone: the old sentence, no "check" claimed, no "GPS"
+  const old = run({});
+  assert.strictEqual(old.key, 'status_still'); assert.ok(/Status sent 09:40/.test(say(old)) && !/Last check|GPS/.test(say(old)));
+  for (const bad of [{ last_check_ts: 'x' }, { last_check_ts: null }, { last_check_src: 'gps' }]) assert.strictEqual(run(bad).key, 'status_still');
+  assert.strictEqual(lastCheckOf(null), null);
+  // the "Here / Probably here" rules are unchanged: overdue and reported problems ignore the check fields
+  assert.strictEqual(run({ last_check_ts: at(9, 40), last_check_src: 'gps' }, { nowMs: at(11, 0) }).key, 'status_overdue_still');
+  assert.strictEqual(run({ reason: 'location_off', reasonSince: at(9, 0), last_check_ts: at(9, 40), last_check_src: 'gps' }).key, 'status_location_off');
 }
 
 console.log('status-report test OK');

@@ -10,6 +10,7 @@ Per-release novelties, by category. Newest first.
 
 ### Improvements
 
+- The status sentence no longer contradicts itself (V-I4, branch issues-0d; phone contract ST2). With a phone that sends its last position check (`last_check_ts`, `last_check_src` gps / coarse / none) it reads "Probably here: still since 19:53. Last seen 20:09. Last check 20:26: GPS fix. Next news expected by ...", and a coarse check says "approximate position only (network), not GPS", never GPS. "Last seen" is the last accepted fix of the trace. A phone without these fields keeps the old sentence, where "Checked" is now "Status sent" because that time was when the status was written, not a position check
 - The status sentence knows the phone's new reason "uploads are failing" (V-F9, branch feat/viewer-upload-failing): "Uploads have been failing since 08:45; positions are kept on the phone and sent when it works again", with a variant when a history file on the server is damaged (the phone repairs it) and one when the server refused the uploads. Warning colour, the shown position is dimmed as "Last known position (not necessarily current)", and it never says "no network". An unknown detail from a newer phone gets the plain sentence; a phone that does not send this reason is unaffected. The viewer never downloads the history folder, so damaged-file leftovers (`hist/<day>.corrupt-*.bin`) and the new per-batch layout (`hist/<day>/<HHMM>-<n>.bin`) change nothing for it
 
 ### New features
