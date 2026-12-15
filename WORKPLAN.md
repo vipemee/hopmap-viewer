@@ -261,3 +261,12 @@ It disappears or changes meaning: today it is computed locally (median of each l
 - 6A (older traces): no phases, no colours, one-line note (V-C5).
 - 7A (timing): plan now, code only once the app contract exists (V-C1; the field list is "pending final").
 - 8A (motion check): dropped from the viewer (V-C2); the app plans its own validation.
+
+## Priority 0d - viewer side of the beta34 review of 2026-12-15 (owner answers 2026-12-15; mirror of hopmap WORKPLAN "PRIORITY 0d")
+
+Source: owner issues list (issues.md, viewer part) and the beta phone backup review. Contracts with the app: ST2 (`last_check_ts`, `last_check_src`), PS1 (`src`), EX1 (`row`).
+- [ ] V-I1. Murena workspace phone name. Goal: a phone connected through the Murena workspace shows the phone's name, not its id (find where the id is shown instead of the name; use the name the pairing or the status provides, fall back to the id only when no name exists).
+- [ ] V-I2. Trace or live view. Goal: a switch between the trace view and the last-position (live) view, remembered per phone.
+- [ ] V-I3. Parking flags in trace mode. Goal: parking flags are drawn in trace mode; when several are closer than 30 m to each other they are grouped into one flag (popup lists the times). Distance threshold in settings.
+- [ ] V-I4. Honest status sentence (hopmap ST2). Goal: "Current position #1796 / last seen 20:09:49 / still since 19:53 (checked 20:26, GPS)" must not contradict itself. Show "last seen" (last accepted fix), "last check" (`last_check_ts`, with `last_check_src`: GPS or coarse) and never call a coarse check "GPS"; on an older phone without the fields show only what is known. Keep the "Here" / "Probably here" rules (q3).
+- [ ] V-I5. Point source and number. Goal: the popup of a point shows its `src` (own, continuous, borrowed) when present and the same #row as the phone and the export (EX1); old data unchanged.
