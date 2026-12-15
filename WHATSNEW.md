@@ -4,6 +4,10 @@ Per-release novelties, by category. Newest first.
 
 ## 0.1.0-beta2 (works with phone app 0.1.0-beta31)
 
+### Fixes
+
+- A phone connected through the Murena workspace is shown by its name, not its folder id (V-I1, branch issues-0d). The phone picker listed the raw folder path, and a phone not opened yet took the title of the previous one. Now the name comes from the trace envelope, else from the status file, else from the name remembered on this computer for that folder (a phone model, no location data), and the id only when nothing is known
+
 ### Improvements
 
 - The status sentence knows the phone's new reason "uploads are failing" (V-F9, branch feat/viewer-upload-failing): "Uploads have been failing since 08:45; positions are kept on the phone and sent when it works again", with a variant when a history file on the server is damaged (the phone repairs it) and one when the server refused the uploads. Warning colour, the shown position is dimmed as "Last known position (not necessarily current)", and it never says "no network". An unknown detail from a newer phone gets the plain sentence; a phone that does not send this reason is unaffected. The viewer never downloads the history folder, so damaged-file leftovers (`hist/<day>.corrupt-*.bin`) and the new per-batch layout (`hist/<day>/<HHMM>-<n>.bin`) change nothing for it

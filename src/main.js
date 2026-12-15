@@ -23,6 +23,7 @@ import { addHopTrace as addHopTraceR } from './trace-render.mjs';
 import { accuracyByCategory } from './phase-accuracy.mjs';
 import { t, setLocale, pickLocale } from './i18n/index.mjs';
 import { isCertainlyUnpaired } from './unpair.mjs';
+import { displayName, remember, idOf } from './device-name.mjs';
 
 setLocale(pickLocale(typeof navigator !== 'undefined' ? navigator.languages : []));
 
@@ -168,9 +169,23 @@ function treeNode(node, depth) {
 /** Device name for the centered title: device model from the sealed envelope when the app
  * publishes it, else the store folder name. */
 function deviceTitle(storePath) {
-  const d = sealedMeta && sealedMeta.device;
-  const model = d && [d.manufacturer, d.model].filter(Boolean).join(' ');
-  return model || (storePath.split('/').pop() || storePath);
+  return phoneName(storePath);
+}
+
+/* V-I1: the phone's name (model) is remembered per folder id, so a phone is never shown by its id once seen. */
+let deviceNames = {};
+try { deviceNames = JSON.parse(localStorage.getItem('hopmap.deviceNames') || '{}') || {}; } catch (e) { deviceNames = {}; }
+function rememberName(dir, sources) {
+  const next = remember(deviceNames, dir, sources);
+  if (next === deviceNames) return;
+  deviceNames = next;
+  try { localStorage.setItem('hopmap.deviceNames', JSON.stringify(deviceNames)); } catch (e) { /* private mode: kept in memory */ }
+  if (scanData) renderDeviceSelect();
+}
+/** Name of the phone in folder dir: opened envelope (only the one of THIS phone), status, remembered name, else the id. */
+function phoneName(dir) {
+  const env = dir === activeStore && sealedMeta ? sealedMeta : deviceInfo.get(dir)?.env;
+  return displayName(dir, { env, status: statusCache.get(dir)?.status }, deviceNames);
 }
 
 /** Centered title on top of the main window: current device / imported backup. */
@@ -201,7 +216,7 @@ function renderDeviceSelect() {
   const sel = $('deviceSelect');
   if (!sel || !scanData) return;
   const stores = collectStores(scanData.tree);
-  sel.innerHTML = stores.map((s) => `<option value="${escHtml(s)}">${escHtml(s)}${pairingFor(s) ? '  ✔ paired' : '  (not paired)'}</option>`).join('');
+  sel.innerHTML = stores.map((s) => { const n = phoneName(s); return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n === idOf(s) ? s : n)}${pairingFor(s) ? '  ✔ paired' : '  (not paired)'}</option>`; }).join('');
   if (activeStore && stores.includes(activeStore)) sel.value = activeStore;
 }
 
@@ -334,6 +349,7 @@ async function showStore(storePath) {
   sealedSets = entry.sets;
   lastNewsMs = newsTimeOf(entry, file);
   deviceInfo.set(storePath, { env: entry.env });
+  rememberName(storePath, { env: entry.env });
   if (changed || !traceLayer) drawTraceSets(sealedSets); // redraw also after a mode switch cleared the map
   setDevTitle('🐸 ' + deviceTitle(storePath));
   setStatus(`Trace ${sealedSets.filtered.length} pt(s) / ${sealedSets.noRaw ? 'raw stays on the phone' : 'raw ' + sealedSets.raw.length + ' pt(s)'} — ${snapshotText(entry, file, !!statusOf(storePath))}`, 'ok');
@@ -352,9 +368,7 @@ const deviceInfo = new Map();      // folder -> { env } of every phone whose tra
 const overlays = new Map();        // folder -> { layer, sets, pts } for the phones other than the selected one
 
 function baseLabel(dir) {
-  const d = deviceInfo.get(dir)?.env?.device;
-  const model = d && [d.manufacturer, d.model].filter(Boolean).join(' ');
-  return model || dir.split('/').pop() || dir;
+  return phoneName(dir);
 }
 
 /** Name of a phone; two phones of the same model get the start of their folder id appended. */
@@ -408,6 +422,7 @@ async function refreshOverlays() {
       const entry = await openSealed(file, pr.passphrase, node);
       if (appMode !== 'murena' || dir === activeStore) continue; // the user moved on meanwhile
       deviceInfo.set(dir, { env: entry.env });
+      rememberName(dir, { env: entry.env });
       if (!overlays.has(dir) || overlays.get(dir).sets !== entry.sets) drawOverlay(dir, entry.sets);
     } catch (e) { /* this phone's key no longer opens its copy: it is simply not drawn; selecting it explains why */ }
   }
@@ -2669,7 +2684,7 @@ async function pollStatus(dir) {
     if (!r.ok) return;                                                   // network trouble: keep what we know
     const obj = await openWatchFile(new Uint8Array(await r.arrayBuffer()), KIND_STATUS, pr.passphrase, deviceIdOf(dir));
     c.etag = r.headers.get('ETag') || null;
-    if (obj) c.status = pickStatus(c.status, obj);                       // unreadable / foreign file: ignored
+    if (obj) { c.status = pickStatus(c.status, obj); rememberName(dir, { status: c.status }); }                       // unreadable / foreign file: ignored
   } catch (e) { /* offline: try again next time */ }
 }
 
