@@ -126,7 +126,7 @@ main { position: relative; }
 }
 .map-controls .mapbtn:hover { background: var(--g-100); }
 #followBtn { background: #fff; }
-#followBtn.on { opacity: 1; background: var(--g-200); box-shadow: var(--shadow), inset 0 0 0 2px var(--g-600); }
+#followBtn.on, #liveBtn.on { opacity: 1; background: var(--g-200); box-shadow: var(--shadow), inset 0 0 0 2px var(--g-600); }
 
 .map-busy {
   position: absolute; top: 62px; left: 50%; transform: translateX(-50%); z-index: 1000;

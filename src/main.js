@@ -24,6 +24,7 @@ import { accuracyByCategory } from './phase-accuracy.mjs';
 import { t, setLocale, pickLocale } from './i18n/index.mjs';
 import { isCertainlyUnpaired } from './unpair.mjs';
 import { displayName, remember, idOf } from './device-name.mjs';
+import { parsePrefs, modeOf, withMode, withParkingMerge, VIEW_LIVE, VIEW_TRACE } from './view-prefs.mjs';
 
 setLocale(pickLocale(typeof navigator !== 'undefined' ? navigator.languages : []));
 
@@ -172,6 +173,21 @@ function deviceTitle(storePath) {
   return phoneName(storePath);
 }
 
+/* V-I2: view per phone (whole trace, or only the last position), kept on this computer; V-I3 distance too. */
+let viewPrefs = { modes: {}, parkingMergeM: 30 };
+try { viewPrefs = parsePrefs(localStorage.getItem('hopmap.viewPrefs')); } catch (e) { /* no storage: defaults */ }
+function savePrefs() { try { localStorage.setItem('hopmap.viewPrefs', JSON.stringify(viewPrefs)); } catch (e) { /* kept in memory */ } }
+/** True when the phone in folder dir is shown as its last position only. Imports and plain files have no phone: always the trace. */
+const isLive = (dir) => appMode === 'murena' && !!dir && modeOf(viewPrefs, dir) === VIEW_LIVE;
+function updateLiveBtn() {
+  const b = $('liveBtn');
+  if (!b) return;
+  const on = isLive(activeStore);
+  b.classList.toggle('on', on);
+  b.setAttribute('aria-pressed', String(on));
+  b.hidden = !(appMode === 'murena' && !!activeStore);
+}
+
 /* V-I1: the phone's name (model) is remembered per folder id, so a phone is never shown by its id once seen. */
 let deviceNames = {};
 try { deviceNames = JSON.parse(localStorage.getItem('hopmap.deviceNames') || '{}') || {}; } catch (e) { deviceNames = {}; }
@@ -222,6 +238,7 @@ function renderDeviceSelect() {
 
 function selectStore(p) {
   activeStore = p;
+  updateLiveBtn();
   hiddenDevices.delete(p); // selecting a phone shows it
   setDevTitle('🐸 ' + deviceTitle(p));
   const sel = $('deviceSelect');
@@ -305,6 +322,7 @@ function snapshotText(entry, file, hasStatus = false) {
 
 async function showStore(storePath) {
   if (!scanData) return;
+  updateLiveBtn();
   const storeNode = findNode(scanData.tree, storePath);
   if (!storeNode) return;
   const file = findFile(storeNode, SEALED_NAME);
@@ -394,7 +412,7 @@ function drawOverlay(dir, sets) {
   const layer = L.layerGroup();
   if (pts.length) {
     const st = deviceStyle(dir);
-    addHopTrace(layer, pts, null, st);
+    if (!isLive(dir)) addHopTrace(layer, pts, null, st);
     const cur = currentPosition(pts, showAllPts);
     const last = cur.point;
     L.marker([last.lat, last.lon], { icon: frogIcon(st), keyboard: false })
@@ -1245,7 +1263,8 @@ stepPts = currentStepPts();
   if (filteredPts.length) {
     const latlngs = filteredPts.map((p) => [p.lat, p.lon]);
     const st = appMode === 'murena' && activeStore ? deviceStyle(activeStore) : DEVICE_STYLES[0];
-    addHopTrace(filteredLayer, filteredPts, (p) => userStepTo(filteredPtsArr.indexOf(p)), st, colorByMotion);
+    const live = isLive(activeStore);
+    if (!live) addHopTrace(filteredLayer, filteredPts, (p) => userStepTo(filteredPtsArr.indexOf(p)), st, colorByMotion);
     const cur = currentPosition(filteredPts, showAllPts);
     const last = cur.point;
     const acc = last.f.properties?.accuracy_m;
@@ -1253,7 +1272,7 @@ stepPts = currentStepPts();
     marker.bindPopup(currentMarkerHtml(cur, 'Current position'));
     currentFrog = marker;
     if (acc) L.circle([last.lat, last.lon], { radius: acc, color: st.arc, opacity: 0.35, fillOpacity: 0.06 }).addTo(filteredLayer);
-    if (followPosition) {
+    if (followPosition || live) {
       const zoom = Math.max(map.getZoom(), 14);
       map.setView([last.lat, last.lon], zoom);
     } else {
@@ -1411,6 +1430,7 @@ function setupTabs() {
     clearTrace();
     clearOverlays();
     appMode = mode;
+    updateLiveBtn();
     syncParking(); daysView?.render(); statsView?.render();
     ti.classList.toggle('on', mode === 'import');
     tm.classList.toggle('on', mode === 'murena');
@@ -2084,7 +2104,10 @@ $('followBtn').onclick = () => { followPosition = true; updateFollowBtn(); if (s
 /* ---------- right dock: trace mode + rejected toggle ---------- */
 
 $('modeFiltered').onclick = () => setViewMode('filtered');
-$('modeRaw').onclick = () => setViewMode('raw');
+$('modeRaw').onclick = () => {
+  if (isLive(activeStore) && rawNavPts.length) { viewPrefs = withMode(viewPrefs, activeStore, VIEW_TRACE); savePrefs(); updateLiveBtn(); followPosition = false; if (lastSets) drawTraceSets(lastSets); redrawOverlays(); } // raw belongs to the trace view
+  setViewMode('raw');
+};
 $('deviceSelect').onchange = (e) => { if (e.target.value) selectStore(e.target.value); };
 
 /* ---------- WebDAV connection (step 1 of the pairing modal) ---------- */
@@ -2515,6 +2538,16 @@ $('showAllPtsToggle').onclick = () => {
   $('showAllPtsToggle').classList.toggle('on', showAllPts);
   $('showAllPtsToggle').setAttribute('aria-pressed', String(showAllPts));
   redrawInPlace();
+};
+$('liveBtn').onclick = () => {
+  if (!activeStore || appMode !== 'murena') return;
+  viewPrefs = withMode(viewPrefs, activeStore, isLive(activeStore) ? VIEW_TRACE : VIEW_LIVE);
+  savePrefs();
+  updateLiveBtn();
+  if (isLive(activeStore) && viewMode !== 'filtered') setViewMode('filtered'); // raw points belong to the trace view
+  followPosition = false;
+  if (lastSets) drawTraceSets(lastSets);
+  redrawOverlays();
 };
 $('motionColorToggle').onclick = () => {
   colorByMotion = !colorByMotion;
