@@ -14,7 +14,7 @@ import { fmtClock, fmtSpan } from './clock-text.mjs';
 import { evaluateStatus } from './status-report.mjs';
 import * as Pair from './pairing.mjs';
 import { lastFixIso } from './last-fix.mjs';
-import { sortByTime, numberPoints, pointClass, drawnPoints, currentPosition, isDefinitive } from './trace-display.mjs';
+import { sortByTime, numberPoints, pointSourceText, pointClass, drawnPoints, currentPosition, isDefinitive } from './trace-display.mjs';
 import { dayFilesFor, parkingFileFor, readMonth, keepNewer, mergeDays, readParking, parkingPopup, todayIn } from './days.mjs';
 import { buildGpx, dayTracks, tripTrack, rangeTrack, pointsBetween, tripFileName, dayFileName, rangeFileName } from './gpx.mjs';
 import { createDaysView, createStatsView } from './days-view.mjs';
@@ -621,7 +621,7 @@ function padLabel(p) {
   const props = p.f.properties || {};
   const c = pointClass(p);
   return '#' + p.num + (p.ts ? ' ' + fmtTs(p.dts || p.ts) : '') + (props.accuracy_m ? ` ±${Math.round(props.accuracy_m)} m` : '') +
-    (c.nonGps ? ` (${props.provider}, not GPS)` : '') + (c.coarse ? ' (coarse)' : '');
+    (c.nonGps ? ` (${props.provider}, not GPS)` : '') + (c.coarse ? ' (coarse)' : '') + (pointSourceText(p) ? ' - ' + pointSourceText(p) : '');
 }
 
 /** Draws pts (sorted, numbered) on a layer: hidden points are left out, gaps are not joined, big traces are simplified. */
@@ -636,7 +636,8 @@ function currentMarkerHtml(cur, title) {
   const p = cur.point;
   const acc = p.f.properties?.accuracy_m;
   const ni = cur.newerIgnored;
-  return `<b>${title}</b> #${p.num}<br>${seenHtml(p)}` + (acc ? `<br>accuracy ±${Math.round(acc)} m` : '') +
+  const src = pointSourceText(p);
+  return `<b>${title}</b> #${p.num}<br>${seenHtml(p)}` + (acc ? `<br>accuracy ±${Math.round(acc)} m` : '') + (src ? `<br>source: ${escHtml(src)}` : '') +
     (ni ? `<br><i>A newer, less precise fix (#${ni.num}, ${fmtTs(ni.dts || ni.ts)}${ni.f.properties?.accuracy_m ? `, ±${Math.round(ni.f.properties.accuracy_m)} m` : ''}) is not shown.</i>` : '');
 }
 
@@ -955,7 +956,8 @@ function renderPointInfo(p, rejected) {
   const rows = Object.entries(props).map(([k, v]) =>
     `<tr><td>${escHtml(k)}</td><td>${isTs(k, v) ? escHtml(fmtTs(v)) : escHtml(typeof v === 'object' ? JSON.stringify(v) : String(v))}</td></tr>`);
   if (!rows.length) rows.push('<tr><td colspan="2" class="hint">(no properties)</td></tr>');
-  if (p.num) rows.unshift(`<tr><td>number</td><td>#${p.num} (by time, 1-based)</td></tr>`);
+  if (pointSourceText(p)) rows.unshift(`<tr><td>source</td><td>${escHtml(pointSourceText(p))}</td></tr>`);
+  if (p.num) rows.unshift(`<tr><td>number</td><td>#${p.num} (${props.row === p.num ? 'row stored by the phone' : 'by time, 1-based'})</td></tr>`);
   const pts = currentStepPts();
   // Motion type published by the app on this very point (properties.movement)
   let phaseLine = '';
