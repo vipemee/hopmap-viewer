@@ -413,5 +413,6 @@ tr.cat-stopped td:first-child { color: var(--amber-text); font-weight: 600; }
 .days-actions .mini { padding: 5px 12px; font-size: 12px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); cursor: pointer; }
 .trip-card { max-width: 640px; margin: 0 0 4px 16px; }
 .linklike { background: none; border: 0; padding: 0; color: var(--g-700); text-decoration: underline; cursor: pointer; font: inherit; font-size: 13px; }
+.parking-icon sup { font-size: 10px; margin-left: 1px; }
 .parking-icon span { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; box-sizing: border-box; background: #1f5fae; color: #fff;
   font: 700 16px/1 system-ui, sans-serif; border: 2px solid #fff; border-radius: 5px; box-shadow: 0 1px 4px rgba(0,0,0,.45); }

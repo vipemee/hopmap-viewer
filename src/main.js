@@ -24,6 +24,7 @@ import { accuracyByCategory } from './phase-accuracy.mjs';
 import { t, setLocale, pickLocale } from './i18n/index.mjs';
 import { isCertainlyUnpaired } from './unpair.mjs';
 import { displayName, remember, idOf } from './device-name.mjs';
+import { parkingFlags, groupFlags, groupPopupText } from './parking-flags.mjs';
 import { parsePrefs, modeOf, withMode, withParkingMerge, VIEW_LIVE, VIEW_TRACE } from './view-prefs.mjs';
 
 setLocale(pickLocale(typeof navigator !== 'undefined' ? navigator.languages : []));
@@ -1223,6 +1224,7 @@ function drawTraceSets(allSets) {
   }
   clearTrace();       // also drops lastSets (Forget / mode switch must not keep a trace around)
   lastSets = allSets;
+  queueMicrotask(syncParking); // V-I3: the parking flags follow the displayed trace
   noRawOnPhone = !!allSets.noRaw;
   updateRawButton();
   showFolders(); // a trace is displayed (paired/unlocked) → the folder section is relevant
@@ -2544,11 +2546,19 @@ $('liveBtn').onclick = () => {
   viewPrefs = withMode(viewPrefs, activeStore, isLive(activeStore) ? VIEW_TRACE : VIEW_LIVE);
   savePrefs();
   updateLiveBtn();
+  syncParking();
   if (isLive(activeStore) && viewMode !== 'filtered') setViewMode('filtered'); // raw points belong to the trace view
   followPosition = false;
   if (lastSets) drawTraceSets(lastSets);
   redrawOverlays();
 };
+$('parkMergeM').onchange = () => {
+  viewPrefs = withParkingMerge(viewPrefs, $('parkMergeM').value);
+  $('parkMergeM').value = viewPrefs.parkingMergeM;
+  savePrefs();
+  syncParking();
+};
+$('parkMergeM').value = viewPrefs.parkingMergeM;
 $('motionColorToggle').onclick = () => {
   colorByMotion = !colorByMotion;
   $('motionColorToggle').classList.toggle('on', colorByMotion);
@@ -2897,12 +2907,23 @@ async function loadDays(storePath, storeNode, passphrase) {
 
 /** The parking sign on the map: an icon only, popup "Parked at HH:MM - N m from the phone position". Hidden when absent. */
 function syncParking() {
-  const rec = appMode === 'murena' && activeStore && daysState.dir === activeStore ? daysState.parking : null;
   if (parkingMarker) { map.removeLayer(parkingMarker); parkingMarker = null; }
-  if (!rec) return;
-  const icon = L.divIcon({ className: 'parking-icon', html: '<span aria-hidden="true">P</span>', iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] });
-  parkingMarker = L.marker([rec.lat, rec.lon], { icon, keyboard: false, alt: 'Parking' }).addTo(map);
-  parkingMarker.bindPopup(() => parkingPopup(rec, daysState.phonePos, (ms) => fmtClock(ms)));
+  const here = appMode === 'murena' && activeStore && daysState.dir === activeStore;
+  const rec = here ? daysState.parking : null;
+  if (!here || mainHidden()) return;
+  // V-I3: trace view = every parking of the displayed trace (the record + the day entries placed on the trace), flags closer
+  // than the setting grouped into one; live view = only the latest parking (the record).
+  const live = isLive(activeStore);
+  const flags = parkingFlags({ record: rec, days: live ? [] : daysState.map.values(), pts: live ? [] : filteredPtsArr });
+  if (!flags.length) return;
+  parkingMarker = L.layerGroup().addTo(map);
+  for (const g of groupFlags(flags, viewPrefs.parkingMergeM)) {
+    const n = g.items.length;
+    const icon = L.divIcon({ className: 'parking-icon', html: '<span aria-hidden="true">P' + (n > 1 ? '<sup>' + n + '</sup>' : '') + '</span>', iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] });
+    const m = L.marker([g.lat, g.lon], { icon, keyboard: false, alt: 'Parking' }).addTo(parkingMarker);
+    const only = n === 1 && g.items[0].exact ? rec : null;   // the exact record keeps its distance to the phone position
+    m.bindPopup(() => escHtml(only ? parkingPopup(only, daysState.phonePos, (ms) => fmtClock(ms)) : groupPopupText(g, (ms) => fmtClock(ms))));
+  }
 }
 
 function daysModel() {
