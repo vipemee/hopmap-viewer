@@ -12,6 +12,7 @@ import {
 } from './watch-request.mjs';
 import { fmtClock, fmtSpan } from './clock-text.mjs';
 import { evaluateStatus } from './status-report.mjs';
+import { resolveStyles, wishOf, joinedOf } from './style-assign.mjs';
 import * as Pair from './pairing.mjs';
 import { lastFixIso } from './last-fix.mjs';
 import { sortByTime, numberPoints, pointSourceText, pointClass, drawnPoints, currentPosition, isDefinitive } from './trace-display.mjs';
@@ -26,10 +27,14 @@ import { isCertainlyUnpaired } from './unpair.mjs';
 import { displayName, remember, idOf } from './device-name.mjs';
 import { parkingFlags, groupFlags, groupPopupText } from './parking-flags.mjs';
 import { parsePrefs, modeOf, withMode, withParkingMerge, VIEW_LIVE, VIEW_TRACE } from './view-prefs.mjs';
+import { createBusy, nextFrame } from './busy.mjs';
+import { applyPalette } from './activity-style.mjs';
+import { momentIndex, findInIndex, fromInputValue, momentBounds, outsideText, momentLines } from './moment.mjs';
 
 setLocale(pickLocale(typeof navigator !== 'undefined' ? navigator.languages : []));
 
 const $ = (id) => document.getElementById(id);
+applyPalette(document.documentElement, 'light'); // V-U0: the activity colours of the light pages (Days, Stats, calendar)
 const map = L.map('map').setView([48.8566, 2.3522], 5);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19,
@@ -96,10 +101,13 @@ async function refreshScan() {
   }
   let j;
   try {
-    const r = await apiFetch('/api/webdav/scan?path=' + encodeURIComponent(DAV_ROOT));
-    j = await r.json().catch(() => ({}));
-    if (r.status === 404) j = { root: DAV_ROOT, tree: { name: DAV_ROOT, path: DAV_ROOT, type: 'dir', children: [] } };
-    else if (!r.ok) throw new Error(j.error || 'HTTP ' + r.status);
+    j = await busy.run(t('busy_refresh'), async () => {
+      const r = await apiFetch('/api/webdav/scan?path=' + encodeURIComponent(DAV_ROOT));
+      const body = await r.json().catch(() => ({}));
+      if (r.status === 404) return { root: DAV_ROOT, tree: { name: DAV_ROOT, path: DAV_ROOT, type: 'dir', children: [] } };
+      if (!r.ok) throw new Error(body.error || 'HTTP ' + r.status);
+      return body;
+    });
   } catch (e) {
     setStatus(`Cannot read your workspace (${e.message}). Retrying at the next refresh.`, 'err');
     return;
@@ -258,9 +266,10 @@ async function fetchFile(p) {
 const deltaCache = {}; // viewer-delta file path -> { features } | { bad: true } (names are immutable: a name is a cache key)
 
 /** Downloads + unseals the not-yet-cached deltas of this base (V-F8); a missing or failed one is simply retried later. */
-async function loadDeltas(files, baseId, passphrase) {
+async function loadDeltas(files, baseId, passphrase, onProgress) {
   const todo = files.filter((f) => !deltaCache[f.path]);
   for (let i = 0; i < todo.length; i += 4) {
+    if (onProgress && todo.length > 1) onProgress(i, todo.length);
     await Promise.all(todo.slice(i, i + 4).map(async (f) => {
       try {
         const env = await unsealKeystore(await fetchFile(f.path), passphrase);
@@ -276,7 +285,7 @@ async function loadDeltas(files, baseId, passphrase) {
 }
 
 /** Opens a keystore.sealed.viewer with the paired passphrase (cached by mtime) and merges its viewer-delta/ files. */
-async function openSealed(file, passphrase, storeNode) {
+async function openSealed(file, passphrase, storeNode, onProgress) {
   let entry = sealedCache[file.path];
   if (entry && entry.mtime === file.mtime && entry.passphrase === passphrase) {
     if (entry.error) throw entry.error;
@@ -299,7 +308,7 @@ async function openSealed(file, passphrase, storeNode) {
     const sig = files.map((f) => f.path + '|' + f.mtime).join(',');
     if (sig !== entry.deltaSig) {
       try {
-        entry.deltas = await loadDeltas(files, baseId, passphrase);
+        entry.deltas = await loadDeltas(files, baseId, passphrase, onProgress);
         entry.deltaSig = sig;
         entry.sets = combineSets(entry.baseSets, entry.deltas.map((d) => d.features));
       } catch (e) { /* keep the base as is */ }
@@ -351,17 +360,16 @@ async function showStore(storePath) {
     return;
   }
   let entry;
-  setMapBusy(true);
   try {
     if (!statusCache.has(storePath)) await pollStatus(storePath);
-    entry = await openSealed(file, pr.passphrase, storeNode);
+    entry = await busy.run(t('busy_opening'), (task) => openSealed(file, pr.passphrase, storeNode, (done, total) => task.progress(t('busy_opening_n', { done, total }))));
   } catch (e) {
     const netErr = /HTTP/.test(e.message);
     setStatus(netErr
         ? `Cannot read the trace of ${storePath}: ${e.message}. Retrying at the next refresh.`
         : 'The saved key no longer opens this phone\'s trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (🔗). Not retrying until the file changes.', 'err');
     return;
-  } finally { setMapBusy(false); }
+  }
   if (activeStore !== storePath || appMode !== 'murena') return; // the user moved on meanwhile
   const changed = sealedSets !== entry.sets;
   sealedMeta = entry.env;
@@ -369,7 +377,7 @@ async function showStore(storePath) {
   lastNewsMs = newsTimeOf(entry, file);
   deviceInfo.set(storePath, { env: entry.env });
   rememberName(storePath, { env: entry.env });
-  if (changed || !traceLayer) drawTraceSets(sealedSets); // redraw also after a mode switch cleared the map
+  if (changed || !traceLayer) await drawTraceSetsBusy(sealedSets); // redraw also after a mode switch cleared the map
   setDevTitle('🐸 ' + deviceTitle(storePath));
   setStatus(`Trace ${sealedSets.filtered.length} pt(s) / ${sealedSets.noRaw ? 'raw stays on the phone' : 'raw ' + sealedSets.raw.length + ' pt(s)'} — ${snapshotText(entry, file, !!statusOf(storePath))}`, 'ok');
   renderStatusBox();
@@ -411,6 +419,7 @@ function drawOverlay(dir, sets) {
   if (old && map.hasLayer(old.layer)) map.removeLayer(old.layer);
   const pts = toPtsLocal(applyRange(sets).filtered, rangeNumbers(sets.filtered));
   const layer = L.layerGroup();
+  if (notePayloadLook(dir, sets.filtered)) queueMicrotask(redrawLooks);
   if (pts.length) {
     const st = deviceStyle(dir);
     if (!isLive(dir)) addHopTrace(layer, pts, null, st);
@@ -496,11 +505,12 @@ $('deviceList').onclick = (e) => {
   else if (e.target.closest('.dev-pick')) selectStore(dir);
 };
 
-/** "Loading" overlay on the map while the sealed trace is fetched and decrypted. */
-function setMapBusy(on) {
-  const el = $('mapBusy');
-  if (el) el.hidden = !on;
-}
+/* V-D7: one plain text line (no animation) for any task longer than 0.4 s; an error line (the status box) on failure.
+ * The helper and its rules are in src/busy.mjs (unit-tested). */
+const busy = createBusy({
+  render: (lines) => { const el = $('busyLine'); if (!el) return; el.hidden = !lines.length; el.textContent = lines.length ? lines[lines.length - 1] : ''; },
+  onError: (text) => setStatus(text, 'err'),
+});
 
 $('fitBtn').onclick = () => {
   const b = L.latLngBounds([]);
@@ -546,13 +556,51 @@ const DEVICE_STYLES = [
   { kind: 'toad',     name: 'Toad',      fill: '#d99a2b', stroke: '#8a5a07', arc: '#b9770e', pad: '#e3b95f' },
   { kind: 'tadpole',  name: 'Tadpole',   fill: '#4a90c2', stroke: '#1f5f8b', arc: '#2b6a96', pad: '#82b6da' },
   { kind: 'treefrog', name: 'Tree frog', fill: '#b565d9', stroke: '#6d2f8c', arc: '#8e44ad', pad: '#cb96e2' },
+  // V-U2: the phone's eight looks (hopmap docs/STATUS-REPORT.md section 10): the same silhouettes again, each in another colour
+  { kind: 'frog',     name: 'Red frog',       fill: '#e06c5a', stroke: '#9a3426', arc: '#c4533f', pad: '#eba194' },
+  { kind: 'toad',     name: 'Teal toad',      fill: '#2fb5a5', stroke: '#16786d', arc: '#1f9486', pad: '#7fd3c8' },
+  { kind: 'tadpole',  name: 'Pink tadpole',   fill: '#e07aa8', stroke: '#9c3d6c', arc: '#c45a8b', pad: '#eda9c8' },
+  { kind: 'treefrog', name: 'Slate tree frog', fill: '#7b8fa3', stroke: '#3f5266', arc: '#5d7288', pad: '#a9b8c6' },
 ];
 const REPLAY_STYLE = { kind: 'frog', fill: '#f2b705', stroke: '#a87b00' };
 
-/** A phone keeps its animal for good: the index is stored with its pairing (keychain) when it is paired. */
+/**
+ * A phone keeps its animal for good: the index is stored with its pairing (keychain) when it is paired.
+ * V-U2: when the phone's position carries `hopmap_style` (and `hopmap_joined`), the clash rule of the contract decides (src/style-assign.mjs);
+ * without these properties the stored animal stays. The viewer sends nothing.
+ */
+const payloadLook = new Map();   // dir -> { wish, joined } read from the latest position that carries them
 function deviceStyle(dir) {
-  const pr = pairings.find((x) => dirOf(x.sealedPath) === dir);
-  return DEVICE_STYLES[(pr && Number.isInteger(pr.style) ? pr.style : 0) % DEVICE_STYLES.length];
+  const entries = pairings.map((x) => {
+    const d = dirOf(x.sealedPath), p = payloadLook.get(d);
+    return { key: d, wish: p ? p.wish : null, joined: p ? p.joined : null, stored: Number.isInteger(x.style) ? x.style : undefined };
+  });
+  const idx = resolveStyles(entries, DEVICE_STYLES.length).get(dir);
+  return DEVICE_STYLES[idx === undefined ? 0 : idx];
+}
+
+/** Reads `hopmap_style` / `hopmap_joined` from the newest position that has them; true when what the viewer knows changed. */
+function notePayloadLook(dir, features) {
+  let best = null, bestTs = -Infinity;
+  for (const f of features || []) {
+    const pr = f && f.properties;
+    if (!pr || (wishOf(pr) === null && joinedOf(pr) === null)) continue;
+    const ts = Date.parse(pr.timestamp);
+    const k = Number.isFinite(ts) ? ts : 0;
+    if (k >= bestTs) { best = pr; bestTs = k; }
+  }
+  const next = best ? { wish: wishOf(best), joined: joinedOf(best) } : null;
+  const prev = payloadLook.get(dir) || null;
+  if ((prev && prev.wish) === (next && next.wish) && (prev && prev.joined) === (next && next.joined)) return false;
+  if (next) payloadLook.set(dir, next); else payloadLook.delete(dir);
+  return true;
+}
+let mainDrawnStyle = null;   // the look the selected phone was last drawn with
+function redrawLooks() {
+  redrawOverlays();
+  renderDeviceList();
+  // another phone's payload may change the look of the selected one (a clash): draw it again
+  if (appMode === 'murena' && activeStore && sealedSets && mainDrawnStyle && deviceStyle(activeStore) !== mainDrawnStyle) drawTraceSets(sealedSets);
 }
 
 /** Gives every pairing without an animal the first free one (older saved pairings get theirs here). */
@@ -649,6 +697,7 @@ function updateEmptyState() {
 
 function clearTrace() {
   lastSets = null;
+  momentReset();
   stopReplay();
   rejectedCauseMap.clear();
   activePhase = -1;
@@ -663,6 +712,84 @@ function clearTrace() {
   if (window._traceLayerControl) { map.removeControl(window._traceLayerControl); window._traceLayerControl = null; }
   updateEmptyState();
 }
+
+/* ---------- V-U3: find a moment ----------
+ * A datetime-local control limited to the displayed period; the map goes to the point closest in time (the displayed points:
+ * filtered, or raw when the raw view is on). All the rules and the wording (the phone's) live in src/moment.mjs, unit-tested. */
+
+let momentIdx = null;      // momentIndex of the displayed points
+let momentPoints = [];     // the points that index was built from
+let momentLayer = null;    // the other side of a gap, and the popup
+
+function momentPts() { return viewMode === 'raw' ? rawNavPts : drawnPoints(filteredPtsArr, showAllPts); }
+
+function momentClearMarks() {
+  if (momentLayer) { map.removeLayer(momentLayer); momentLayer = null; }
+}
+
+function momentReset() {
+  momentIdx = null; momentPoints = [];
+  momentClearMarks();
+  const input = $('momentInput'), btn = $('momentBtn'), info = $('momentInfo');
+  if (!input) return;
+  input.disabled = true; btn.disabled = true; input.min = ''; input.max = '';
+  info.textContent = '';
+}
+
+/** The control's min and max follow the displayed period; an empty period disables it and says why. */
+function updateMomentControl() {
+  const input = $('momentInput'), btn = $('momentBtn'), info = $('momentInfo');
+  if (!input) return;
+  momentPoints = momentPts();
+  momentIdx = momentIndex(momentPoints);
+  momentClearMarks();
+  if (!momentIdx.times.length) {
+    input.disabled = true; btn.disabled = true; input.min = ''; input.max = '';
+    info.textContent = t('find_moment_empty');
+    return;
+  }
+  const b = momentBounds(momentIdx.times[0], momentLastMs());
+  input.disabled = false; btn.disabled = false; input.min = b.minValue; input.max = b.maxValue;
+  info.textContent = '';
+}
+
+/** Last instant of the displayed period: the last point, or the end of a still period if that is later. */
+function momentLastMs() {
+  let last = momentIdx.times[momentIdx.times.length - 1];
+  for (const u of momentIdx.until) if (u > last) last = u;
+  return last;
+}
+
+function findMomentNow() {
+  if (!momentIdx || !momentIdx.times.length) return;
+  const info = $('momentInfo');
+  const ms = fromInputValue($('momentInput').value);
+  if (ms == null) { info.textContent = t('find_moment_bad_input'); return; }
+  const b = momentBounds(momentIdx.times[0], momentLastMs());
+  const refused = outsideText(ms, b);
+  if (refused) { momentClearMarks(); info.textContent = refused; return; }
+  const r = findInIndex(momentIdx, ms);
+  const p = momentPoints[momentIdx.src[r.index]];
+  const si = currentStepPts().indexOf(p);
+  momentClearMarks();
+  if (si >= 0) userStepTo(si); // centres the map, selects the point (status line and point panel)
+  const out = momentLines(r, momentIdx, ms);
+  momentLayer = L.layerGroup().addTo(map);
+  if (out.other !== null) {
+    const o = momentPoints[momentIdx.src[out.other]];
+    L.circleMarker([o.lat, o.lon], { radius: 7, color: '#51685a', weight: 3, fillColor: '#ffffff', fillOpacity: 0.9 })
+      .bindTooltip(out.otherText, { permanent: true, direction: 'top', offset: [0, -8] }).addTo(momentLayer);
+  }
+  const acc = p.f.properties?.accuracy_m;
+  const head = t('find_moment_popup', { n: '#' + p.num, at: fmtTs(p.dts || p.ts) }) + (acc ? ', ' + t('find_moment_accuracy', { m: Math.round(acc) }) : '');
+  L.popup({ autoPan: false, closeOnClick: false })
+    .setLatLng([p.lat, p.lon])
+    .setContent('<b>' + escHtml(head) + '</b><br>' + out.lines.map(escHtml).join('<br>'))
+    .addTo(momentLayer);
+  info.textContent = out.lines.join('\n');
+}
+$('momentBtn').onclick = findMomentNow;
+$('momentInput').onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); findMomentNow(); } };
 
 /* ---------- trace replay ---------- */
 
@@ -1052,6 +1179,7 @@ function setViewMode(mode) {
   clearPhase(); // an isolated phase layer (raw points) must not survive a mode switch
   syncModeLayers(); // filtered mode shows only the filtered layer, raw mode only the raw one
   updateGjLabels();
+  updateMomentControl();
   const pts = currentStepPts();
   if (pts.length) stepTo(pts.length - 1);
 }
@@ -1215,6 +1343,14 @@ $('range1h').onclick = () => { const t = lastTraceTime(); if (t != null) setRang
 $('range24h').onclick = () => { const t = lastTraceTime(); if (t != null) setRange(t - 86400000, null); };
 $('rangeAll').onclick = () => setRange(null, null);
 
+/** A big trace blocks the page while it is drawn: say so first (the line shows at once, one frame is given to paint it). */
+const BIG_TRACE_POINTS = 5000;
+async function drawTraceSetsBusy(allSets) {
+  const n = (allSets.filtered || []).length + (allSets.raw || []).length;
+  if (n < BIG_TRACE_POINTS) { drawTraceSets(allSets); return; }
+  await busy.run(t('busy_drawing', { n }), async () => { await nextFrame(); drawTraceSets(allSets); }, { delayMs: 0, errorText: (e) => t('err_drawing', { error: e.message }), swallow: true });
+}
+
 function drawTraceSets(allSets) {
   const sets = applyRange(allSets);
   const ri = $('rangeInfo');
@@ -1237,6 +1373,7 @@ function drawTraceSets(allSets) {
   buildRawNav();
   if (noRawOnPhone && viewMode !== 'filtered') setViewMode('filtered'); // no raw to show: back to the filtered view
 stepPts = currentStepPts();
+  updateMomentControl();
   renderGeojsonBrowsable(filteredPtsArr, rawPtsArr);
   analyzePhases();
   const filteredPts = filteredPtsArr;
@@ -1266,7 +1403,9 @@ stepPts = currentStepPts();
   const filteredLayer = L.layerGroup();
   if (filteredPts.length) {
     const latlngs = filteredPts.map((p) => [p.lat, p.lon]);
+    if (appMode === 'murena' && activeStore && notePayloadLook(activeStore, sealedSets ? sealedSets.filtered : [])) queueMicrotask(redrawLooks);
     const st = appMode === 'murena' && activeStore ? deviceStyle(activeStore) : DEVICE_STYLES[0];
+    mainDrawnStyle = st;
     const live = isLive(activeStore);
     if (!live) addHopTrace(filteredLayer, filteredPts, (p) => userStepTo(filteredPtsArr.indexOf(p)), st, colorByMotion);
     const cur = currentPosition(filteredPts, showAllPts);
@@ -1349,7 +1488,7 @@ async function importBackupText(name, j) {
   const filtered = j.traceFiltered || [];
   const raw = j.traceRaw || [];
   if (filtered.length || raw.length) {
-    drawTraceSets({ filtered, raw });
+    await drawTraceSetsBusy({ filtered, raw });
     setStatus(`Backup imported: ${name} — trace displayed (${filtered.length} filtered / ${raw.length} raw pts), ${events.length} events`, 'ok');
   } else {
     setStatus(`Backup imported: ${name} (${j.app.version}, ${events.length} events) — no trace in this export`, 'ok');
@@ -1357,14 +1496,16 @@ async function importBackupText(name, j) {
 }
 
 async function importBackup(file) {
-  const text = await file.text();
-  let j;
-  try { j = JSON.parse(text); } catch (e) {
-    setStatus('Backup import failed: not valid JSON (' + e.message + ')', 'err');
-    return;
-  }
-  if (isAppBackup(j)) await importBackupText(file.name, j);
-  else await importGeojsonText(file.name, j); // plaintext GeoJSON trace
+  await busy.run(t('busy_import'), async () => {
+    const text = await file.text();
+    let j;
+    try { j = JSON.parse(text); } catch (e) {
+      setStatus('Backup import failed: not valid JSON (' + e.message + ')', 'err');
+      return;
+    }
+    if (isAppBackup(j)) await importBackupText(file.name, j);
+    else await importGeojsonText(file.name, j); // plaintext GeoJSON trace
+  }, { errorText: (e) => t('err_import', { error: e.message }), swallow: true });
 }
 
 /* ---------- import history (Electron desktop only) ----------
@@ -1391,11 +1532,13 @@ async function renderImportHistory() {
 
 /** Imports a file read by the desktop process ({ name, text }). */
 async function importElectronFile(r) {
-  let j;
-  try { j = JSON.parse(r.text); } catch (e) { setStatus('Import failed: not valid JSON (' + e.message + ')', 'err'); return; }
-  if (isAppBackup(j)) await importBackupText(r.name, j);
-  else await importGeojsonText(r.name, j);
-  renderImportHistory();
+  await busy.run(t('busy_import'), async () => {
+    let j;
+    try { j = JSON.parse(r.text); } catch (e) { setStatus('Import failed: not valid JSON (' + e.message + ')', 'err'); return; }
+    if (isAppBackup(j)) await importBackupText(r.name, j);
+    else await importGeojsonText(r.name, j);
+    renderImportHistory();
+  }, { errorText: (e) => t('err_import', { error: e.message }), swallow: true });
 }
 
 /* Desktop: the backup picker opens a native dialog in the main process, so the
@@ -1502,7 +1645,7 @@ const PHASE_CAT = {
   vehicle: { icon: '🚗', label: 'vehicle', cls: 'cat-vehicle' },
   walking: { icon: '🚶', label: 'walking', cls: 'cat-walking' },
   stopped: { icon: '🛑', label: 'stopped', cls: 'cat-stopped' },
-  unknown: { icon: '❓', label: 'unknown (no movement property)', cls: '' },
+  unknown: { icon: '❓', label: 'unknown (no movement property, or no usable GPS position)', cls: '' },
 };
 
 let lastPhases = [];   // phases of the raw trace (right-dock timeline + phase isolation)
@@ -1527,6 +1670,7 @@ function motionThresholds() {
 function motionVerdict(p, prev, th) {
   const mv = p.f.properties?.movement;
   if (!mv) return { v: 'unknown', why: 'no movement property' };
+  if (!['stopped', 'walking', 'vehicle'].includes(mv)) return { v: 'unknown', why: 'movement unknown (no usable position)' };
   const acc = p.f.properties?.accuracy_m ?? null;
   const prevAcc = prev ? (prev.f.properties?.accuracy_m ?? null) : null;
   const s = typeof p.f.properties?.steps === 'number' ? p.f.properties.steps : null;
@@ -2449,13 +2593,13 @@ async function pollSealed(pr) {
     if (pr.tried.get(f.path) === f.mtime) continue;
     pr.tried.set(f.path, f.mtime);
     try {
-      await openSealed(f, pr.passphrase);
+      await busy.run(t('busy_opening'), () => openSealed(f, pr.passphrase));
     } catch (e) {
       if (/HTTP/.test(e.message)) pr.tried.delete(f.path); // network: retry next time
       continue;
     }
     if (pairing !== pr) return;
-    await completePairing(pr, f);
+    await busy.run(t('busy_pairing'), () => completePairing(pr, f));
     return;
   }
 }
@@ -2619,6 +2763,9 @@ async function boot() {
 /* Forget a phone: drops its key, cached keystore and trace only (other paired phones stay). Used by
  * Advanced > "Forget this phone" and automatically when the phone unpaired this desktop. */
 async function forgetPhone(dir, doneMessage) {
+  await busy.run(t('busy_forget'), () => forgetPhoneNow(dir, doneMessage), { errorText: (e) => t('err_forget', { error: e.message }), swallow: true });
+}
+async function forgetPhoneNow(dir, doneMessage) {
   pairings = pairings.filter((x) => dirOf(x.sealedPath) !== dir);
   removeOverlay(dir); hiddenDevices.delete(dir); deviceInfo.delete(dir);
   if (paired && dirOf(paired.sealedPath) === dir) paired = pairings[pairings.length - 1] || null;
@@ -2671,16 +2818,46 @@ let watchMarker = null;          // the fresh position of a watch answer
 let lastNewsMs = 0;              // when the active phone's trace was last uploaded
 let currentFrog = null;          // marker of the selected phone's current position (dimmed when it is not current)
 
-/** V-F9: an overdue phone, or one that reported a problem, is never presented as a position: dim the marker and say so. */
-function applyCurrentDim(notCurrent) {
+/** The status sentence of an evaluation, in words (the `laststate` key is resolved here). */
+function statusSentenceOf(ev) {
+  if (!ev) return '';
+  const params = { ...ev.params };
+  if (params.laststate) params.laststate = t(params.laststate);
+  return t(ev.key, params);
+}
+
+/**
+ * V-F9 / V-ST1: an overdue phone, or one that reported a problem, is never presented as a position: dim the marker and say so.
+ * The status sentence is shown ONLY in the popup of the touched marker; a small warning badge (amber "!", with an
+ * accessible text) flags a problem or a late status without touching; a normal status shows nothing.
+ */
+function applyCurrentDim(ev) {
   const m = currentFrog;
   if (!m) return;
+  const notCurrent = !!(ev && ev.notCurrent);
+  const sentence = statusSentenceOf(ev);
   const el = m.getElement && m.getElement();
-  if (el) el.classList.toggle('not-current', !!notCurrent);
+  if (el) {
+    el.classList.toggle('not-current', notCurrent);
+    let badge = el.querySelector('.frog-badge');
+    if (ev && ev.badge) {
+      const text = t('status_warning', { text: sentence });
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'frog-badge';
+        badge.setAttribute('role', 'img');
+        badge.textContent = '!';
+        el.appendChild(badge);
+      }
+      badge.setAttribute('aria-label', text);
+      badge.title = text;
+    } else if (badge) badge.remove();
+  }
   const pop = m.getPopup && m.getPopup();
   if (pop) {
     if (m._origPopup === undefined) m._origPopup = pop.getContent();
-    pop.setContent(notCurrent && typeof m._origPopup === 'string' ? m._origPopup.replace('Current position', escHtml(t('status_not_current'))) : m._origPopup);
+    const base = notCurrent && typeof m._origPopup === 'string' ? m._origPopup.replace('Current position', escHtml(t('status_not_current'))) : m._origPopup;
+    pop.setContent(typeof base === 'string' && sentence ? `${base}<p class="popup-status ${escHtml(ev.tone)}">${escHtml(sentence)}</p>` : base);
   }
 }
 
@@ -2782,11 +2959,7 @@ function renderStatusBox() {
   const seenP = filteredPtsArr.length ? currentPosition(filteredPtsArr, showAllPts).point : null;
   const lastSeenMs = seenP ? Date.parse(seenP.dts || seenP.ts) || seenP.t || 0 : 0;
   const ev = evaluateStatus(status, { nowMs: Date.now(), lastNewsMs, lastSeenMs });
-  const params = ev ? { ...ev.params } : {};
-  if (params.laststate) params.laststate = t(params.laststate);
-  $('statusSentence').textContent = ev ? t(ev.key, params) : '';
-  box.className = 'phone-status' + (ev && ev.tone === 'warn' ? ' warn' : ev && ev.tone === 'overdue' ? ' overdue' : '');
-  applyCurrentDim(!!(ev && ev.notCurrent));
+  applyCurrentDim(ev);
   const mine = watch.dir === dir;
   const answer = mine ? answerFor(watch.lease, status) : null;
   const view = mine ? leaseView(watch.lease, Date.now(), answer) : { name: 'idle' };
@@ -2872,14 +3045,22 @@ function latestPosition(features) {
 
 async function loadDays(storePath, storeNode, passphrase) {
   if (daysState.dir !== storePath) { daysState.reads.clear(); daysState.map = new Map(); daysState.parking = null; daysState.dir = storePath; }
-  try {
+  // Days are optional: a failure says so in one plain line and never touches the trace (V-D7).
+  await busy.run(t('busy_days'), (task) => loadDaysFiles(storePath, storeNode, passphrase, task), { errorText: (e) => t('err_days', { error: e.message }), swallow: true });
+  if (activeStore === storePath) { syncParking(); daysView?.render(); statsView?.render(); }
+}
+
+async function loadDaysFiles(storePath, storeNode, passphrase, task) {
+  {
     daysState.phonePos = latestPosition(sealedSets && sealedSets.filtered);
     const files = dayFilesFor(storeNode);
     const live = new Set(files.map((f) => f.path));
     for (const k of [...daysState.reads.keys()]) if (!live.has(k)) { daysState.reads.delete(k); delete daysCache[k]; } // a purged month
+    let fileNo = 0;
     for (const f of files) {
       const c = daysCache[f.path];
       if (c && c.mtime === f.mtime && c.passphrase === passphrase) continue;
+      task.progress(t('busy_days_n', { done: ++fileNo, total: files.length }));
       try {
         const read = readMonth(await unsealKeystore(await fetchFile(f.path), passphrase));
         daysCache[f.path] = { mtime: f.mtime, passphrase, read };
@@ -2903,8 +3084,7 @@ async function loadDays(storePath, storeNode, passphrase) {
         } catch (e) { if (!/HTTP|fetch|network/i.test(e.message)) { parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec: null }; daysState.parking = null; } }
       }
     }
-  } catch (e) { /* days are optional: never disturb the trace */ }
-  if (activeStore === storePath) { syncParking(); daysView?.render(); statsView?.render(); }
+  }
 }
 
 /** The parking sign on the map: an icon only, popup "Parked at HH:MM - N m from the phone position". Hidden when absent. */
@@ -2958,20 +3138,31 @@ function exportDone(name, tracks, nothing) {
   setStatus(t('gpx_done', { name, tracks: tracks.length }) + (parts > tracks.length ? t('gpx_parts', { parts }) : '') + t('gpx_local'), 'ok');
 }
 
+/** Building a GPX of a big trace takes about 1 s per 200 000 points (measured): above BIG_GPX_POINTS the line shows first. */
+const BIG_GPX_POINTS = 20000;
+function exportBusy(fn) {
+  const n = lastSets ? lastSets.filtered.length : filteredPtsArr.length;
+  return busy.run(t('busy_gpx'), async () => { if (n >= BIG_GPX_POINTS) await nextFrame(); fn(); },
+    { delayMs: n >= BIG_GPX_POINTS ? 0 : 400, errorText: (e) => t('err_gpx', { error: e.message }), swallow: true });
+}
 function exportDay(day) {
-  exportDone(dayFileName(day), dayTracks(day, exportPoints()), t('gpx_none_day'));
+  return exportBusy(() => exportDone(dayFileName(day), dayTracks(day, exportPoints()), t('gpx_none_day')));
 }
 function exportTrip(day, trip) {
-  const tr = tripTrack(trip, exportPoints(), day.tz_offset_min || 0);
-  exportDone(tripFileName(trip, day.tz_offset_min || 0), tr ? [tr] : [], t('gpx_none_trip'));
+  return exportBusy(() => {
+    const tr = tripTrack(trip, exportPoints(), day.tz_offset_min || 0);
+    exportDone(tripFileName(trip, day.tz_offset_min || 0), tr ? [tr] : [], t('gpx_none_trip'));
+  });
 }
 /** The shown range of the map (no day summary needed). */
 function exportRange() {
-  const pts = exportPoints();
-  const inside = pointsBetween(pts, rangeFrom, rangeTo);
-  const off = inside.length ? localOffsetMin(inside[0].t) : 0;
-  const tr = rangeTrack(pts, rangeFrom, rangeTo, off);
-  exportDone(tr ? rangeFileName(off, inside[0].t) : 'hopmap-trace.gpx', tr ? [tr] : [], t('gpx_none_range'));
+  return exportBusy(() => {
+    const pts = exportPoints();
+    const inside = pointsBetween(pts, rangeFrom, rangeTo);
+    const off = inside.length ? localOffsetMin(inside[0].t) : 0;
+    const tr = rangeTrack(pts, rangeFrom, rangeTo, off);
+    exportDone(tr ? rangeFileName(off, inside[0].t) : 'hopmap-trace.gpx', tr ? [tr] : [], t('gpx_none_range'));
+  });
 }
 
 function showRangeOnMap(from, to) { showView('map'); setRange(from, to); }

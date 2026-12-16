@@ -96,7 +96,7 @@
       <button id="liveBtn" class="mapbtn" aria-pressed="false" title="Show only the last position of this phone (live view); press again for the whole trace" aria-label="Live view: last position only">📍</button>
       <button id="fitBtn" class="mapbtn" title="Fit the map to the whole trace" aria-label="Fit the map to the whole trace">⤢</button>
     </div>
-    <div id="mapBusy" class="map-busy" role="status" aria-live="polite" hidden><span class="spinner"></span>Loading trace…</div>
+    <div id="busyLine" class="busy-line" role="status" aria-live="polite" hidden></div>
     <div id="emptyState" class="empty-state" hidden>
       <div class="empty-card">
         <svg class="frog" viewBox="-20 -16 40 34" aria-hidden="true">
@@ -143,7 +143,6 @@
     <div class="dock-head"><h2>Trace &amp; point</h2><button id="rightCollapse" class="collapse" title="Collapse panel" aria-label="Collapse right panel">▶</button></div>
     <div id="modeBadge" class="mode-badge">🐸 murena live</div>
     <div id="phoneStatus" class="phone-status" hidden>
-      <p id="statusSentence" class="status-sentence" role="status" aria-live="polite"></p>
       <p id="watchLine" class="watch-line" aria-live="polite"></p>
       <button id="watchBtn" class="toggle" aria-pressed="false">📍 Request position now</button>
     </div>
@@ -163,6 +162,14 @@
           <button id="rangeAll" class="chip" title="Show the whole trace">All</button>
         </div>
         <p id="rangeInfo" class="hint" hidden></p>
+      </div>
+      <div class="moment" role="group" aria-labelledby="momentTitle">
+        <label id="momentTitle" for="momentInput">Find a moment</label>
+        <div class="moment-row">
+          <input type="datetime-local" id="momentInput" disabled>
+          <button id="momentBtn" class="chip" disabled>Find</button>
+        </div>
+        <p id="momentInfo" class="hint" role="status" aria-live="polite"></p>
       </div>
       <button id="motionColorToggle" class="toggle" aria-pressed="false" title="Colour each hop by the movement the phone recorded">🎨 Colour hops by motion</button>
       <button id="showAllPtsToggle" class="toggle" aria-pressed="false" title="Also draw the points the phone did not measure with GPS (network, fused) and the coarse ones (accuracy above 100 m). Hidden by default; the point numbers do not change.">Show non-GPS / coarse points</button>

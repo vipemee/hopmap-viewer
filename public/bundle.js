@@ -212,13 +212,17 @@
     permission_missing: "status_permission_missing",
     recording_disabled: "status_recording_disabled",
     battery_saver: "status_battery_saver",
+    no_gps_fix: "status_no_gps_fix",
     no_network: "status_no_network",
     upload_failing: "status_upload_failing"
   };
   var UPLOAD_DETAIL_KEY = { corrupt: "status_upload_failing_corrupt", refused: "status_upload_failing_refused" };
-  var NOT_CURRENT_REASONS = /* @__PURE__ */ new Set(["location_off", "permission_missing", "recording_disabled", "last_gasp", "upload_failing"]);
+  var NOT_CURRENT_REASONS = /* @__PURE__ */ new Set(["location_off", "permission_missing", "recording_disabled", "last_gasp", "upload_failing", "no_gps_fix"]);
   var GASPS = /* @__PURE__ */ new Set(["battery_low", "shutdown", "location_off", "permission_revoked"]);
   var STATE_KEY = { still: "status_state_still", walking: "status_state_walking", vehicle: "status_state_vehicle" };
+  var isUnknownState = (state) => typeof state === "string" && !Object.hasOwn(STATE_KEY, state);
+  var SOURCE_LABEL = { gps: "GPS", network: "network", fused: "fused" };
+  var sourceLabel = (src) => typeof src === "string" && Object.hasOwn(SOURCE_LABEL, src) ? SOURCE_LABEL[src] : null;
   var num = (x) => Number.isFinite(x) ? x : null;
   function evaluateStatus(status, { nowMs, lastNewsMs: lastNewsMs2 } = {}) {
     const news = num(lastNewsMs2) || 0;
@@ -226,7 +230,7 @@
     const usable = status && status.v === 1 && num(status.at) !== null;
     if (!usable) {
       if (!news) return null;
-      return { key: "status_unknown_old_phone", params: { at: at(news) }, tone: "info", kind: "old_phone", notCurrent: false };
+      return { key: "status_unknown_old_phone", params: { at: at(news) }, tone: "info", kind: "old_phone", notCurrent: false, badge: false };
     }
     const statusNewer = status.at >= news;
     const state = typeof status.state === "string" ? status.state : null;
@@ -235,12 +239,12 @@
       if (status.reason === "last_gasp" && GASPS.has(status.gasp)) {
         const pct = status.battery ? num(status.battery.pct) : null;
         const key = status.gasp === "battery_low" ? pct !== null ? "status_last_gasp_battery_low" : "status_last_gasp_battery_low_nopct" : "status_last_gasp_" + status.gasp;
-        return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : "" }, tone: "warn", kind: "reported", notCurrent: true };
+        return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : "" }, tone: "warn", kind: "reported", notCurrent: true, badge: true };
       }
       if (PROBLEM_KEY[status.reason]) {
         let key = PROBLEM_KEY[status.reason];
         if (status.reason === "upload_failing" && typeof status.detail === "string" && Object.hasOwn(UPLOAD_DETAIL_KEY, status.detail)) key = UPLOAD_DETAIL_KEY[status.detail];
-        return { key, params: { since, at: at(status.at) }, tone: "warn", kind: "reported", notCurrent: NOT_CURRENT_REASONS.has(status.reason) };
+        return { key, params: { since, at: at(status.at) }, tone: "warn", kind: "reported", notCurrent: NOT_CURRENT_REASONS.has(status.reason), badge: true };
       }
     }
     const lastNews = Math.max(news, status.at);
@@ -253,27 +257,81 @@
       nextBy = status.at + declared + slackFor(declared);
     }
     if (nextBy === null) {
-      return { key: "status_unknown_old_phone", params: { at: at(lastNews) }, tone: "info", kind: "old_phone", notCurrent: false };
+      return { key: "status_unknown_old_phone", params: { at: at(lastNews) }, tone: "info", kind: "old_phone", notCurrent: false, badge: false };
     }
     if (nowMs > nextBy + SKEW_MS) {
       const every = fmtSpan(declared ?? DEFAULT_MOVING_DECLARED_MS, { approx: true });
       if (statusNewer && state === "still") {
-        return { key: "status_overdue_still", params: { at: at(lastNews), every, since: at(num(status.stillSince) ?? status.at) }, tone: "overdue", kind: "overdue", notCurrent: true };
+        return { key: "status_probably_still", params: { since: at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at), at: at(lastNews) }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
       }
-      const lastState = STATE_KEY[state] && statusNewer ? STATE_KEY[state] : "status_state_moving";
-      return { key: "status_overdue", params: { at: at(lastNews), every, laststate: lastState }, tone: "overdue", kind: "overdue", notCurrent: true };
+      const lastState = statusNewer && state !== null ? Object.hasOwn(STATE_KEY, state) ? STATE_KEY[state] : "status_state_unknown" : "status_state_moving";
+      return { key: "status_overdue", params: { at: at(lastNews), every, laststate: lastState }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
     }
     if (statusNewer && state === "still") {
       const night = status.reason === "night_quiet" || status.mode === "night";
+      const source = sourceLabel(status.lastFixSrc);
+      const since = at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at);
       return {
-        key: night ? "status_night_quiet" : "status_still",
-        params: { since: at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at), at: at(status.at), next: at(nextBy) },
+        key: night ? "status_night_quiet" : source ? "status_here_still" : "status_here_still_nosrc",
+        params: night ? { since, at: at(status.at) } : source ? { since, at: at(status.at), source } : { since, at: at(status.at) },
         tone: "ok",
         kind: "quiet",
-        notCurrent: false
+        notCurrent: false,
+        badge: false
       };
     }
-    return { key: "status_moving", params: { ago: fmtSpan(nowMs - lastNews) }, tone: "ok", kind: "moving", notCurrent: false };
+    if (statusNewer && isUnknownState(state)) {
+      return { key: "status_state_unknown_now", params: { at: at(status.at) }, tone: "info", kind: "unknown", notCurrent: true, badge: false };
+    }
+    return { key: "status_moving", params: { ago: fmtSpan(nowMs - lastNews) }, tone: "ok", kind: "moving", notCurrent: false, badge: false };
+  }
+
+  // src/style-assign.mjs
+  var STYLE_COUNT = 8;
+  function wishOf(props, count = STYLE_COUNT) {
+    const v = props && typeof props === "object" ? props.hopmap_style : void 0;
+    return typeof v === "number" && Number.isInteger(v) && v >= 0 && v < count ? v : null;
+  }
+  function joinedOf(props) {
+    const v = props && typeof props === "object" ? props.hopmap_joined : void 0;
+    return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+  }
+  var inRange = (x, count) => Number.isInteger(x) && x >= 0 && x < count ? x : null;
+  function resolveStyles(entries, count = STYLE_COUNT) {
+    const order = [...entries].sort((a, b) => {
+      const ja = a.joined ?? Infinity, jb = b.joined ?? Infinity;
+      if (ja !== jb) return ja < jb ? -1 : 1;
+      return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+    });
+    const result = /* @__PURE__ */ new Map();
+    const taken = /* @__PURE__ */ new Set();
+    for (const e of order) {
+      const w = inRange(e.wish, count);
+      if (w !== null && !taken.has(w)) {
+        result.set(e.key, w);
+        taken.add(w);
+      }
+    }
+    for (const e of order) {
+      if (result.has(e.key)) continue;
+      const keep = inRange(e.stored, count);
+      if (keep !== null && !taken.has(keep)) {
+        result.set(e.key, keep);
+        taken.add(keep);
+      }
+    }
+    for (const e of order) {
+      if (result.has(e.key)) continue;
+      let idx = -1;
+      for (let i = 0; i < count; i++) if (!taken.has(i)) {
+        idx = i;
+        break;
+      }
+      if (idx < 0) idx = result.size % count;
+      result.set(e.key, idx);
+      taken.add(idx);
+    }
+    return result;
   }
 
   // src/pairing.mjs
@@ -648,15 +706,18 @@
     "watch_fix_title": "Position asked from the phone",
     "watch_fix_popup": "At {at}{acc}.",
     // V-F9: status sentences (hopmap docs/STATUS-REPORT.md section 5). PROPOSAL wording, owner decision q3 pending.
-    "status_still": "Probably here: still since {since}. Checked {at}, next news expected by {next}.",
-    "status_night_quiet": "Probably here: night mode, still since {since}. Checked {at}, next news expected by {next}.",
+    "status_here_still": "Here, still since {since} (checked {at}, {source}).",
+    "status_here_still_nosrc": "Here, still since {since} (checked {at}).",
+    "status_probably_still": "Probably here, still since {since}; last check {at}.",
+    "status_night_quiet": "Here, still since {since} (night mode, checked {at}).",
+    "status_warning": "Warning: {text}",
     "status_moving": "Moving, updated {ago} ago.",
     "status_overdue": "No news since {at} (expected every {every}). Last known: {laststate}. It may be in a tunnel or without network. Do not assume this is the current position.",
-    "status_overdue_still": "No news since {at} (expected every {every}). Last known: still at this place since {since}.",
     "status_location_off": "Location is switched off on this phone since {since}.",
     "status_permission_missing": "HopMap has no location permission on this phone since {since}.",
     "status_recording_disabled": "Recording is switched off on this phone since {since}.",
     "status_battery_saver": "Battery saver is on since {since}: updates may be late.",
+    "status_no_gps_fix": "No GPS signal since {since}: the phone only gets coarse positions, so the movement is unknown. Positions are kept when it finds the signal again.",
     "status_no_network": "The phone had no network from {since}; positions are kept on the phone and sent when it reconnects.",
     "status_upload_failing": "Uploads have been failing since {since}; positions are kept on the phone and sent when it works again.",
     "status_upload_failing_corrupt": "Uploads have been failing since {since}: a history file on the server is damaged; the phone is repairing it. Positions are kept on the phone.",
@@ -672,6 +733,8 @@
     "status_state_walking": "walking",
     "status_state_vehicle": "in a vehicle",
     "status_state_moving": "moving",
+    "status_state_unknown": "unknown",
+    "status_state_unknown_now": "Last news {at}. The movement is unknown, so this position is not necessarily current.",
     "status_not_current": "Last known position (not necessarily current)",
     // V-D1 to V-D6: days, trips, statistics, parking (hopmap docs/DAYS.md, DAYS-UX.md). PROPOSAL wording, owner decision pending.
     "days_none": "This phone does not send day summaries",
@@ -688,13 +751,29 @@
     "days_steps": "{n} steps",
     "days_place": "Place {n}",
     "days_place_unnamed": "Place",
-    "days_not_recorded": "Not recorded",
-    "days_not_recorded_text": "Not recorded {from}-{to} - {reason}",
     "days_avg": "{v} km/h avg",
     "days_origin_chosen": "Chosen on the phone: {chosen}. The phone guessed {guess}.",
     "days_origin_guessed": "Guessed by the phone: {guess}. Corrections are made on the phone.",
     "days_gap_day": 'This day has gaps: totals are "at least".',
     "days_gap_trip": 'There is a gap in the recording: the distance and the time are "at least". The export is cut at the gap.',
+    "days_merged": "{n} trips of the same activity shown as one",
+    // V-U1: calendar of the Days tab
+    "cal_view_list": "List",
+    "cal_view_calendar": "Calendar",
+    "cal_prev_month": "Previous month",
+    "cal_next_month": "Next month",
+    "cal_grid": "Calendar of {month}, one dot per activity and day",
+    "cal_no_trip": "no trip",
+    "cal_not_recorded": "nothing recorded",
+    "cal_outside": "outside the recorded period",
+    "cal_size_1": "under 15 min",
+    "cal_size_2": "15 min to 1 h",
+    "cal_size_3": "1 to 3 h",
+    "cal_size_4": "over 3 h",
+    "cal_legend_size": "Dot size is the time spent:",
+    "cal_legend_ring": "A hollow ring is a recorded day without a trip. A day without a mark has nothing recorded.",
+    "cal_open_timeline": "Open the timeline",
+    "cal_card_hint": "Click the day again to open its timeline.",
     "days_day_empty": "Nothing recorded this day.",
     "days_back": "Days",
     "days_prev": "Previous day",
@@ -720,6 +799,7 @@
     "gap_reason_service_overdue": "the phone was asleep",
     "gap_reason_timer_late": "the phone was asleep",
     "gap_reason_no_fix": "no position found",
+    "gap_reason_no_gps_fix": "there was no GPS signal",
     "gap_reason_unknown": "reason unknown",
     "stats_title": "Stats",
     "stats_no_phone": "Select a paired phone (Murena live) to see its statistics.",
@@ -741,6 +821,54 @@
     "stats_steps": "mean {mean} a day - best {best}",
     "parking_popup": "Parked at {at} - {dist} from the phone position",
     "parking_popup_nodist": "Parked at {at}",
+    // V-D7: waiting lines (plain text, shown only for a task longer than 0.4 s) and error lines
+    "busy_opening": "Opening the phone copy... (the first time this can take about 30 seconds)",
+    "busy_opening_n": "Opening the phone copy... {done} of {total} updates read",
+    "busy_drawing": "Drawing the trace ({n} points)...",
+    "busy_days": "Loading the day summaries...",
+    "busy_days_n": "Loading the day summaries... {done} of {total}",
+    "busy_gpx": "Building the GPX file...",
+    "busy_refresh": "Reading your workspace...",
+    "busy_forget": "Forgetting this phone...",
+    "busy_import": "Reading the file...",
+    "busy_pairing": "Pairing: saving the key and opening the phone copy...",
+    "err_drawing": "Could not draw the trace: {error}",
+    "err_days": "Could not load the day summaries ({error}). The trace is not affected; trying again at the next refresh.",
+    "err_gpx": "Could not build the GPX file: {error}",
+    "err_forget": "Could not forget this phone completely: {error}",
+    "err_import": "Could not read the file: {error}",
+    // V-U3: find a moment in the trace panel. Same wording as the phone (hopmap strings.xml find_moment_*, trace_gap_reason*), with {name} placeholders.
+    "find_moment": "Find a moment",
+    "find_moment_button": "Find",
+    "find_moment_hint": "Pick a day and a time inside the period shown: the map goes to the closest recorded point.",
+    "find_moment_empty": "No point recorded in this period",
+    "find_moment_bad_input": "Enter a day and a time.",
+    "find_moment_outside": "That time is outside the period shown. On that day pick between {from} and {to}.",
+    "find_moment_outside_period": "That time is outside the period shown. Pick a moment between {from} and {to}.",
+    "find_moment_exact": "A point was recorded exactly then.",
+    "find_moment_before": "The closest point is {time} before what you asked.",
+    "find_moment_after": "The closest point is {time} after what you asked.",
+    "find_moment_gap": "Nothing was recorded between {from} (point {n1}) and {to} (point {n2}).",
+    "find_moment_other_side": "The other side of the gap: point {n} at {time}",
+    "find_moment_no_day": "No point was recorded on that day.",
+    "find_moment_still": "The phone stayed here from {from} to {to}, so nothing is missing.",
+    "find_moment_activity": "Activity then: {activity}",
+    "find_moment_act_walking": "walking",
+    "find_moment_act_vehicle": "in a vehicle",
+    "find_moment_act_stopped": "still",
+    "find_moment_popup": "Point {n}, {at}",
+    "find_moment_accuracy": "accuracy about {m} m",
+    "trace_gap_reason": "Before this point: {reason}",
+    "trace_gap_reason_process_restarted": "the app had been stopped by the system or by you, then restarted",
+    "trace_gap_reason_alarm_late": "the system delivered the wake-up late (sleep mode, app standby or battery optimisation)",
+    "trace_gap_reason_service_overdue": "the app's own timer did not run in deep sleep, the system wake-up took over",
+    "trace_gap_reason_timer_late": "the phone was in deep sleep and the app's timer ran late",
+    "trace_gap_reason_location_off": "location was switched off",
+    "trace_gap_reason_permission_missing": "the location permission was missing",
+    "trace_gap_reason_recording_off": "recording was switched off",
+    "trace_gap_reason_no_fix": "no usable position could be measured",
+    "trace_gap_reason_no_gps_fix": "there was no GPS signal",
+    "trace_gap_reason_unknown": "reason unknown",
     "gpx_done": "Downloaded {name}: {tracks} track(s)",
     "gpx_parts": ", exported in {parts} parts (there is a gap in the recording)",
     "gpx_local": ". Nothing was sent anywhere.",
@@ -766,6 +894,45 @@
   function t(key, params) {
     const msg = (catalogues[current] && catalogues[current][key]) ?? en_default[key] ?? key;
     return String(msg).replace(/\{(\w+)\}/g, (m, name) => params && name in params ? String(params[name]) : m);
+  }
+
+  // src/activity-style.mjs
+  var FAMILIES = [
+    { slot: 0, id: "walk", title: "Walk", base: "#009E73", light: "#008662", dark: "#08A177" },
+    { slot: 1, id: "run", title: "Run", base: "#D55E00", light: "#833A00", dark: "#DD7C2F" },
+    { slot: 2, id: "bike", title: "Bike", base: "#0072B2", light: "#004C76", dark: "#7FB8D8" },
+    { slot: 3, id: "car", title: "Car", base: "#E69F00", light: "#A97500", dark: "#ECB73F" },
+    { slot: 4, id: "public", title: "Public transport", base: "#CC79A7", light: "#915677", dark: "#CF80AB" },
+    { slot: 5, id: "other", title: "Other", base: null, light: "#4E4E4E", dark: "#BFBFBF" }
+  ];
+  var FAMILY_OF = {
+    walk: "walk",
+    run: "run",
+    bike: "bike",
+    car: "car",
+    vehicle: "car",
+    // `vehicle` is the app's generic guess
+    train: "public",
+    bus: "public",
+    tram: "public",
+    other_vehicle: "other",
+    other: "other",
+    unknown: "other"
+  };
+  var BY_ID = new Map(FAMILIES.map((f) => [f.id, f]));
+  var OTHER = BY_ID.get("other");
+  function familyOf(mode) {
+    const id = typeof mode === "string" && Object.prototype.hasOwnProperty.call(FAMILY_OF, mode) ? FAMILY_OF[mode] : "other";
+    return BY_ID.get(id) || OTHER;
+  }
+  var colorOfFamily = (family, theme = "light") => theme === "dark" ? family.dark : family.light;
+  function cssVars(theme = "light") {
+    return Object.fromEntries(FAMILIES.map((f) => ["--act-" + f.id, colorOfFamily(f, theme)]));
+  }
+  function applyPalette(el, theme = "light") {
+    const root = el || (typeof document !== "undefined" ? document.documentElement : null);
+    if (!root) return;
+    for (const [k, v] of Object.entries(cssVars(theme))) root.style.setProperty(k, v);
   }
 
   // src/days.mjs
@@ -884,13 +1051,13 @@
   function effectiveMode(trip) {
     return trip && typeof trip.mode_user === "string" && trip.mode_user ? trip.mode_user : trip && trip.mode_guess;
   }
+  function partsOf(trip) {
+    const p = trip && trip.parts;
+    return typeof p === "number" && Number.isInteger(p) && p > 1 && p < 1e3 ? p : 1;
+  }
   var isGuessed = (trip) => !(trip && typeof trip.mode_user === "string" && trip.mode_user);
   function tripTitle(trip) {
     return modeLabel(effectiveMode(trip)) + (isGuessed(trip) ? "?" : "");
-  }
-  var GAP_REASONS = ["location_off", "permission_missing", "recording_off", "process_restarted", "alarm_late", "service_overdue", "timer_late", "no_fix", "unknown"];
-  function gapReasonText(code) {
-    return t("gap_reason_" + (typeof code === "string" && GAP_REASONS.includes(code) ? code : "unknown"));
   }
   function isGapOnly(trip) {
     return !!trip && !(trip.moving_s > 0) && !(trip.distance_m > 0) && Array.isArray(trip.gaps) && trip.gaps.length >= 1;
@@ -903,6 +1070,26 @@
       if (x.cont === true || x.end - x.start >= 20 * 36e5) return t("days_place_all_day", { place: isNum(x.place) ? t("days_place", { n: x.place }) : t("days_place_unnamed") });
     }
     return t(atLeast ? "days_at_least_no_trip" : "days_no_trip");
+  }
+  function dayActivities(day) {
+    const acc = /* @__PURE__ */ new Map();
+    const add = (mode, sec, m, trips) => {
+      const f = familyOf(mode);
+      const cur = acc.get(f.id) || { id: f.id, title: f.title, slot: f.slot, s: 0, m: 0, trips: 0 };
+      cur.s += sec;
+      cur.m += m;
+      cur.trips += trips;
+      acc.set(f.id, cur);
+    };
+    const bm = day && day.byMode && typeof day.byMode === "object" ? Object.entries(day.byMode) : [];
+    if (bm.length) {
+      for (const [mode, v] of bm) if (v && typeof v === "object") add(mode, isNum(v.s) ? v.s : 0, isNum(v.m) ? v.m : 0, isNum(v.trips) ? v.trips : 0);
+    } else {
+      for (const trip of realTrips(day || {})) {
+        add(effectiveMode(trip), isNum(trip.moving_s) && trip.moving_s > 0 ? trip.moving_s : (trip.end - trip.start) / 1e3, isNum(trip.distance_m) ? trip.distance_m : 0, 1);
+      }
+    }
+    return FAMILIES.map((f) => acc.get(f.id)).filter((x) => x && (x.s > 0 || x.m > 0));
   }
   function dayRows(daysMap, today) {
     const rows = [];
@@ -924,36 +1111,20 @@
     const off = tzOf(day);
     const rows = [];
     const span = (a, b) => clockTz(a, off) + " - " + clockTz(b, off);
-    const gapRow = (g, from) => ({
-      kind: "gap",
-      start: g.start,
-      end: g.end,
-      key: "gap:" + g.start,
-      from,
-      label: t("days_not_recorded"),
-      when: clockTz(g.start, off) + "-" + clockTz(g.end, off),
-      detail: gapReasonText(g.reason),
-      text: t("days_not_recorded_text", { from: clockTz(g.start, off), to: clockTz(g.end, off), reason: gapReasonText(g.reason) })
-    });
     for (const s of Array.isArray(day.stays) ? day.stays : []) {
       if (!s || !isNum(s.start) || !isNum(s.end)) continue;
       const label = isNum(s.place) ? t("days_place", { n: s.place }) : t("days_place_unnamed");
       rows.push({ kind: "stay", start: s.start, end: s.end, key: "stay:" + s.start, label, when: span(s.start, s.end), text: `${label}  ${span(s.start, s.end)}` });
-      for (const g of Array.isArray(s.gaps) ? s.gaps : []) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, "stay"));
     }
     for (const t2 of Array.isArray(day.trips) ? day.trips : []) {
       if (!t2 || !isNum(t2.start) || !isNum(t2.end)) continue;
-      if (isGapOnly(t2)) {
-        for (const g of t2.gaps) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, "gaponly"));
-        continue;
-      }
+      if (isGapOnly(t2)) continue;
       const partial = Array.isArray(t2.gaps) && t2.gaps.length > 0;
       const title = tripTitle(t2);
       const nums = (partial ? t("days_at_least_sp") : "") + fmtSecs(isNum(t2.moving_s) && t2.moving_s > 0 ? t2.moving_s : (t2.end - t2.start) / 1e3) + " - " + fmtDist(isNum(t2.distance_m) ? t2.distance_m : 0);
       rows.push({ kind: "trip", start: t2.start, end: t2.end, key: "trip:" + t2.start, label: title, when: span(t2.start, t2.end), detail: nums, partial, trip: t2, text: `${title}  ${nums}` });
-      for (const g of partial ? t2.gaps : []) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, "trip"));
     }
-    rows.sort((a, b) => a.start - b.start || (a.kind === "gap" ? 1 : 0) - (b.kind === "gap" ? 1 : 0));
+    rows.sort((a, b) => a.start - b.start);
     return rows;
   }
   function tripCard(trip, tzMin) {
@@ -973,7 +1144,8 @@
       speeds: sp.join(" - "),
       steps: isNum(trip.steps) && trip.steps > 0 ? t("days_steps", { n: fmtInt(trip.steps) }) : "",
       origin: user ? t("days_origin_chosen", { chosen: modeLabel(user), guess: modeLabel(trip.mode_guess) }) : t("days_origin_guessed", { guess: modeLabel(trip.mode_guess) }),
-      partial
+      partial,
+      merged: partsOf(trip) > 1 ? t("days_merged", { n: partsOf(trip) }) : ""
     };
   }
   function mergeHists(lists) {
@@ -1165,17 +1337,126 @@
     return `hopmap-trace-${dateTz(t2, offMin)}-${clockTz(t2, offMin).replace(":", "")}.gpx`;
   }
 
+  // src/calendar.mjs
+  var BUCKETS = [[15 * 60, 8], [60 * 60, 12], [3 * 3600, 16], [Infinity, 20]];
+  var MIN_DOT_S = 60;
+  function bucketOf(seconds) {
+    if (!(typeof seconds === "number" && Number.isFinite(seconds)) || seconds < MIN_DOT_S) return 0;
+    for (let i = 0; i < BUCKETS.length; i++) if (seconds < BUCKETS[i][0]) return i + 1;
+    return BUCKETS.length;
+  }
+  var dotSize = (bucket) => bucket >= 1 && bucket <= BUCKETS.length ? BUCKETS[bucket - 1][1] : 0;
+  var DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+  var MONTH_RE = /^(\d{4})-(\d{2})$/;
+  var two3 = (n) => String(n).padStart(2, "0");
+  var ymd = (ms) => {
+    const d = new Date(ms);
+    return d.getUTCFullYear() + "-" + two3(d.getUTCMonth() + 1) + "-" + two3(d.getUTCDate());
+  };
+  var msOf = (date) => {
+    const m = DATE_RE.exec(date);
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : NaN;
+  };
+  var addDays = (date, n) => ymd(msOf(date) + n * 864e5);
+  var monthOfDate = (date) => date.slice(0, 7);
+  function addMonths(ym, n) {
+    const m = MONTH_RE.exec(ym);
+    const idx = +m[1] * 12 + (+m[2] - 1) + n;
+    return Math.floor(idx / 12) + "-" + two3(idx % 12 + 1);
+  }
+  var MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  function monthTitle(ym) {
+    const m = MONTH_RE.exec(ym);
+    return m ? MONTH_NAMES[+m[2] - 1] + " " + m[1] : ym;
+  }
+  var WEEKDAYS2 = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  function monthRange(daysMap, today) {
+    const dates = [...daysMap.keys()].filter((d) => DATE_RE.test(d)).sort();
+    if (!dates.length) return null;
+    const last = today && DATE_RE.test(today) && today > dates[dates.length - 1] ? today : dates[dates.length - 1];
+    return { first: monthOfDate(dates[0]), last: monthOfDate(last) };
+  }
+  function defaultMonth(daysMap) {
+    const dates = [...daysMap.keys()].filter((d) => DATE_RE.test(d)).sort();
+    return dates.length ? monthOfDate(dates[dates.length - 1]) : null;
+  }
+  var dotText = (a) => a.title + " " + fmtSecs(a.s);
+  function cellFor(date, inMonth, daysMap, today, bounds) {
+    const day = daysMap.get(date);
+    const first = bounds ? bounds.first : null;
+    const last = bounds ? bounds.last : null;
+    const name = dayName(date, today);
+    const num2 = +date.slice(8, 10);
+    if (day) {
+      const dots = dayActivities(day).map((a) => ({ id: a.id, title: a.title, slot: a.slot, s: a.s, bucket: bucketOf(a.s), size: dotSize(bucketOf(a.s)), label: dotText(a) })).filter((d) => d.bucket > 0);
+      const label = name + (name === t("days_today") || name === t("days_yesterday") ? " (" + date + ")" : "") + ": " + (dots.length ? dots.map((d) => d.label).join(", ") : t("cal_no_trip"));
+      return { date, num: num2, inMonth, state: dots.length ? "recorded" : "empty", dots, label };
+    }
+    const outside = !!(first && last) && (date < first || date > last);
+    return { date, num: num2, inMonth, state: outside ? "outside" : "none", dots: [], label: name + ": " + t(outside ? "cal_outside" : "cal_not_recorded") };
+  }
+  function monthGrid(ym, daysMap, today) {
+    if (!MONTH_RE.test(ym)) return null;
+    const firstOfMonth = ym + "-01";
+    const dow = (new Date(msOf(firstOfMonth)).getUTCDay() + 6) % 7;
+    const dim = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate();
+    const dates = [...daysMap.keys()].filter((d2) => DATE_RE.test(d2)).sort();
+    const bounds = dates.length ? { first: dates[0], last: today && today > dates[dates.length - 1] ? today : dates[dates.length - 1] } : null;
+    const weeks = [];
+    let d = addDays(firstOfMonth, -dow);
+    const total = Math.ceil((dow + dim) / 7) * 7;
+    for (let i = 0; i < total; i += 7) {
+      const week = [];
+      for (let k = 0; k < 7; k++) {
+        week.push(cellFor(d, monthOfDate(d) === ym, daysMap, today, bounds));
+        d = addDays(d, 1);
+      }
+      weeks.push(week);
+    }
+    return { ym, title: monthTitle(ym), weekdays: WEEKDAYS2, weeks };
+  }
+  function moveFocus(grid, fromDate, step) {
+    const cells = grid.weeks.flat();
+    const ok = new Set(cells.filter((c) => c.state === "recorded" || c.state === "empty").map((c) => c.date));
+    const all = new Set(cells.map((c) => c.date));
+    let d = addDays(fromDate, step);
+    while (all.has(d)) {
+      if (ok.has(d)) return d;
+      d = addDays(d, step);
+    }
+    return null;
+  }
+  function entryFocus(grid, selected) {
+    const cells = grid.weeks.flat().filter((c) => c.inMonth && (c.state === "recorded" || c.state === "empty"));
+    if (selected && cells.some((c) => c.date === selected)) return selected;
+    return cells.length ? cells[cells.length - 1].date : null;
+  }
+  function legend() {
+    return {
+      families: FAMILIES.map((f) => ({ id: f.id, title: f.title, slot: f.slot })),
+      sizes: BUCKETS.map(([, size], i) => ({ size, text: t("cal_size_" + (i + 1)) }))
+    };
+  }
+
   // src/days-view.mjs
   function h(tag, props = {}, ...kids) {
     const e = document.createElement(tag);
     for (const [k, v] of Object.entries(props)) {
       if (v == null || v === false) continue;
       if (k === "class") e.className = v;
-      else if (k === "onclick") e.onclick = v;
+      else if (k.startsWith("on") && typeof v === "function") e[k] = v;
       else e.setAttribute(k, v === true ? "" : String(v));
     }
     for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
     return e;
+  }
+  function actChip(mode) {
+    return h("i", { class: "act-chip", style: "background:var(--act-" + familyOf(mode).id + ")", "aria-hidden": "true" });
+  }
+  function activityText(day) {
+    const acts = dayActivities(day);
+    if (!acts.length) return null;
+    return h("span", { class: "day-acts" }, acts.map((a) => h("span", { class: "day-act" }, h("i", { class: "act-chip", style: "background:var(--act-" + a.id + ")", "aria-hidden": "true" }), a.title + (a.s > 0 ? " " + fmtSecs(a.s) : ""))));
   }
   function plainLine(text) {
     return h("p", { class: "days-plain", role: "status" }, text);
@@ -1184,7 +1465,7 @@
     return h("button", { class: "day-row " + cls, type: "button", onclick, "aria-expanded": expanded == null ? null : String(expanded) }, kids);
   }
   function createDaysView({ el, model, actions }) {
-    const state = { screen: "list", date: null, open: null, speeds: false };
+    const state = { screen: "list", date: null, open: null, speeds: false, view: "calendar", month: null, selected: null, refocus: null };
     const nextOffset = (day, daysMap) => {
       const d = new Date(Date.UTC(+day.date.slice(0, 4), +day.date.slice(5, 7) - 1, +day.date.slice(8, 10)) + 864e5).toISOString().slice(0, 10);
       const n = daysMap.get(d);
@@ -1210,9 +1491,21 @@
         wrap.append(h("p", { class: "hint" }, t("days_empty")));
         return wrap;
       }
+      const sw = h("div", { class: "stats-sel", role: "group", "aria-label": t("days_back") });
+      for (const [k, label] of [["list", t("cal_view_list")], ["calendar", t("cal_view_calendar")]]) {
+        sw.append(h("button", { class: "chip" + (state.view === k ? " on" : ""), type: "button", "aria-pressed": String(state.view === k), onclick: () => {
+          state.view = k;
+          render();
+        } }, label));
+      }
+      wrap.append(sw);
+      if (state.view === "calendar") {
+        wrap.append(renderCalendar(m));
+        return wrap;
+      }
       const list = h("div", { class: "day-list" });
       for (const r of rows) {
-        list.append(rowButton("", [h("b", {}, r.name), h("span", {}, r.text)], () => {
+        list.append(rowButton("", [h("b", {}, r.name), h("span", {}, r.text), activityText(r.day)], () => {
           state.screen = "day";
           state.date = r.date;
           state.open = null;
@@ -1222,6 +1515,107 @@
       }
       wrap.append(list);
       return wrap;
+    }
+    function openDay(date) {
+      state.screen = "day";
+      state.date = date;
+      state.open = null;
+      state.speeds = false;
+      render();
+    }
+    function renderCalendar(m) {
+      const range = monthRange(m.days, m.today);
+      const box = h("div", { class: "cal" });
+      if (!range) return box;
+      if (!state.month || state.month < range.first || state.month > range.last) state.month = defaultMonth(m.days) || range.last;
+      const grid = monthGrid(state.month, m.days, m.today);
+      const shift = (n) => {
+        state.month = addMonths(state.month, n);
+        state.selected = null;
+        render();
+      };
+      box.append(h(
+        "div",
+        { class: "days-nav cal-nav" },
+        h("button", { class: "mini", type: "button", disabled: state.month <= range.first ? "" : null, "aria-label": t("cal_prev_month"), onclick: () => shift(-1) }, "\u25C0"),
+        h("b", { class: "days-date", role: "status", "aria-live": "polite" }, grid.title),
+        h("button", { class: "mini", type: "button", disabled: state.month >= range.last ? "" : null, "aria-label": t("cal_next_month"), onclick: () => shift(1) }, "\u25B6")
+      ));
+      const focusDate = entryFocus(grid, state.selected);
+      const table = h("table", { class: "cal-grid", role: "grid", "aria-label": t("cal_grid", { month: grid.title }) });
+      table.append(h("thead", {}, h("tr", {}, grid.weekdays.map((w) => h("th", { scope: "col" }, w)))));
+      const body = h("tbody");
+      for (const week of grid.weeks) {
+        const tr = h("tr");
+        for (const c of week) {
+          const kids = [h("span", { class: "cal-num", "aria-hidden": "true" }, String(c.num))];
+          if (c.state === "recorded") {
+            for (const d of c.dots) {
+              kids.push(h("span", {
+                class: "cal-dot",
+                "aria-hidden": "true",
+                title: d.label,
+                style: `grid-column:${d.slot % 3 + 1};grid-row:${Math.floor(d.slot / 3) + 1};width:${d.size}px;height:${d.size}px;background:var(--act-${d.id})`
+              }));
+            }
+          } else if (c.state === "empty") kids.push(h("span", { class: "cal-ring", "aria-hidden": "true", title: t("cal_no_trip") }));
+          const cls = "cal-cell " + c.state + (c.inMonth ? "" : " other-month") + (state.selected === c.date ? " selected" : "");
+          let cellEl;
+          if (c.state === "recorded" || c.state === "empty") {
+            cellEl = h("button", {
+              class: cls,
+              type: "button",
+              "data-date": c.date,
+              "aria-label": c.label,
+              "aria-pressed": String(state.selected === c.date),
+              tabindex: c.date === focusDate ? "0" : "-1",
+              onclick: () => {
+                if (state.selected === c.date) openDay(c.date);
+                else {
+                  state.selected = c.date;
+                  state.refocus = c.date;
+                  render();
+                }
+              },
+              onkeydown: (ev) => {
+                const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[ev.key];
+                if (!step) return;
+                ev.preventDefault();
+                const to = moveFocus(grid, c.date, step);
+                const target = to && table.querySelector('[data-date="' + to + '"]');
+                if (target) {
+                  table.querySelectorAll('.cal-cell[tabindex="0"]').forEach((x) => x.setAttribute("tabindex", "-1"));
+                  target.setAttribute("tabindex", "0");
+                  target.focus();
+                }
+              }
+            }, kids);
+          } else cellEl = h("div", { class: cls, "aria-label": c.label }, kids);
+          tr.append(h("td", { role: "gridcell" }, cellEl));
+        }
+        body.append(tr);
+      }
+      table.append(body);
+      box.append(table);
+      const sel = state.selected && m.days.get(state.selected);
+      if (sel) {
+        const r = dayRows(/* @__PURE__ */ new Map([[state.selected, sel]]), m.today)[0];
+        const card = h("div", { class: "card cal-card", role: "region", "aria-label": r.name });
+        card.append(h("h3", {}, r.name + " (" + state.selected + ")"), h("p", {}, r.text));
+        const acts = dayActivities(sel);
+        if (acts.length) card.append(h("p", { class: "day-acts" }, acts.map((a) => h("span", { class: "day-act" }, h("i", { class: "act-chip", style: "background:var(--act-" + a.id + ")", "aria-hidden": "true" }), a.title + " " + fmtSecs(a.s)))));
+        card.append(h("div", { class: "days-actions" }, h("button", { class: "mini", type: "button", onclick: () => openDay(state.selected) }, t("cal_open_timeline"))), h("p", { class: "hint" }, t("cal_card_hint")));
+        box.append(card);
+      }
+      const lg = legend();
+      box.append(h(
+        "div",
+        { class: "cal-legend" },
+        h("p", { class: "day-acts" }, lg.families.map((f) => h("span", { class: "day-act" }, h("i", { class: "act-chip", style: "background:var(--act-" + f.id + ")", "aria-hidden": "true" }), f.title))),
+        h("p", { class: "day-acts" }, h("span", {}, t("cal_legend_size")), lg.sizes.map((s) => h("span", { class: "day-act" }, h("i", { class: "cal-size", style: `width:${s.size}px;height:${s.size}px`, "aria-hidden": "true" }), s.text))),
+        h("p", { class: "hint" }, t("cal_legend_ring"))
+      ));
+      return box;
     }
     function renderDay(m) {
       const day = m.days.get(state.date);
@@ -1263,15 +1657,14 @@
       for (const r of rows) {
         if (r.kind === "trip") {
           const open = state.open === r.key;
-          list.append(rowButton("trip", [h("b", {}, r.label), h("span", {}, r.when + " - " + r.detail)], () => {
+          list.append(rowButton("trip", [h("b", {}, actChip(effectiveMode(r.trip)), r.label), h("span", {}, r.when + " - " + r.detail)], () => {
             state.open = open ? null : r.key;
             state.speeds = false;
             render();
           }, open));
           if (open) list.append(renderTripCard(day, r.trip));
         } else {
-          const cls = r.kind === "gap" ? "gap" : "stay";
-          list.append(rowButton(cls, r.kind === "gap" ? [h("span", {}, r.text)] : [h("b", {}, r.label), h("span", {}, r.when)], () => actions.showRange(r.start, r.end)));
+          list.append(rowButton("stay", [h("b", {}, r.label), h("span", {}, r.when)], () => actions.showRange(r.start, r.end)));
         }
       }
       wrap.append(list);
@@ -1280,7 +1673,7 @@
     function renderTripCard(day, trip) {
       const c = tripCard(trip, day.tz_offset_min || 0);
       const card = h("div", { class: "card trip-card" });
-      card.append(h("h3", {}, c.title));
+      card.append(h("h3", {}, actChip(effectiveMode(trip)), c.title));
       card.append(h(
         "button",
         { class: "linklike", type: "button", "aria-expanded": String(state.speeds), onclick: () => {
@@ -1291,6 +1684,7 @@
       ));
       if (state.speeds && c.speeds) card.append(h("p", { class: "hint" }, c.speeds));
       card.append(h("p", { class: "hint" }, c.origin));
+      if (c.merged) card.append(h("p", { class: "hint" }, c.merged));
       if (c.partial) card.append(h("p", { class: "hint" }, t("days_gap_trip")));
       card.append(h(
         "div",
@@ -1312,6 +1706,11 @@
         return;
       }
       el.append(state.screen === "day" ? renderDay(m) : renderList(m));
+      if (state.refocus) {
+        const b = el.querySelector('[data-date="' + state.refocus + '"]');
+        state.refocus = null;
+        if (b) b.focus();
+      }
     }
     return { render };
   }
@@ -1349,10 +1748,10 @@
       const list = h("div", { class: "day-list" });
       for (const r of st.rows) {
         const open = state.open === r.key;
-        const bar = h("i", { class: "stats-bar", style: `width:${Math.max(2, Math.round(r.share * 100))}%` });
+        const bar = h("i", { class: "stats-bar", style: `width:${Math.max(2, Math.round(r.share * 100))}%;background:var(--act-${familyOf(r.key).id})` });
         list.append(rowButton(
           "stat",
-          [h("b", {}, r.label), h("span", {}, statsRowText(r, st.atLeast)), h("span", { class: "stats-bar-box", "aria-hidden": "true" }, bar)],
+          [h("b", {}, actChip(r.key), r.label), h("span", {}, statsRowText(r, st.atLeast)), h("span", { class: "stats-bar-box", "aria-hidden": "true" }, bar)],
           () => {
             state.open = open ? null : r.key;
             render();
@@ -1456,7 +1855,7 @@
     }
     return out;
   }
-  var BUCKETS = 6;
+  var BUCKETS2 = 6;
   function motionsOf(pts) {
     let prev = "unknown";
     return pts.map((p) => {
@@ -1513,7 +1912,7 @@
         weight: 3,
         dashArray: "2 7",
         lineCap: "round",
-        opacity: 0.3 + 0.7 * (b / (BUCKETS - 1)),
+        opacity: 0.3 + 0.7 * (b / (BUCKETS2 - 1)),
         interactive: false
       };
     }
@@ -1521,7 +1920,7 @@
       const buckets = /* @__PURE__ */ new Map();
       for (let k = 1; k < runPts.length; k++) {
         const i = idxOf.get(runPts[k]);
-        const age = Math.min(BUCKETS - 1, Math.floor((i - 1) / Math.max(1, n - 1) * BUCKETS));
+        const age = Math.min(BUCKETS2 - 1, Math.floor((i - 1) / Math.max(1, n - 1) * BUCKETS2));
         const key = (motions ? motions[i] : "") + "|" + age;
         if (!buckets.has(key)) buckets.set(key, []);
         const arc = hopArc([runPts[k - 1].lat, runPts[k - 1].lon], [runPts[k].lat, runPts[k].lon], samples);
@@ -1630,9 +2029,189 @@
     }
   }
 
+  // src/busy.mjs
+  function nextFrame(win = typeof window !== "undefined" ? window : null) {
+    if (win && typeof win.requestAnimationFrame === "function") {
+      return new Promise((res) => win.requestAnimationFrame(() => win.setTimeout(res, 0)));
+    }
+    return new Promise((res) => setTimeout(res, 0));
+  }
+  function createBusy({ render, onError, delayMs = 400, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+    const tasks = /* @__PURE__ */ new Map();
+    let seq = 0;
+    const lines = () => [...tasks.values()].filter((x) => x.shown).map((x) => x.label);
+    const refresh = () => {
+      if (render) render(lines());
+    };
+    function start(label, delay) {
+      const id = ++seq;
+      const task = { label, shown: false, timer: null };
+      tasks.set(id, task);
+      const reveal = () => {
+        task.timer = null;
+        if (tasks.get(id) === task) {
+          task.shown = true;
+          refresh();
+        }
+      };
+      if (delay <= 0) reveal();
+      else task.timer = setTimer(reveal, delay);
+      return {
+        progress(text) {
+          if (tasks.get(id) === task && task.label !== text) {
+            task.label = text;
+            if (task.shown) refresh();
+          }
+        },
+        end() {
+          if (!tasks.has(id)) return;
+          if (task.timer != null) clearTimer(task.timer);
+          const was = task.shown;
+          tasks.delete(id);
+          if (was) refresh();
+        }
+      };
+    }
+    async function run(label, fn, opts = {}) {
+      const h2 = start(label, opts.delayMs ?? delayMs);
+      try {
+        return await fn(h2);
+      } catch (e) {
+        if (opts.errorText && onError) onError(typeof opts.errorText === "function" ? opts.errorText(e) : String(opts.errorText));
+        if (opts.swallow) return void 0;
+        throw e;
+      } finally {
+        h2.end();
+      }
+    }
+    return { run, start, active: () => tasks.size, visible: lines };
+  }
+
+  // src/moment.mjs
+  var STAY_MIN_MS = 10 * 60 * 1e3;
+  function findMoment(times, requested, gapMs = STAY_MIN_MS, flaggedGapBefore = () => false, stayUntil = (i) => times[i]) {
+    const n = times.length;
+    if (n === 0) return null;
+    let lo = 0, hi = n;
+    while (lo < hi) {
+      const mid = lo + hi >>> 1;
+      if (times[mid] < requested) lo = mid + 1;
+      else hi = mid;
+    }
+    const ge = lo;
+    if (ge < n && times[ge] === requested) {
+      let last = ge;
+      while (last + 1 < n && times[last + 1] === requested) last++;
+      return { index: last, before: ge > 0 ? ge - 1 : null, after: last + 1 < n ? last + 1 : null, offsetMs: 0, exact: true, inGap: false, inStay: false };
+    }
+    const before = ge > 0 ? ge - 1 : null;
+    const after = ge < n ? ge : null;
+    if (before === null) return { index: after, before: null, after, offsetMs: times[after] - requested, exact: false, inGap: false, inStay: false };
+    if (after === null) return { index: before, before, after: null, offsetMs: times[before] - requested, exact: false, inGap: false, inStay: false };
+    if (stayUntil(before) >= requested) return { index: before, before, after, offsetMs: times[before] - requested, exact: false, inGap: false, inStay: true };
+    const dB = requested - times[before], dA = times[after] - requested;
+    const closest = dB <= dA ? before : after;
+    const inGap = times[after] - times[before] > gapMs || !!flaggedGapBefore(after);
+    return { index: closest, before, after, offsetMs: times[closest] - requested, exact: false, inGap, inStay: false };
+  }
+  function momentIndex(pts) {
+    const out = { src: [], times: [], until: [], nums: [], movement: [], gapReason: [] };
+    (pts || []).forEach((p, i) => {
+      if (!p || !Number.isFinite(p.t) || p.t <= 0) return;
+      const props = p.f && p.f.properties || {};
+      const r = props.replaced_timestamp;
+      const ru = typeof r === "number" ? r : Date.parse(r || "");
+      out.src.push(i);
+      out.times.push(p.t);
+      out.until.push(Number.isFinite(ru) ? Math.max(p.t, ru) : p.t);
+      out.nums.push(p.num);
+      out.movement.push(typeof props.movement === "string" ? props.movement : "");
+      out.gapReason.push(typeof props.gap_reason === "string" ? props.gap_reason : "");
+    });
+    return out;
+  }
+  function findInIndex(idx, requested, gapMs = STAY_MIN_MS) {
+    return findMoment(idx.times, requested, gapMs, (i) => idx.gapReason[i] !== "", (i) => idx.until[i]);
+  }
+  var two4 = (n) => String(n).padStart(2, "0");
+  var localOffsetAt = (ms) => -new Date(ms).getTimezoneOffset();
+  function toInputValue(ms, offsetAt = localOffsetAt) {
+    const d = new Date(ms + offsetAt(ms) * 6e4);
+    return d.getUTCFullYear() + "-" + two4(d.getUTCMonth() + 1) + "-" + two4(d.getUTCDate()) + "T" + two4(d.getUTCHours()) + ":" + two4(d.getUTCMinutes());
+  }
+  var INPUT_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
+  function fromInputValue(text, offsetAt = localOffsetAt) {
+    const m = INPUT_RE.exec(String(text || ""));
+    if (!m) return null;
+    const [y, mo, d, h2, mi, s] = [+m[1], +m[2], +m[3], +m[4], +m[5], +(m[6] || 0)];
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || h2 > 23 || mi > 59 || s > 59) return null;
+    const wall = Date.UTC(y, mo - 1, d, h2, mi, s);
+    if (new Date(wall).getUTCMonth() !== mo - 1) return null;
+    const before = offsetAt(wall - 864e5), after = offsetAt(wall + 864e5);
+    const cands = [.../* @__PURE__ */ new Set([before, after])].map((off) => wall - off * 6e4).filter((ms) => offsetAt(ms) === (wall - ms) / 6e4).sort((a, b) => a - b);
+    if (cands.length) return cands[0];
+    return wall - before * 6e4;
+  }
+  function momentBounds(firstMs, lastMs, offsetAt = localOffsetAt) {
+    const firstMin = Math.floor(firstMs / 6e4) * 6e4;
+    return {
+      firstMs,
+      lastMs,
+      minValue: toInputValue(firstMin, offsetAt),
+      maxValue: toInputValue(lastMs, offsetAt),
+      containsMinute: (ms) => ms >= firstMin && ms <= lastMs,
+      firstDate: toInputValue(firstMs, offsetAt).slice(0, 10),
+      lastDate: toInputValue(lastMs, offsetAt).slice(0, 10),
+      /** "HH:mm": the earliest time proposed on a date (the first point on the first day, else midnight). */
+      earliest: (date) => date === toInputValue(firstMs, offsetAt).slice(0, 10) ? toInputValue(firstMs, offsetAt).slice(11) : "00:00",
+      latest: (date) => date === toInputValue(lastMs, offsetAt).slice(0, 10) ? toInputValue(lastMs, offsetAt).slice(11) : "23:59"
+    };
+  }
+  function momentDuration(seconds) {
+    const s = Math.floor(seconds);
+    if (s < 60) return "under 1 min";
+    const min = Math.floor(s / 60);
+    if (min < 60) return min + " min";
+    const h2 = Math.floor(min / 60), r = min % 60;
+    return r === 0 ? h2 + " h" : h2 + " h " + r;
+  }
+  var REASONS = ["process_restarted", "alarm_late", "service_overdue", "timer_late", "location_off", "permission_missing", "recording_off", "no_fix", "no_gps_fix", "unknown"];
+  var ACTIVITY = { walking: "find_moment_act_walking", vehicle: "find_moment_act_vehicle", stopped: "find_moment_act_stopped" };
+  function outsideText(requestedMs, bounds, offsetAt = localOffsetAt) {
+    if (bounds.containsMinute(requestedMs)) return "";
+    const date = toInputValue(requestedMs, offsetAt).slice(0, 10);
+    if (date >= bounds.firstDate && date <= bounds.lastDate) return t("find_moment_outside", { from: bounds.earliest(date), to: bounds.latest(date) });
+    return t("find_moment_outside_period", { from: bounds.minValue.replace("T", " "), to: bounds.maxValue.replace("T", " ") });
+  }
+  function momentLines(r, idx, requestedMs, offsetAt = localOffsetAt) {
+    const clock = (ms) => toInputValue(ms, offsetAt).slice(11);
+    const dayOf = (ms) => toInputValue(ms, offsetAt).slice(0, 10);
+    const date = dayOf(requestedMs);
+    const lines = [];
+    if (!r.inStay) {
+      if (r.exact) lines.push(t("find_moment_exact"));
+      else if (r.offsetMs < 0) lines.push(t("find_moment_before", { time: momentDuration(-r.offsetMs / 1e3) }));
+      else lines.push(t("find_moment_after", { time: momentDuration(r.offsetMs / 1e3) }));
+    }
+    const act = ACTIVITY[idx.movement[r.index]];
+    if (act) lines.push(t("find_moment_activity", { activity: t(act) }));
+    if (r.inStay) lines.push(t("find_moment_still", { from: clock(idx.times[r.index]), to: clock(idx.until[r.index]) }));
+    let other = null;
+    if (r.inGap && r.before !== null && r.after !== null) {
+      lines.push(t("find_moment_gap", { from: clock(idx.times[r.before]), n1: idx.nums[r.before], to: clock(idx.times[r.after]), n2: idx.nums[r.after] }));
+      const code = idx.gapReason[r.after];
+      if (code && REASONS.includes(code)) lines.push(t("trace_gap_reason", { reason: t("trace_gap_reason_" + code) }));
+      other = r.index === r.before ? r.after : r.before;
+    }
+    const onDay = r.before !== null && dayOf(idx.times[r.before]) === date || r.after !== null && dayOf(idx.times[r.after]) === date;
+    if (!onDay && !r.inStay) lines.push(t("find_moment_no_day"));
+    return { lines, other, otherText: other === null ? "" : t("find_moment_other_side", { n: idx.nums[other], time: clock(idx.times[other]) }) };
+  }
+
   // src/main.js
   setLocale(pickLocale(typeof navigator !== "undefined" ? navigator.languages : []));
   var $ = (id) => document.getElementById(id);
+  applyPalette(document.documentElement, "light");
   var map = L.map("map").setView([48.8566, 2.3522], 5);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
@@ -1688,10 +2267,13 @@
     }
     let j;
     try {
-      const r = await apiFetch("/api/webdav/scan?path=" + encodeURIComponent(DAV_ROOT));
-      j = await r.json().catch(() => ({}));
-      if (r.status === 404) j = { root: DAV_ROOT, tree: { name: DAV_ROOT, path: DAV_ROOT, type: "dir", children: [] } };
-      else if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+      j = await busy.run(t("busy_refresh"), async () => {
+        const r = await apiFetch("/api/webdav/scan?path=" + encodeURIComponent(DAV_ROOT));
+        const body = await r.json().catch(() => ({}));
+        if (r.status === 404) return { root: DAV_ROOT, tree: { name: DAV_ROOT, path: DAV_ROOT, type: "dir", children: [] } };
+        if (!r.ok) throw new Error(body.error || "HTTP " + r.status);
+        return body;
+      });
     } catch (e) {
       setStatus(`Cannot read your workspace (${e.message}). Retrying at the next refresh.`, "err");
       return;
@@ -1798,9 +2380,10 @@
     return new Uint8Array(await r.arrayBuffer());
   }
   var deltaCache = {};
-  async function loadDeltas(files, baseId, passphrase) {
+  async function loadDeltas(files, baseId, passphrase, onProgress) {
     const todo = files.filter((f) => !deltaCache[f.path]);
     for (let i = 0; i < todo.length; i += 4) {
+      if (onProgress && todo.length > 1) onProgress(i, todo.length);
       await Promise.all(todo.slice(i, i + 4).map(async (f) => {
         try {
           const env = await unsealKeystore(await fetchFile(f.path), passphrase);
@@ -1813,7 +2396,7 @@
     }
     return files.map((f) => deltaCache[f.path]).filter((d) => d && d.features);
   }
-  async function openSealed(file, passphrase, storeNode) {
+  async function openSealed(file, passphrase, storeNode, onProgress) {
     let entry = sealedCache[file.path];
     if (entry && entry.mtime === file.mtime && entry.passphrase === passphrase) {
       if (entry.error) throw entry.error;
@@ -1834,7 +2417,7 @@
       const sig = files.map((f) => f.path + "|" + f.mtime).join(",");
       if (sig !== entry.deltaSig) {
         try {
-          entry.deltas = await loadDeltas(files, baseId, passphrase);
+          entry.deltas = await loadDeltas(files, baseId, passphrase, onProgress);
           entry.deltaSig = sig;
           entry.sets = combineSets(entry.baseSets, entry.deltas.map((d) => d.features));
         } catch (e) {
@@ -1895,16 +2478,13 @@
       return;
     }
     let entry;
-    setMapBusy(true);
     try {
       if (!statusCache.has(storePath)) await pollStatus(storePath);
-      entry = await openSealed(file, pr.passphrase, storeNode);
+      entry = await busy.run(t("busy_opening"), (task) => openSealed(file, pr.passphrase, storeNode, (done, total) => task.progress(t("busy_opening_n", { done, total }))));
     } catch (e) {
       const netErr = /HTTP/.test(e.message);
       setStatus(netErr ? `Cannot read the trace of ${storePath}: ${e.message}. Retrying at the next refresh.` : `The saved key no longer opens this phone's trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (\u{1F517}). Not retrying until the file changes.`, "err");
       return;
-    } finally {
-      setMapBusy(false);
     }
     if (activeStore !== storePath || appMode !== "murena") return;
     const changed = sealedSets !== entry.sets;
@@ -1912,7 +2492,7 @@
     sealedSets = entry.sets;
     lastNewsMs = newsTimeOf(entry, file);
     deviceInfo.set(storePath, { env: entry.env });
-    if (changed || !traceLayer) drawTraceSets(sealedSets);
+    if (changed || !traceLayer) await drawTraceSetsBusy(sealedSets);
     setDevTitle("\u{1F438} " + deviceTitle(storePath));
     setStatus(`Trace ${sealedSets.filtered.length} pt(s) / ${sealedSets.noRaw ? "raw stays on the phone" : "raw " + sealedSets.raw.length + " pt(s)"} \u2014 ${snapshotText(entry, file, !!statusOf(storePath))}`, "ok");
     renderStatusBox();
@@ -1945,6 +2525,7 @@
     if (old && map.hasLayer(old.layer)) map.removeLayer(old.layer);
     const pts = toPtsLocal(applyRange(sets).filtered, rangeNumbers(sets.filtered));
     const layer = L.layerGroup();
+    if (notePayloadLook(dir, sets.filtered)) queueMicrotask(redrawLooks);
     if (pts.length) {
       const st = deviceStyle(dir);
       addHopTrace2(layer, pts, null, st);
@@ -2028,10 +2609,15 @@
     if (e.target.closest(".dev-eye")) setDeviceVisible(dir, hiddenDevices.has(dir));
     else if (e.target.closest(".dev-pick")) selectStore(dir);
   };
-  function setMapBusy(on) {
-    const el = $("mapBusy");
-    if (el) el.hidden = !on;
-  }
+  var busy = createBusy({
+    render: (lines) => {
+      const el = $("busyLine");
+      if (!el) return;
+      el.hidden = !lines.length;
+      el.textContent = lines.length ? lines[lines.length - 1] : "";
+    },
+    onError: (text) => setStatus(text, "err")
+  });
   $("fitBtn").onclick = () => {
     const b = L.latLngBounds([]);
     const add = (pts) => {
@@ -2067,12 +2653,47 @@
     { kind: "frog", name: "Frog", fill: "#3cb371", stroke: "#1d6b42", arc: "#2e8b57", pad: "#5fae7a" },
     { kind: "toad", name: "Toad", fill: "#d99a2b", stroke: "#8a5a07", arc: "#b9770e", pad: "#e3b95f" },
     { kind: "tadpole", name: "Tadpole", fill: "#4a90c2", stroke: "#1f5f8b", arc: "#2b6a96", pad: "#82b6da" },
-    { kind: "treefrog", name: "Tree frog", fill: "#b565d9", stroke: "#6d2f8c", arc: "#8e44ad", pad: "#cb96e2" }
+    { kind: "treefrog", name: "Tree frog", fill: "#b565d9", stroke: "#6d2f8c", arc: "#8e44ad", pad: "#cb96e2" },
+    // V-U2: the phone's eight looks (hopmap docs/STATUS-REPORT.md section 10): the same silhouettes again, each in another colour
+    { kind: "frog", name: "Red frog", fill: "#e06c5a", stroke: "#9a3426", arc: "#c4533f", pad: "#eba194" },
+    { kind: "toad", name: "Teal toad", fill: "#2fb5a5", stroke: "#16786d", arc: "#1f9486", pad: "#7fd3c8" },
+    { kind: "tadpole", name: "Pink tadpole", fill: "#e07aa8", stroke: "#9c3d6c", arc: "#c45a8b", pad: "#eda9c8" },
+    { kind: "treefrog", name: "Slate tree frog", fill: "#7b8fa3", stroke: "#3f5266", arc: "#5d7288", pad: "#a9b8c6" }
   ];
   var REPLAY_STYLE = { kind: "frog", fill: "#f2b705", stroke: "#a87b00" };
+  var payloadLook = /* @__PURE__ */ new Map();
   function deviceStyle(dir) {
-    const pr = pairings.find((x) => dirOf(x.sealedPath) === dir);
-    return DEVICE_STYLES[(pr && Number.isInteger(pr.style) ? pr.style : 0) % DEVICE_STYLES.length];
+    const entries = pairings.map((x) => {
+      const d = dirOf(x.sealedPath), p = payloadLook.get(d);
+      return { key: d, wish: p ? p.wish : null, joined: p ? p.joined : null, stored: Number.isInteger(x.style) ? x.style : void 0 };
+    });
+    const idx = resolveStyles(entries, DEVICE_STYLES.length).get(dir);
+    return DEVICE_STYLES[idx === void 0 ? 0 : idx];
+  }
+  function notePayloadLook(dir, features) {
+    let best = null, bestTs = -Infinity;
+    for (const f of features || []) {
+      const pr = f && f.properties;
+      if (!pr || wishOf(pr) === null && joinedOf(pr) === null) continue;
+      const ts = Date.parse(pr.timestamp);
+      const k = Number.isFinite(ts) ? ts : 0;
+      if (k >= bestTs) {
+        best = pr;
+        bestTs = k;
+      }
+    }
+    const next = best ? { wish: wishOf(best), joined: joinedOf(best) } : null;
+    const prev = payloadLook.get(dir) || null;
+    if ((prev && prev.wish) === (next && next.wish) && (prev && prev.joined) === (next && next.joined)) return false;
+    if (next) payloadLook.set(dir, next);
+    else payloadLook.delete(dir);
+    return true;
+  }
+  var mainDrawnStyle = null;
+  function redrawLooks() {
+    redrawOverlays();
+    renderDeviceList();
+    if (appMode === "murena" && activeStore && sealedSets && mainDrawnStyle && deviceStyle(activeStore) !== mainDrawnStyle) drawTraceSets(sealedSets);
   }
   function assignStyles(list) {
     const used = new Set(list.filter((x) => Number.isInteger(x.style)).map((x) => x.style % DEVICE_STYLES.length));
@@ -2148,6 +2769,7 @@
   }
   function clearTrace() {
     lastSets = null;
+    momentReset();
     stopReplay();
     rejectedCauseMap.clear();
     activePhase = -1;
@@ -2183,6 +2805,94 @@
     }
     updateEmptyState();
   }
+  var momentIdx = null;
+  var momentPoints = [];
+  var momentLayer = null;
+  function momentPts() {
+    return viewMode === "raw" ? rawNavPts : drawnPoints(filteredPtsArr, showAllPts);
+  }
+  function momentClearMarks() {
+    if (momentLayer) {
+      map.removeLayer(momentLayer);
+      momentLayer = null;
+    }
+  }
+  function momentReset() {
+    momentIdx = null;
+    momentPoints = [];
+    momentClearMarks();
+    const input = $("momentInput"), btn = $("momentBtn"), info = $("momentInfo");
+    if (!input) return;
+    input.disabled = true;
+    btn.disabled = true;
+    input.min = "";
+    input.max = "";
+    info.textContent = "";
+  }
+  function updateMomentControl() {
+    const input = $("momentInput"), btn = $("momentBtn"), info = $("momentInfo");
+    if (!input) return;
+    momentPoints = momentPts();
+    momentIdx = momentIndex(momentPoints);
+    momentClearMarks();
+    if (!momentIdx.times.length) {
+      input.disabled = true;
+      btn.disabled = true;
+      input.min = "";
+      input.max = "";
+      info.textContent = t("find_moment_empty");
+      return;
+    }
+    const b = momentBounds(momentIdx.times[0], momentLastMs());
+    input.disabled = false;
+    btn.disabled = false;
+    input.min = b.minValue;
+    input.max = b.maxValue;
+    info.textContent = "";
+  }
+  function momentLastMs() {
+    let last = momentIdx.times[momentIdx.times.length - 1];
+    for (const u of momentIdx.until) if (u > last) last = u;
+    return last;
+  }
+  function findMomentNow() {
+    if (!momentIdx || !momentIdx.times.length) return;
+    const info = $("momentInfo");
+    const ms = fromInputValue($("momentInput").value);
+    if (ms == null) {
+      info.textContent = t("find_moment_bad_input");
+      return;
+    }
+    const b = momentBounds(momentIdx.times[0], momentLastMs());
+    const refused = outsideText(ms, b);
+    if (refused) {
+      momentClearMarks();
+      info.textContent = refused;
+      return;
+    }
+    const r = findInIndex(momentIdx, ms);
+    const p = momentPoints[momentIdx.src[r.index]];
+    const si = currentStepPts().indexOf(p);
+    momentClearMarks();
+    if (si >= 0) userStepTo(si);
+    const out = momentLines(r, momentIdx, ms);
+    momentLayer = L.layerGroup().addTo(map);
+    if (out.other !== null) {
+      const o = momentPoints[momentIdx.src[out.other]];
+      L.circleMarker([o.lat, o.lon], { radius: 7, color: "#51685a", weight: 3, fillColor: "#ffffff", fillOpacity: 0.9 }).bindTooltip(out.otherText, { permanent: true, direction: "top", offset: [0, -8] }).addTo(momentLayer);
+    }
+    const acc = p.f.properties?.accuracy_m;
+    const head = t("find_moment_popup", { n: "#" + p.num, at: fmtTs(p.dts || p.ts) }) + (acc ? ", " + t("find_moment_accuracy", { m: Math.round(acc) }) : "");
+    L.popup({ autoPan: false, closeOnClick: false }).setLatLng([p.lat, p.lon]).setContent("<b>" + escHtml(head) + "</b><br>" + out.lines.map(escHtml).join("<br>")).addTo(momentLayer);
+    info.textContent = out.lines.join("\n");
+  }
+  $("momentBtn").onclick = findMomentNow;
+  $("momentInput").onkeydown = (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      findMomentNow();
+    }
+  };
   var replay = null;
   function stopReplay() {
     if (replay?.raf) cancelAnimationFrame(replay.raf);
@@ -2531,6 +3241,7 @@ ${rBlocks.join(",\n")}
     clearPhase();
     syncModeLayers();
     updateGjLabels();
+    updateMomentControl();
     const pts = currentStepPts();
     if (pts.length) stepTo(pts.length - 1);
   }
@@ -2687,6 +3398,18 @@ ${rBlocks.join(",\n")}
     if (t2 != null) setRange(t2 - 864e5, null);
   };
   $("rangeAll").onclick = () => setRange(null, null);
+  var BIG_TRACE_POINTS = 5e3;
+  async function drawTraceSetsBusy(allSets) {
+    const n = (allSets.filtered || []).length + (allSets.raw || []).length;
+    if (n < BIG_TRACE_POINTS) {
+      drawTraceSets(allSets);
+      return;
+    }
+    await busy.run(t("busy_drawing", { n }), async () => {
+      await nextFrame();
+      drawTraceSets(allSets);
+    }, { delayMs: 0, errorText: (e) => t("err_drawing", { error: e.message }), swallow: true });
+  }
   function drawTraceSets(allSets) {
     const sets = applyRange(allSets);
     const ri = $("rangeInfo");
@@ -2707,6 +3430,7 @@ ${rBlocks.join(",\n")}
     buildRawNav();
     if (noRawOnPhone && viewMode !== "filtered") setViewMode("filtered");
     stepPts = currentStepPts();
+    updateMomentControl();
     renderGeojsonBrowsable(filteredPtsArr, rawPtsArr);
     analyzePhases();
     const filteredPts = filteredPtsArr;
@@ -2729,7 +3453,9 @@ ${rBlocks.join(",\n")}
     const filteredLayer = L.layerGroup();
     if (filteredPts.length) {
       const latlngs = filteredPts.map((p) => [p.lat, p.lon]);
+      if (appMode === "murena" && activeStore && notePayloadLook(activeStore, sealedSets ? sealedSets.filtered : [])) queueMicrotask(redrawLooks);
       const st = appMode === "murena" && activeStore ? deviceStyle(activeStore) : DEVICE_STYLES[0];
+      mainDrawnStyle = st;
       addHopTrace2(filteredLayer, filteredPts, (p) => userStepTo(filteredPtsArr.indexOf(p)), st, colorByMotion);
       const cur = currentPosition(filteredPts, showAllPts);
       const last = cur.point;
@@ -2795,23 +3521,25 @@ ${rBlocks.join(",\n")}
     const filtered = j.traceFiltered || [];
     const raw = j.traceRaw || [];
     if (filtered.length || raw.length) {
-      drawTraceSets({ filtered, raw });
+      await drawTraceSetsBusy({ filtered, raw });
       setStatus(`Backup imported: ${name} \u2014 trace displayed (${filtered.length} filtered / ${raw.length} raw pts), ${events.length} events`, "ok");
     } else {
       setStatus(`Backup imported: ${name} (${j.app.version}, ${events.length} events) \u2014 no trace in this export`, "ok");
     }
   }
   async function importBackup(file) {
-    const text = await file.text();
-    let j;
-    try {
-      j = JSON.parse(text);
-    } catch (e) {
-      setStatus("Backup import failed: not valid JSON (" + e.message + ")", "err");
-      return;
-    }
-    if (isAppBackup(j)) await importBackupText(file.name, j);
-    else await importGeojsonText(file.name, j);
+    await busy.run(t("busy_import"), async () => {
+      const text = await file.text();
+      let j;
+      try {
+        j = JSON.parse(text);
+      } catch (e) {
+        setStatus("Backup import failed: not valid JSON (" + e.message + ")", "err");
+        return;
+      }
+      if (isAppBackup(j)) await importBackupText(file.name, j);
+      else await importGeojsonText(file.name, j);
+    }, { errorText: (e) => t("err_import", { error: e.message }), swallow: true });
   }
   async function renderImportHistory() {
     const host = $("importHistory"), sec = $("historySection");
@@ -2831,16 +3559,18 @@ ${rBlocks.join(",\n")}
     });
   }
   async function importElectronFile(r) {
-    let j;
-    try {
-      j = JSON.parse(r.text);
-    } catch (e) {
-      setStatus("Import failed: not valid JSON (" + e.message + ")", "err");
-      return;
-    }
-    if (isAppBackup(j)) await importBackupText(r.name, j);
-    else await importGeojsonText(r.name, j);
-    renderImportHistory();
+    await busy.run(t("busy_import"), async () => {
+      let j;
+      try {
+        j = JSON.parse(r.text);
+      } catch (e) {
+        setStatus("Import failed: not valid JSON (" + e.message + ")", "err");
+        return;
+      }
+      if (isAppBackup(j)) await importBackupText(r.name, j);
+      else await importGeojsonText(r.name, j);
+      renderImportHistory();
+    }, { errorText: (e) => t("err_import", { error: e.message }), swallow: true });
   }
   if (window.electronStore) {
     $("backupFile").addEventListener("click", async (e) => {
@@ -2932,7 +3662,7 @@ ${rBlocks.join(",\n")}
     vehicle: { icon: "\u{1F697}", label: "vehicle", cls: "cat-vehicle" },
     walking: { icon: "\u{1F6B6}", label: "walking", cls: "cat-walking" },
     stopped: { icon: "\u{1F6D1}", label: "stopped", cls: "cat-stopped" },
-    unknown: { icon: "\u2753", label: "unknown (no movement property)", cls: "" }
+    unknown: { icon: "\u2753", label: "unknown (no movement property, or no usable GPS position)", cls: "" }
   };
   var lastPhases = [];
   var phaseLayer = null;
@@ -2947,6 +3677,7 @@ ${rBlocks.join(",\n")}
   function motionVerdict(p, prev, th) {
     const mv = p.f.properties?.movement;
     if (!mv) return { v: "unknown", why: "no movement property" };
+    if (!["stopped", "walking", "vehicle"].includes(mv)) return { v: "unknown", why: "movement unknown (no usable position)" };
     const acc = p.f.properties?.accuracy_m ?? null;
     const prevAcc = prev ? prev.f.properties?.accuracy_m ?? null : null;
     const s = typeof p.f.properties?.steps === "number" ? p.f.properties.steps : null;
@@ -3630,9 +4361,9 @@ ${rBlocks.join(",\n")}
     });
     (prefill.login ? $("davPassword") : $("davEmail")).focus();
   }
-  function setModalBusy(busy) {
+  function setModalBusy(busy2) {
     document.querySelectorAll("#pairModal .modal-actions button").forEach((b) => {
-      if (b.id !== "pairModalCancel") b.disabled = busy;
+      if (b.id !== "pairModalCancel") b.disabled = busy2;
     });
   }
   function renderCheckStep() {
@@ -3813,13 +4544,13 @@ ${rBlocks.join(",\n")}
       if (pr.tried.get(f.path) === f.mtime) continue;
       pr.tried.set(f.path, f.mtime);
       try {
-        await openSealed(f, pr.passphrase);
+        await busy.run(t("busy_opening"), () => openSealed(f, pr.passphrase));
       } catch (e) {
         if (/HTTP/.test(e.message)) pr.tried.delete(f.path);
         continue;
       }
       if (pairing !== pr) return;
-      await completePairing(pr, f);
+      await busy.run(t("busy_pairing"), () => completePairing(pr, f));
       return;
     }
   }
@@ -3961,6 +4692,9 @@ ${rBlocks.join(",\n")}
     if (!connected) await refreshScan();
   }
   async function forgetPhone(dir, doneMessage) {
+    await busy.run(t("busy_forget"), () => forgetPhoneNow(dir, doneMessage), { errorText: (e) => t("err_forget", { error: e.message }), swallow: true });
+  }
+  async function forgetPhoneNow(dir, doneMessage) {
     pairings = pairings.filter((x) => dirOf(x.sealedPath) !== dir);
     removeOverlay(dir);
     hiddenDevices.delete(dir);
@@ -4019,15 +4753,39 @@ ${rBlocks.join(",\n")}
   var watchMarker = null;
   var lastNewsMs = 0;
   var currentFrog = null;
-  function applyCurrentDim(notCurrent) {
+  function statusSentenceOf(ev) {
+    if (!ev) return "";
+    const params = { ...ev.params };
+    if (params.laststate) params.laststate = t(params.laststate);
+    return t(ev.key, params);
+  }
+  function applyCurrentDim(ev) {
     const m = currentFrog;
     if (!m) return;
+    const notCurrent = !!(ev && ev.notCurrent);
+    const sentence = statusSentenceOf(ev);
     const el = m.getElement && m.getElement();
-    if (el) el.classList.toggle("not-current", !!notCurrent);
+    if (el) {
+      el.classList.toggle("not-current", notCurrent);
+      let badge = el.querySelector(".frog-badge");
+      if (ev && ev.badge) {
+        const text = t("status_warning", { text: sentence });
+        if (!badge) {
+          badge = document.createElement("span");
+          badge.className = "frog-badge";
+          badge.setAttribute("role", "img");
+          badge.textContent = "!";
+          el.appendChild(badge);
+        }
+        badge.setAttribute("aria-label", text);
+        badge.title = text;
+      } else if (badge) badge.remove();
+    }
     const pop = m.getPopup && m.getPopup();
     if (pop) {
       if (m._origPopup === void 0) m._origPopup = pop.getContent();
-      pop.setContent(notCurrent && typeof m._origPopup === "string" ? m._origPopup.replace("Current position", escHtml(t("status_not_current"))) : m._origPopup);
+      const base = notCurrent && typeof m._origPopup === "string" ? m._origPopup.replace("Current position", escHtml(t("status_not_current"))) : m._origPopup;
+      pop.setContent(typeof base === "string" && sentence ? `${base}<p class="popup-status ${escHtml(ev.tone)}">${escHtml(sentence)}</p>` : base);
     }
   }
   function newsTimeOf(entry, file) {
@@ -4138,11 +4896,7 @@ ${rBlocks.join(",\n")}
     }
     const status = statusOf(dir);
     const ev = evaluateStatus(status, { nowMs: Date.now(), lastNewsMs });
-    const params = ev ? { ...ev.params } : {};
-    if (params.laststate) params.laststate = t(params.laststate);
-    $("statusSentence").textContent = ev ? t(ev.key, params) : "";
-    box.className = "phone-status" + (ev && ev.tone === "warn" ? " warn" : ev && ev.tone === "overdue" ? " overdue" : "");
-    applyCurrentDim(!!(ev && ev.notCurrent));
+    applyCurrentDim(ev);
     const mine = watch.dir === dir;
     const answer = mine ? answerFor(watch.lease, status) : null;
     const view = mine ? leaseView(watch.lease, Date.now(), answer) : { name: "idle" };
@@ -4261,7 +5015,15 @@ ${rBlocks.join(",\n")}
       daysState.parking = null;
       daysState.dir = storePath;
     }
-    try {
+    await busy.run(t("busy_days"), (task) => loadDaysFiles(storePath, storeNode, passphrase, task), { errorText: (e) => t("err_days", { error: e.message }), swallow: true });
+    if (activeStore === storePath) {
+      syncParking();
+      daysView?.render();
+      statsView?.render();
+    }
+  }
+  async function loadDaysFiles(storePath, storeNode, passphrase, task) {
+    {
       daysState.phonePos = latestPosition(sealedSets && sealedSets.filtered);
       const files = dayFilesFor(storeNode);
       const live = new Set(files.map((f) => f.path));
@@ -4269,9 +5031,11 @@ ${rBlocks.join(",\n")}
         daysState.reads.delete(k);
         delete daysCache[k];
       }
+      let fileNo = 0;
       for (const f of files) {
         const c = daysCache[f.path];
         if (c && c.mtime === f.mtime && c.passphrase === passphrase) continue;
+        task.progress(t("busy_days_n", { done: ++fileNo, total: files.length }));
         try {
           const read = readMonth(await unsealKeystore(await fetchFile(f.path), passphrase));
           daysCache[f.path] = { mtime: f.mtime, passphrase, read };
@@ -4304,12 +5068,6 @@ ${rBlocks.join(",\n")}
           }
         }
       }
-    } catch (e) {
-    }
-    if (activeStore === storePath) {
-      syncParking();
-      daysView?.render();
-      statsView?.render();
     }
   }
   function syncParking() {
@@ -4355,19 +5113,35 @@ ${rBlocks.join(",\n")}
     const parts = tracks.reduce((n, t2) => n + t2.segments.length, 0);
     setStatus(t("gpx_done", { name, tracks: tracks.length }) + (parts > tracks.length ? t("gpx_parts", { parts }) : "") + t("gpx_local"), "ok");
   }
+  var BIG_GPX_POINTS = 2e4;
+  function exportBusy(fn) {
+    const n = lastSets ? lastSets.filtered.length : filteredPtsArr.length;
+    return busy.run(
+      t("busy_gpx"),
+      async () => {
+        if (n >= BIG_GPX_POINTS) await nextFrame();
+        fn();
+      },
+      { delayMs: n >= BIG_GPX_POINTS ? 0 : 400, errorText: (e) => t("err_gpx", { error: e.message }), swallow: true }
+    );
+  }
   function exportDay(day) {
-    exportDone(dayFileName(day), dayTracks(day, exportPoints()), t("gpx_none_day"));
+    return exportBusy(() => exportDone(dayFileName(day), dayTracks(day, exportPoints()), t("gpx_none_day")));
   }
   function exportTrip(day, trip) {
-    const tr = tripTrack(trip, exportPoints(), day.tz_offset_min || 0);
-    exportDone(tripFileName(trip, day.tz_offset_min || 0), tr ? [tr] : [], t("gpx_none_trip"));
+    return exportBusy(() => {
+      const tr = tripTrack(trip, exportPoints(), day.tz_offset_min || 0);
+      exportDone(tripFileName(trip, day.tz_offset_min || 0), tr ? [tr] : [], t("gpx_none_trip"));
+    });
   }
   function exportRange() {
-    const pts = exportPoints();
-    const inside = pointsBetween(pts, rangeFrom, rangeTo);
-    const off = inside.length ? localOffsetMin(inside[0].t) : 0;
-    const tr = rangeTrack(pts, rangeFrom, rangeTo, off);
-    exportDone(tr ? rangeFileName(off, inside[0].t) : "hopmap-trace.gpx", tr ? [tr] : [], t("gpx_none_range"));
+    return exportBusy(() => {
+      const pts = exportPoints();
+      const inside = pointsBetween(pts, rangeFrom, rangeTo);
+      const off = inside.length ? localOffsetMin(inside[0].t) : 0;
+      const tr = rangeTrack(pts, rangeFrom, rangeTo, off);
+      exportDone(tr ? rangeFileName(off, inside[0].t) : "hopmap-trace.gpx", tr ? [tr] : [], t("gpx_none_range"));
+    });
   }
   function showRangeOnMap(from, to) {
     showView("map");

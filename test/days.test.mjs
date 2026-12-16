@@ -7,7 +7,7 @@ import { unsealKeystore } from '../src/decrypt.js';
 import {
   parseMonthName, dayFilesFor, parkingFileFor, readMonth, keepNewer, validDay, mergeDays, dayRows, dayTimeline, tripCard, dayName,
   clockTz, dateTz, dayRange, mergeHists, percentile, statsFor, statsNote, statsRowText, statsDetail, stepsText, isGapOnly,
-  readParking, parkingDistanceM, parkingPopup, gapReasonText, modeLabel, fmtDist, fmtSecs, noDaysLine, tripTitle,
+  readParking, parkingDistanceM, parkingPopup, gapReasonText, modeLabel, fmtDist, fmtSecs, noDaysLine, tripTitle, partsOf, dayActivities,
 } from '../src/days.mjs';
 
 // ---- the seal, mirrored from the documented format (the phone's SealedKey, same as viewer-delta files)
@@ -133,15 +133,14 @@ const day = (date, extra = {}) => ({
     ],
   });
   const rows = dayTimeline(d);
-  assert.deepStrictEqual(rows.map((r) => r.kind), ['stay', 'trip', 'stay', 'gap', 'trip', 'gap', 'gap', 'trip']);
+  assert.deepStrictEqual(rows.map((r) => r.kind), ['stay', 'trip', 'stay', 'trip', 'trip']);   // no gap rows (V-OD b)
+  assert.ok(!rows.some((r) => /Not recorded/.test(r.text)));
+  assert.strictEqual(d.stays[1].gaps.length, 1);   // the data keeps its gap flags
   assert.strictEqual(rows[0].text, 'Place 1  00:00 - 07:40');   // zone of the phone (+60 min)
   assert.strictEqual(rows[1].text, 'Vehicle?  24 min - 18 km');
-  assert.strictEqual(rows[3].text, 'Not recorded 11:00-13:00 - location was switched off');
-  assert.strictEqual(rows[4].label, 'Train');               // chosen on the phone: no "?"
-  assert.ok(/^at least /.test(rows[4].detail));             // a trip with a gap is partial
-  assert.strictEqual(rows[5].text, 'Not recorded 17:40-17:50 - reason unknown');   // unknown reason code
-  assert.strictEqual(rows[6].text, 'Not recorded 18:00-21:00 - the app was restarted');
-  assert.strictEqual(rows[7].label, 'Other?');              // unknown mode: "Other", never an error
+  assert.strictEqual(rows[3].label, 'Train');               // chosen on the phone: no "?"
+  assert.ok(/^at least /.test(rows[3].detail));             // a trip with a gap is partial
+  assert.strictEqual(rows[4].label, 'Other?');              // unknown mode: "Other", never an error
   assert.ok(isGapOnly(d.trips[2]) && !isGapOnly(d.trips[0]));
   // gap-only trips are not trips
   assert.strictEqual(rows.filter((r) => r.kind === 'trip').length, 3);
@@ -159,8 +158,8 @@ const day = (date, extra = {}) => ({
   const r = dayRange({ date: '2026-12-11', tz_offset_min: TZ });
   assert.strictEqual(new Date(r.from).toISOString(), '2026-12-10T23:00:00.000Z'); assert.strictEqual(r.to - r.from, 86400000 - 1);
   assert.strictEqual(dayRange({ date: '2026-03-29', tz_offset_min: 60 }, 120).to - dayRange({ date: '2026-03-29', tz_offset_min: 60 }, 120).from, 23 * 3600000 - 1); // a 23 h day
-  assert.strictEqual(gapReasonText('no_fix'), 'no position found'); assert.strictEqual(modeLabel('nonsense'), 'Other');
-  console.log('timeline: stays, trips, gaps, gap-only, unknown mode and reason, trip card, zones: OK');
+  assert.strictEqual(gapReasonText('no_fix'), 'no position found'); assert.strictEqual(gapReasonText('no_gps_fix'), 'there was no GPS signal'); assert.strictEqual(gapReasonText('no_gps_fixx'), 'reason unknown'); assert.strictEqual(modeLabel('nonsense'), 'Other');
+  console.log('timeline: stays, trips, no gap rows, gap-only, unknown mode and reason, trip card, zones: OK');
 }
 
 // ---- 6. statistics: merged histogram vs exact percentile (tolerance 1.0 km/h, DAYS.md 6.1)
@@ -269,11 +268,65 @@ const day = (date, extra = {}) => ({
   console.log('parking: parse, bad records, distance, popup: OK');
 }
 
+// ---- 8b. Merged trips are displayed as received (DAYS.md item 32): `parts` is only a hint
+{
+  const base = (parts) => trip('2026-12-11', 7, 40, 8, 5, { mode_guess: 'walk', mode_user: 'walk', distance_m: 3000, moving_s: 1500, ...(parts === undefined ? {} : { parts }) });
+  const d = day('2026-12-11', { trips: [base(3), base(undefined), base(1), base('3'), base(2.5), base(0), base(-4), base(null), base(1e9)] });
+  const before = JSON.stringify(d);
+  const rows = dayTimeline(d).filter((r) => r.kind === 'trip');
+  assert.strictEqual(rows.length, 9, 'nine trips in, nine rows out: the viewer never merges nor splits');
+  assert.strictEqual(tripCard(d.trips[0], TZ).merged, '3 trips of the same activity shown as one');
+  assert.strictEqual(tripCard(d.trips[1], TZ).merged, '');
+  for (const i of [2, 3, 4, 5, 6, 7, 8]) assert.strictEqual(tripCard(d.trips[i], TZ).merged, '', 'unknown parts ignored: ' + i);
+  assert.deepStrictEqual([partsOf(d.trips[0]), partsOf(d.trips[2]), partsOf(null), partsOf({ parts: 2 })], [3, 1, 1, 2]);
+  // the numbers of a merged trip are the received ones (no recomputation), and Stats count the byMode counts as received
+  assert.strictEqual(tripCard(d.trips[0], TZ).numbers, tripCard(d.trips[1], TZ).numbers);
+  assert.strictEqual(JSON.stringify(d), before, 'the day summary is never modified');
+  const days = mergeDays([{ month: '2026-12', seq: 1, days: [{ ...d, byMode: { walk: { s: 1500, m: 3000, trips: 1, hist: [[7, 1500]] } } }] }]);
+  assert.strictEqual(statsFor(days, 'all', '2026-12-11').rows[0].trips, 1, 'byMode counted as received (a merged trip once)');
+  console.log('merged trips (parts) displayed as received: OK');
+}
+
+// ---- 8c. Activity families of a day (V-U0 palette): slot order, byMode as received, trips as the fallback
+{
+  const withBy = day('2026-12-11', { byMode: { train: { s: 600, m: 5000, trips: 1 }, walk: { s: 1200, m: 1500, trips: 2 }, vehicle: { s: 300, m: 4000, trips: 1 }, tram: { s: 60, m: 400, trips: 1 }, hoverboard: { s: 30, m: 10, trips: 1 }, bus: { s: 0, m: 0, trips: 0 } } });
+  const acts = dayActivities(withBy);
+  assert.deepStrictEqual(acts.map((a) => [a.id, a.s]), [['walk', 1200], ['car', 300], ['public', 660], ['other', 30]], 'slot order, train + tram = public, vehicle = car, unknown = other, empty bus dropped');
+  const noBy = day('2026-12-11', { trips: [trip('2026-12-11', 7, 0, 7, 20, { mode_guess: 'vehicle', mode_user: 'bike', moving_s: 1000, distance_m: 5000 }), trip('2026-12-11', 8, 0, 8, 10, { mode_guess: 'walk', moving_s: 500, distance_m: 600 })] });
+  delete noBy.byMode;
+  assert.deepStrictEqual(dayActivities(noBy).map((a) => [a.id, a.s]), [['walk', 500], ['bike', 1000]]);
+  assert.deepStrictEqual(dayActivities(day('2026-12-11', { byMode: {}, trips: [] })), []);
+  assert.deepStrictEqual(dayActivities(null), []);
+  console.log('day activity families: OK');
+}
+
 // ---- 9. Absence (V-D6)
 {
   assert.strictEqual(noDaysLine(), 'This phone does not send day summaries');
   assert.strictEqual(mergeDays([]).size, 0); assert.strictEqual(dayRows(mergeDays([]), '2026-12-12').length, 0);
   assert.strictEqual(statsFor(mergeDays([readMonth({ v: 1, kind: 'hopmap-days', days: [{ v: 3, date: '2026-12-11' }] })]), 'all', '2026-12-12'), null);
   console.log('absence and unknown versions: OK');
+}
+// ---- 8. D-SPLIT (hopmap DAYS.md, 2026-12-15): a move over a long hole is trip, gap-only trip, trip (more and shorter trips)
+{
+  const gap = [{ start: at('2026-12-15', 16, 10), end: at('2026-12-15', 17, 35), reason: 'no_gps_fix', movement: null }];
+  const d = day('2026-12-15', {
+    atLeast: true,
+    totals: { moving_s: 3000, still_s: 0, gap_s: 5100, distance_m: 52000 },
+    stays: [{ start: at('2026-12-15', 0, 0), end: at('2026-12-15', 15, 0), place: 1, gaps: [] }, { start: at('2026-12-15', 18, 30), end: at('2026-12-15', 23, 59), place: 2, gaps: [] }],
+    trips: [
+      trip('2026-12-15', 15, 0, 16, 10, { mode_guess: 'vehicle', distance_m: 30000, moving_s: 1800 }),
+      { id: 2, start: at('2026-12-15', 16, 10), end: at('2026-12-15', 17, 35), mode_guess: 'unknown', confidence: null, mode_user: null, distance_m: 0, moving_s: 0, hist: [], gaps: gap },
+      trip('2026-12-15', 17, 35, 18, 30, { mode_guess: 'vehicle', distance_m: 22000, moving_s: 1200 }),
+    ],
+  });
+  const rows = dayTimeline(d);
+  assert.deepStrictEqual(rows.map((r) => r.kind), ['stay', 'trip', 'trip', 'stay']);        // the hole is not drawn, the two parts are two trips
+  assert.ok(!rows.some((r) => /Not recorded/.test(r.text)));
+  assert.strictEqual(rows[1].text, 'Vehicle?  30 min - 30 km'); assert.strictEqual(rows[2].text, 'Vehicle?  20 min - 22 km');
+  assert.strictEqual(dayRows(new Map([[d.date, d]]), '2026-12-15')[0].text, 'at least 52 km - 50 min in transit');   // the day's figures (gap flag) are unchanged
+  const st = statsFor(new Map([[d.date, d]]), 'week', '2026-12-15');
+  assert.ok(st.atLeast);
+  console.log('D-SPLIT: split trips and a gap-only trip: OK');
 }
 console.log('days.test: all OK');

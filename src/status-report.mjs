@@ -25,46 +25,66 @@ const PROBLEM_KEY = {
   permission_missing: 'status_permission_missing',
   recording_disabled: 'status_recording_disabled',
   battery_saver: 'status_battery_saver',
+  no_gps_fix: 'status_no_gps_fix',
   no_network: 'status_no_network',
   upload_failing: 'status_upload_failing',
 };
 /** `detail` of upload_failing (a newer phone may send other values: they get the plain sentence). */
 const UPLOAD_DETAIL_KEY = { corrupt: 'status_upload_failing_corrupt', refused: 'status_upload_failing_refused' };
 /** A reported problem after which the last position cannot be taken as the current one. */
-const NOT_CURRENT_REASONS = new Set(['location_off', 'permission_missing', 'recording_disabled', 'last_gasp', 'upload_failing']);
+const NOT_CURRENT_REASONS = new Set(['location_off', 'permission_missing', 'recording_disabled', 'last_gasp', 'upload_failing', 'no_gps_fix']);
 const GASPS = new Set(['battery_low', 'shutdown', 'location_off', 'permission_revoked']);
 const STATE_KEY = { still: 'status_state_still', walking: 'status_state_walking', vehicle: 'status_state_vehicle' };
+/** MV4: state unknown = no usable position; any word this reader does not know is read the same way (STATUS-REPORT.md: never as movement). */
+const isUnknownState = (state) => typeof state === 'string' && !Object.hasOwn(STATE_KEY, state);
+
+/** ST1-3: the provider of the last fix (`lastFixSrc`), as the word the sentence shows; absent or unknown value = no source. */
+const SOURCE_LABEL = { gps: 'GPS', network: 'network', fused: 'fused' };
+export const sourceLabel = (src) => (typeof src === 'string' && Object.hasOwn(SOURCE_LABEL, src) ? SOURCE_LABEL[src] : null);
 
 const num = (x) => (Number.isFinite(x) ? x : null);
 
-/** Sources of a position check the phone may name (hopmap ST2: last_check_src). Anything else reads as unknown. */
-const CHECK_KEY = { gps: 'status_check_gps', coarse: 'status_check_coarse', none: 'status_check_none' };
+/** ST2 / V-I4: how a check source reads. A coarse check is NEVER called GPS; "none" and unknown words give no source. */
+const CHECK_SRC_KEY = { gps: 'status_src_gps', coarse: 'status_src_approx' };
 
 /**
- * V-I4: what the phone says about its last position check (ST2: `last_check_ts` + `last_check_src` gps|coarse|none),
- * optional: an older phone has neither and gets null (only what is known is said). A coarse check is never
- * called GPS; a check time without a known source says the time only; an unknown source word is not repeated.
+ * V-I4: the phone's last position CHECK (STATUS-REPORT.md section 2 / 11: `lastCheckTs` epoch ms + `lastCheckSrc` gps|coarse|none;
+ * the snake_case spelling is read too). Optional: an older phone has neither and gets null. { ms, src: 'gps'|'coarse'|'none'|null }.
  */
 export function lastCheckOf(status) {
   if (!status) return null;
-  const raw = status.last_check_ts ?? status.lastCheckTs;
+  const raw = status.lastCheckTs ?? status.last_check_ts;
   const ms = typeof raw === 'string' ? Date.parse(raw) : raw;
   if (!Number.isFinite(ms)) return null;
-  const srcRaw = status.last_check_src ?? status.lastCheckSrc;
-  const src = typeof srcRaw === 'string' && Object.hasOwn(CHECK_KEY, srcRaw.toLowerCase()) ? srcRaw.toLowerCase() : null;
+  const s = status.lastCheckSrc ?? status.last_check_src;
+  const src = typeof s === 'string' && ['gps', 'coarse', 'none'].includes(s.toLowerCase()) ? s.toLowerCase() : null;
   return { ms, src };
 }
 
-/** "Last seen 09:12. Last check 09:40: GPS fix." (the last-seen part only when the last accepted fix time is known). */
-function checkText(chk, lastSeenMs, at) {
-  const seen = num(lastSeenMs) ? t('status_last_seen', { at: at(lastSeenMs) }) + ' ' : '';
-  return seen + t(chk.src ? CHECK_KEY[chk.src] : 'status_check_unknown', { at: at(chk.ms) });
+/**
+ * The bracket of the "Here, still since ..." sentence, honest about what each time is (V-I4):
+ *  - phone with ST2: "last seen 09:12, last check 09:40, approximate" (last seen = last accepted fix, when known);
+ *  - older phone: "status sent 09:40" (that time is when the status was written, not a check), plus the last fix source if it sent one.
+ */
+function detailText(status, chk, lastSeenMs, at) {
+  const parts = [];
+  if (chk) {
+    if (num(lastSeenMs)) parts.push(t('status_detail_seen', { at: at(lastSeenMs) }));
+    const key = chk.src && CHECK_SRC_KEY[chk.src];
+    parts.push(t(key ? 'status_detail_check_src' : 'status_detail_check', { at: at(chk.ms), source: key ? t(key) : '' }));
+  } else {
+    parts.push(t('status_detail_sent', { at: at(status.at) }));
+    const source = sourceLabel(status.lastFixSrc);
+    if (source) parts.push(t('status_detail_fix_src', { source }));
+  }
+  return parts.join(', ');
 }
 
 /**
  * @param status     the picked status object, or null (old phone, none yet)
- * @param opts       { nowMs, lastNewsMs, lastSeenMs } lastSeenMs = time of the last accepted fix (optional, V-I4); lastNewsMs = when the phone last uploaded trace data (0 / NaN if unknown)
- * @returns null (nothing to say) or { key, params, tone: 'info'|'ok'|'warn'|'overdue', kind, notCurrent }
+ * @param opts       { nowMs, lastNewsMs, lastSeenMs } lastSeenMs = time of the last accepted fix of the trace (optional, V-I4); lastNewsMs = when the phone last uploaded trace data (0 / NaN if unknown)
+ * @returns null (nothing to say) or { key, params, tone: 'info'|'ok'|'warn'|'overdue', kind, notCurrent, badge }
+ *          badge = the marker carries the small warning badge (ST1: a reported problem, or the status is late)
  */
 export function evaluateStatus(status, { nowMs, lastNewsMs, lastSeenMs } = {}) {
   const news = num(lastNewsMs) || 0;
@@ -73,7 +93,7 @@ export function evaluateStatus(status, { nowMs, lastNewsMs, lastSeenMs } = {}) {
   const usable = status && status.v === 1 && num(status.at) !== null;
   if (!usable) {
     if (!news) return null;
-    return { key: 'status_unknown_old_phone', params: { at: at(news) }, tone: 'info', kind: 'old_phone', notCurrent: false };
+    return { key: 'status_unknown_old_phone', params: { at: at(news) }, tone: 'info', kind: 'old_phone', notCurrent: false, badge: false };
   }
 
   const statusNewer = status.at >= news;
@@ -83,14 +103,15 @@ export function evaluateStatus(status, { nowMs, lastNewsMs, lastSeenMs } = {}) {
   if (statusNewer && typeof status.reason === 'string' && !CALM.has(status.reason)) {
     const since = at(num(status.reasonSince) ?? status.at);
     if (status.reason === 'last_gasp' && GASPS.has(status.gasp)) {
+      // The own paired phone's level is kept (solo viewer, owner decision 2026-12-13); group sharing is not shown by this viewer.
       const pct = status.battery ? num(status.battery.pct) : null;
       const key = status.gasp === 'battery_low' ? (pct !== null ? 'status_last_gasp_battery_low' : 'status_last_gasp_battery_low_nopct') : 'status_last_gasp_' + status.gasp;
-      return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : '' }, tone: 'warn', kind: 'reported', notCurrent: true };
+      return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : '' }, tone: 'warn', kind: 'reported', notCurrent: true, badge: true };
     }
     if (PROBLEM_KEY[status.reason]) {
       let key = PROBLEM_KEY[status.reason];
       if (status.reason === 'upload_failing' && typeof status.detail === 'string' && Object.hasOwn(UPLOAD_DETAIL_KEY, status.detail)) key = UPLOAD_DETAIL_KEY[status.detail];
-      return { key, params: { since, at: at(status.at) }, tone: 'warn', kind: 'reported', notCurrent: NOT_CURRENT_REASONS.has(status.reason) };
+      return { key, params: { since, at: at(status.at) }, tone: 'warn', kind: 'reported', notCurrent: NOT_CURRENT_REASONS.has(status.reason), badge: true };
     }
     // an unknown reason code (newer phone): fall through to what we can still say honestly
   }
@@ -108,38 +129,36 @@ export function evaluateStatus(status, { nowMs, lastNewsMs, lastSeenMs } = {}) {
   }
   if (nextBy === null) {
     // a status without any promise says nothing about silence: the plain "last seen"
-    return { key: 'status_unknown_old_phone', params: { at: at(lastNews) }, tone: 'info', kind: 'old_phone', notCurrent: false };
+    return { key: 'status_unknown_old_phone', params: { at: at(lastNews) }, tone: 'info', kind: 'old_phone', notCurrent: false, badge: false };
   }
 
   if (nowMs > nextBy + SKEW_MS) {
     const every = fmtSpan(declared ?? DEFAULT_MOVING_DECLARED_MS, { approx: true });
     if (statusNewer && state === 'still') {
-      return { key: 'status_overdue_still', params: { at: at(lastNews), every, since: at(num(status.stillSince) ?? status.at) }, tone: 'overdue', kind: 'overdue', notCurrent: true };
+      // ST1-3: late = "Probably here ..." (replaces status_overdue_still), with the badge
+      return { key: 'status_probably_still', params: { since: at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at), at: at(lastCheckOf(status)?.ms ?? lastNews) }, tone: 'overdue', kind: 'overdue', notCurrent: true, badge: true };
     }
-    const lastState = STATE_KEY[state] && statusNewer ? STATE_KEY[state] : 'status_state_moving';
-    return { key: 'status_overdue', params: { at: at(lastNews), every, laststate: lastState }, tone: 'overdue', kind: 'overdue', notCurrent: true };
+    const lastState = statusNewer && state !== null ? (Object.hasOwn(STATE_KEY, state) ? STATE_KEY[state] : 'status_state_unknown') : 'status_state_moving';
+    return { key: 'status_overdue', params: { at: at(lastNews), every, laststate: lastState }, tone: 'overdue', kind: 'overdue', notCurrent: true, badge: true };
   }
 
   // 3. Announced quiet period.
   if (statusNewer && state === 'still') {
     const night = status.reason === 'night_quiet' || status.mode === 'night';
     const since = at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at);
-    // V-I4: a phone that names its last check says it (never "GPS" for a coarse one); an older phone only says when it sent the status
     const chk = lastCheckOf(status);
-    if (chk) {
-      return {
-        key: night ? 'status_night_quiet_chk' : 'status_still_chk',
-        params: { since, check: checkText(chk, lastSeenMs, at), next: at(nextBy) },
-        tone: 'ok', kind: 'quiet', notCurrent: false, check: chk,
-      };
-    }
     return {
-      key: night ? 'status_night_quiet' : 'status_still',
-      params: { since, at: at(status.at), next: at(nextBy) },
-      tone: 'ok', kind: 'quiet', notCurrent: false,
+      key: night ? 'status_night_quiet' : 'status_here_still',
+      params: { since, detail: detailText(status, chk, lastSeenMs, at) },
+      tone: 'ok', kind: 'quiet', notCurrent: false, badge: false, check: chk,
     };
   }
 
+  // 3b. The phone cannot tell its movement (state unknown, no reason given): never drawn as moving or still.
+  if (statusNewer && isUnknownState(state)) {
+    return { key: 'status_state_unknown_now', params: { at: at(status.at) }, tone: 'info', kind: 'unknown', notCurrent: true, badge: false };
+  }
+
   // 4. Moving, inside its promise.
-  return { key: 'status_moving', params: { ago: fmtSpan(nowMs - lastNews) }, tone: 'ok', kind: 'moving', notCurrent: false };
+  return { key: 'status_moving', params: { ago: fmtSpan(nowMs - lastNews) }, tone: 'ok', kind: 'moving', notCurrent: false, badge: false };
 }

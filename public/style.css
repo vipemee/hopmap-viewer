@@ -128,12 +128,13 @@ main { position: relative; }
 #followBtn { background: #fff; }
 #followBtn.on, #liveBtn.on { opacity: 1; background: var(--g-200); box-shadow: var(--shadow), inset 0 0 0 2px var(--g-600); }
 
-.map-busy {
-  position: absolute; top: 62px; left: 50%; transform: translateX(-50%); z-index: 1000;
-  background: rgba(255,255,255,.96); padding: 6px 14px; border-radius: 999px;
-  font-size: 13px; box-shadow: var(--shadow); display: flex; align-items: center; gap: 8px;
+/* V-D7: plain text line for a long task (no animation). Fixed so it shows on every page. */
+.busy-line {
+  position: fixed; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5000; max-width: 70vw;
+  background: #fff; color: var(--ink); border: 1px solid var(--line); padding: 6px 14px; border-radius: 999px;
+  font-size: 13px; box-shadow: var(--shadow);
 }
-.map-busy[hidden] { display: none; }
+.busy-line[hidden] { display: none; }
 
 /* empty state: shown over the map until a trace is displayed */
 .empty-state {
@@ -337,6 +338,15 @@ tr.cat-vehicle td:first-child { color: var(--water-700); font-weight: 600; }
 tr.cat-walking td:first-child { color: var(--green-text); font-weight: 600; }
 tr.cat-stopped td:first-child { color: var(--amber-text); font-weight: 600; }
 
+/* find a moment (right dock) */
+.moment { margin: 0 0 10px; }
+.moment > label { display: block; font-size: 12px; font-weight: 600; color: var(--ink); margin-bottom: 4px; }
+.moment-row { display: flex; gap: 6px; align-items: center; }
+.moment-row input { flex: 1; min-width: 0; padding: 4px 6px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); font: inherit; font-size: 12px; }
+.moment-row input:focus-visible { box-shadow: var(--focus); outline: none; }
+.moment-row input:disabled, .moment-row .chip:disabled { opacity: .6; cursor: default; }
+#momentInfo { white-space: pre-line; }
+
 /* date range filter (right dock) */
 .range { margin: 0 0 10px; }
 .range-row { display: grid; grid-template-columns: 1fr; gap: 6px; }
@@ -385,8 +395,11 @@ tr.cat-stopped td:first-child { color: var(--amber-text); font-weight: 600; }
 .phone-status { margin: 8px 12px; padding: 8px 10px; border-radius: 8px; background: var(--g-950); color: var(--on-dark-muted); border-left: 3px solid var(--g-500); font-size: 12px; line-height: 1.45; }
 .phone-status p { margin: 0 0 6px; }
 .phone-status p:empty { display: none; }
-.phone-status.warn { background: #3b3112; color: #f6e2a0; border-left-color: #d9a21b; }
-.phone-status.overdue { color: #ffc9c0; border-left-color: #e5604f; }.frog-icon.not-current svg { opacity: .4; filter: grayscale(.8); }
+/* V-ST1: no permanent status line; the sentence is in the popup of the marker, a small amber "!" badge flags a problem or a late status */
+.frog-icon.not-current svg { opacity: .4; filter: grayscale(.8); }
+.frog-badge { position: absolute; right: -3px; top: -5px; width: 15px; height: 15px; border-radius: 50%; background: #f2a30f; color: #1b1300; border: 1.5px solid #fff; font: 700 11px/12px system-ui, sans-serif; text-align: center; box-shadow: 0 1px 2px rgba(0,0,0,.4); pointer-events: none; }
+.popup-status { margin: 6px 0 0; padding-top: 5px; border-top: 1px solid #d6dcd8; }
+.popup-status.warn, .popup-status.overdue { color: #8a4b00; font-weight: 600; }
 
 /* Days and Stats pages (V-D1, V-D4): one line per row, detail on click */
 .days-title { margin: 0 0 10px; font-size: 18px; display: flex; align-items: baseline; gap: 12px; }
@@ -397,11 +410,14 @@ tr.cat-stopped td:first-child { color: var(--amber-text); font-weight: 600; }
   background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; font: inherit; font-size: 13px; }
 .day-row:hover { border-color: var(--g-400); }
 .day-row b { font-weight: 700; }
-.day-row.gap { background: var(--surface-2); color: var(--muted); font-style: italic; }
 .day-row.static { cursor: default; }
 .day-row.stat { position: relative; padding-bottom: 14px; }
 .stats-bar-box { position: absolute; left: 12px; right: 12px; bottom: 5px; height: 4px; background: var(--g-100); border-radius: 2px; }
-.stats-bar { display: block; height: 4px; background: var(--g-500); border-radius: 2px; }
+.stats-bar { display: block; height: 4px; background: var(--act-other); border-radius: 2px; }
+/* V-U0: the shared activity palette (src/activity-style.mjs sets --act-walk ... --act-other on the page). A colour is never alone: the label is next to it. */
+.act-chip { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; flex: none; }
+.day-acts { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+.day-act { white-space: nowrap; }
 .stats-detail { white-space: pre-line; margin: 0 0 6px 12px; }
 .stats-sel { display: flex; gap: 6px; margin: 4px 0 10px; }
 .chip.on { background: var(--btn); border-color: var(--btn-hover); color: #fff; font-weight: 700; }
@@ -416,3 +432,26 @@ tr.cat-stopped td:first-child { color: var(--amber-text); font-weight: 600; }
 .parking-icon sup { font-size: 10px; margin-left: 1px; }
 .parking-icon span { display: flex; align-items: center; justify-content: center; width: 26px; height: 26px; box-sizing: border-box; background: #1f5fae; color: #fff;
   font: 700 16px/1 system-ui, sans-serif; border: 2px solid #fff; border-radius: 5px; box-shadow: 0 1px 4px rgba(0,0,0,.45); }
+
+/* V-U1: month calendar of the Days tab. A dot sits in the FIXED slot of its activity (3 columns x 2 rows) and its size steps with the time. */
+.cal { max-width: 640px; }
+.cal-nav { justify-content: space-between; }
+.cal-grid { border-collapse: separate; border-spacing: 3px; width: 100%; table-layout: fixed; }
+.cal-grid th { font-size: 11px; font-weight: 600; color: var(--muted); padding: 2px 0; }
+.cal-grid td { padding: 0; }
+.cal-cell { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: repeat(2, 1fr); place-items: center; position: relative;
+  width: 100%; height: 66px; padding: 14px 4px 3px; text-align: left; font: inherit; font-size: 12px; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+button.cal-cell { cursor: pointer; }
+button.cal-cell:hover { border-color: var(--g-400); }
+.cal-cell.selected { border-color: var(--btn); box-shadow: inset 0 0 0 2px var(--btn); }
+.cal-cell.none { background: var(--surface-2); border-style: dashed; color: var(--muted); }
+.cal-cell.outside { background: var(--g-100); border-color: transparent; color: var(--muted); }
+.cal-cell.other-month .cal-num { font-weight: 400; font-style: italic; }
+.cal-num { position: absolute; top: 3px; left: 6px; font-size: 11px; font-weight: 600; }
+.cal-dot { display: block; border-radius: 50%; }
+.cal-ring { grid-column: 1 / 4; grid-row: 1 / 3; width: 14px; height: 14px; border: 2px solid var(--muted); border-radius: 50%; opacity: .55; }
+.cal-card { margin: 8px 0; }
+.cal-card h3 { margin: 0 0 4px; font-size: 14px; }
+.cal-legend { margin-top: 10px; }
+.cal-size { display: inline-block; border-radius: 50%; background: var(--muted); margin-right: 5px; vertical-align: middle; }
