@@ -162,7 +162,10 @@ async function waitFor(code, what, ms = 60000) {
     if (v) return v;
     if (Date.now() - t0 > ms) {
       const st = await js(`(document.getElementById('davStatus')||{}).textContent + ' | ' + (document.getElementById('pairModalBody')||{}).textContent`).catch(() => '');
-      throw new Error('timeout waiting for ' + what + ' — page: ' + st.replace(/\s+/g, ' ').slice(0, 400));
+      // what the status popup shows right now (useful permanently: a sentence that never appears is otherwise a blank)
+      const diag = await js(`(() => { const q = (s) => document.querySelectorAll(s).length; const sent = window.__sentence ? window.__sentence() : '(no __sentence)'; const badge = window.__badge ? window.__badge() : null;
+        const pop = document.querySelector('.leaflet-popup-content'); return JSON.stringify({ sentence: sent, badge, frogIcons: q('.frog-icon'), notCurrent: q('.frog-icon.not-current'), markers: q('.leaflet-marker-icon'), popupOpen: !!pop, popupText: pop ? pop.textContent.slice(0, 300) : '', statusSentenceBox: (document.getElementById('statusSentence') || {}).textContent || '', watchLine: (document.getElementById('watchLine') || {}).textContent || '', status: (document.getElementById('status') || {}).textContent || '' }); })()`).catch((e) => 'diag failed: ' + e.message);
+      throw new Error('timeout waiting for ' + what + ' - page: ' + st.replace(/\s+/g, ' ').slice(0, 400) + ' | state: ' + String(diag).slice(0, 900));
     }
     await new Promise((r) => setTimeout(r, 200));
   }
