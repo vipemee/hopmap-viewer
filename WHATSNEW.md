@@ -6,6 +6,7 @@ Per-release novelties, by category. Newest first.
 
 ### Fixes
 
+- The committed `public/bundle.js` is rebuilt from the sources (CI checks it), and the Linux e2e job builds it first. The end-to-end test prints the state of the status popup when it times out
 - A phone connected through the Murena workspace is shown by its name, not its folder id (V-I1). The phone picker listed the raw folder path, and a phone not opened yet took the title of the previous one. Now the name comes from the trace envelope, else from the status file, else from the name remembered on this computer for that folder (a phone model, no location data), and the id only when nothing is known
 
 ### Improvements

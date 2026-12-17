@@ -113,7 +113,7 @@ Supported way to run them: **Node 22.12 or newer** (what CI uses; Electron 45's 
 If your system Node is older, run a test with Electron's own Node, which needs no separate install:
 `ELECTRON_RUN_AS_NODE=1 node_modules/electron/dist/electron test/pairing-v2.test.mjs`
 (Windows: `electron.exe`). CI (`.github/workflows/ci.yml`) builds the bundle and fails if the committed
-`public/bundle.js` differs, runs `test:unit`, `npm audit --omit=dev`, and `test:e2e` on Windows.
+`public/bundle.js` differs (so every commit that changes `src/` or the public page carries the rebuilt bundle: run `npm run build` before committing), runs `test:unit`, `npm audit --omit=dev`, and `test:e2e` on Windows.
 
 ## Release builds
 

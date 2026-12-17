@@ -46,6 +46,7 @@ jobs:
           cache: npm
       - run: sudo apt-get update && sudo apt-get install -y xvfb gnome-keyring libsecret-1-0 dbus-x11
       - run: npm ci
+      - run: npm run build
       - name: e2e under xvfb with an unlocked keyring
         run: |
           dbus-run-session -- bash -c 'echo "" | gnome-keyring-daemon --unlock --components=secrets >/dev/null; xvfb-run -a npx electron --no-sandbox --password-store=gnome-libsecret test/e2e-pairing.cjs'
