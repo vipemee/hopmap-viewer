@@ -33,9 +33,9 @@
     } catch (e) {
       throw new Error("This trace was sealed for another pairing. Pair this desktop again: HopMap \u2192 Settings \u2192 \u201CPair a desktop app\u2026\u201D.");
     }
-    const text = new TextDecoder().decode(plain);
+    const text2 = new TextDecoder().decode(plain);
     try {
-      return JSON.parse(text);
+      return JSON.parse(text2);
     } catch (e) {
       throw new Error("Decrypted, but the content is not a trace (old format). Update the phone app and pair again.");
     }
@@ -100,8 +100,8 @@
     if (!INFO_PREFIX[kind]) throw new Error("unknown kind");
     const nonce = random(12);
     const key = await aesKey(passphrase, kind, deviceId, "encrypt", subtle);
-    const text = pad ? padJson(obj) : JSON.stringify(obj);
-    const ct = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: aadOf(kind, deviceId) }, key, enc.encode(text)));
+    const text2 = pad ? padJson(obj) : JSON.stringify(obj);
+    const ct = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: aadOf(kind, deviceId) }, key, enc.encode(text2)));
     const out = new Uint8Array(4 + 1 + 12 + ct.length);
     out.set(enc.encode(MAGIC2), 0);
     out[4] = kind;
@@ -202,6 +202,235 @@
     return (approx ? "~" : "") + out;
   }
 
+  // src/i18n/en.mjs
+  var en_default = {
+    "pair.err.expired": "The QR code expired before the phone answered. On the phone, open HopMap \u2192 Settings \u2192 \u201CPair a desktop app\u2026\u201D, check that it is signed in to the same Murena account, then try again.",
+    "pair.err.unreadable": "Pairing failed: unreadable answer from the phone. Try again.",
+    "pair.err.sealTimeout": "The phone did not publish the trace for this desktop within {minutes} minutes. On the phone, tap \u201CMatches\u201D when both codes are equal, and check that it is online. Then try again.",
+    "pair.err.clockAhead": "This computer's clock is about {minutes} min ahead of the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
+    "unpair.autoForgotten": "This phone unpaired this desktop; its data was removed. Pair again with the link button (\u{1F517}).",
+    "unpair.unconfirmed": "The viewer copy of this phone could not be found on the server. If the phone unpaired this desktop, it will be removed here at the next refresh; otherwise check the connection.",
+    "pair.err.clockBehind": "This computer's clock is about {minutes} min behind the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
+    "pair.countdown": "This code expires in {time}",
+    // V-F7: watch request (hopmap docs/WATCH-REQUEST.md, STATUS-REPORT.md section 5). PROPOSAL wording, owner decision q3 pending.
+    "watch_sent": "Request sent at {at}; the phone checks at the latest every {every}.",
+    "watch_answered": "Answered at {at}.",
+    "watch_no_answer": "No answer after {minutes} min. The phone may be asleep, offline or running an older version.",
+    "watch_refused": "This phone refuses watch requests (setting on the phone).",
+    "watch_rate_limited": "The phone limits how long it can be watched; try again later.",
+    // Viewer-only keys (not in the shared doc)
+    "watch_button": "Request position now",
+    "watch_button_stop": "Stop requesting",
+    "watch_button_hint": "Asks the phone for frequent updates for about 10 minutes (renewed while this window stays open). Nothing is sent in clear; the first answer can take a few minutes.",
+    "watch_slow": "Asked the phone for frequent updates; the first answer can take a few minutes.",
+    "watch_until": "Frequent updates until {until}.",
+    "watch_expired": "The request ended; the phone is back to its normal schedule.",
+    "watch_stopped": "Request withdrawn.",
+    "watch_too_soon": "Wait a minute before asking again.",
+    "watch_write_failed": "Could not send the request. Check the connection and try again.",
+    "watch_fix_title": "Position asked from the phone",
+    "watch_fix_popup": "At {at}{acc}.",
+    // V-F9: status sentences (hopmap docs/STATUS-REPORT.md section 5). PROPOSAL wording, owner decision q3 pending.
+    "status_here_still": "Here, still since {since} ({detail}).",
+    // V-I4: the parts of {detail}; last seen = last accepted fix, last check = the phone's own last position check
+    "status_detail_seen": "last seen {at}",
+    "status_detail_check": "last check {at}",
+    "status_detail_check_src": "last check {at}, {source}",
+    "status_src_gps": "GPS",
+    "status_src_approx": "approximate, not GPS",
+    "status_detail_sent": "status sent {at}",
+    "status_detail_fix_src": "last fix {source}",
+    "status_probably_still": "Probably here, still since {since}; last check {at}.",
+    "status_night_quiet": "Here, still since {since} (night mode, {detail}).",
+    "status_warning": "Warning: {text}",
+    "status_moving": "Moving, updated {ago} ago.",
+    "status_overdue": "No news since {at} (expected every {every}). Last known: {laststate}. It may be in a tunnel or without network. Do not assume this is the current position.",
+    "status_location_off": "Location is switched off on this phone since {since}.",
+    "status_permission_missing": "HopMap has no location permission on this phone since {since}.",
+    "status_recording_disabled": "Recording is switched off on this phone since {since}.",
+    "status_battery_saver": "Battery saver is on since {since}: updates may be late.",
+    "status_no_gps_fix": "No GPS signal since {since}: the phone only gets coarse positions, so the movement is unknown. Positions are kept when it finds the signal again.",
+    "status_no_network": "The phone had no network from {since}; positions are kept on the phone and sent when it reconnects.",
+    "status_upload_failing": "Uploads have been failing since {since}; positions are kept on the phone and sent when it works again.",
+    "status_upload_failing_corrupt": "Uploads have been failing since {since}: a history file on the server is damaged; the phone is repairing it. Positions are kept on the phone.",
+    "status_upload_failing_refused": "Uploads have been failing since {since}: the server refused them. Positions are kept on the phone and sent when it works again.",
+    "status_last_gasp_battery_low": "Last message at {at}: battery low (about {pct} %). The phone may have switched off.",
+    "status_last_gasp_battery_low_nopct": "Last message at {at}: battery low. The phone may have switched off.",
+    "status_last_gasp_shutdown": "Last message at {at}: the phone was shutting down.",
+    "status_last_gasp_location_off": "Last message at {at}: location was switched off.",
+    "status_last_gasp_permission_revoked": "Last message at {at}: the location permission was revoked.",
+    "status_unknown_old_phone": "Last seen {at}. (This phone does not announce its status.)",
+    // Viewer-only keys (not in the shared doc): the "last known" state words and the dimmed marker
+    "status_state_still": "still",
+    "status_state_walking": "walking",
+    "status_state_vehicle": "in a vehicle",
+    "status_state_moving": "moving",
+    "status_state_unknown": "unknown",
+    "status_state_unknown_now": "Last news {at}. The movement is unknown, so this position is not necessarily current.",
+    "status_not_current": "Last known position (not necessarily current)",
+    // V-D1 to V-D6: days, trips, statistics, parking (hopmap docs/DAYS.md, DAYS-UX.md). PROPOSAL wording, owner decision pending.
+    "days_none": "This phone does not send day summaries",
+    "days_none_hint": "You can still show any period on the map (the date range in the right panel) and export it as a GPX file.",
+    "days_no_phone": "Select a paired phone (Murena live) to see its days.",
+    "days_empty": "No days yet. Days appear when the phone has recorded a trip.",
+    "days_today": "Today",
+    "days_yesterday": "Yesterday",
+    "days_at_least_sp": "at least ",
+    "days_at_least_no_trip": "at least: no trip recorded",
+    "days_no_trip": "No trip",
+    "days_place_all_day": "{place}, all day",
+    "days_in_transit": "{dist} - {time} in transit",
+    "days_steps": "{n} steps",
+    "days_place": "Place {n}",
+    "days_place_unnamed": "Place",
+    "days_avg": "{v} km/h avg",
+    "days_origin_chosen": "Chosen on the phone: {chosen}. The phone guessed {guess}.",
+    "days_origin_guessed": "Guessed by the phone: {guess}. Corrections are made on the phone.",
+    "days_gap_day": 'This day has gaps: totals are "at least".',
+    "days_gap_trip": 'There is a gap in the recording: the distance and the time are "at least". The export is cut at the gap.',
+    "days_merged": "{n} trips of the same activity shown as one",
+    // V-U1: calendar of the Days tab
+    "cal_view_list": "List",
+    "cal_view_calendar": "Calendar",
+    "cal_prev_month": "Previous month",
+    "cal_next_month": "Next month",
+    "cal_grid": "Calendar of {month}, one dot per activity and day",
+    "cal_no_trip": "no trip",
+    "cal_not_recorded": "nothing recorded",
+    "cal_outside": "outside the recorded period",
+    "cal_size_1": "under 15 min",
+    "cal_size_2": "15 min to 1 h",
+    "cal_size_3": "1 to 3 h",
+    "cal_size_4": "over 3 h",
+    "cal_legend_size": "Dot size is the time spent:",
+    "cal_legend_ring": "A hollow ring is a recorded day without a trip. A day without a mark has nothing recorded.",
+    "cal_open_timeline": "Open the timeline",
+    "cal_card_hint": "Click the day again to open its timeline.",
+    "days_day_empty": "Nothing recorded this day.",
+    "days_back": "Days",
+    "days_prev": "Previous day",
+    "days_next": "Next day",
+    "days_show_on_map": "Show on map",
+    "days_export_gpx": "Export GPX",
+    "days_export_range": "Export GPX of the shown range",
+    "mode_walk": "Walk",
+    "mode_run": "Run",
+    "mode_bike": "Bike",
+    "mode_vehicle": "Vehicle",
+    "mode_car": "Car",
+    "mode_train": "Train",
+    "mode_bus": "Bus",
+    "mode_tram": "Tram",
+    "mode_other_vehicle": "Other vehicle",
+    "mode_other": "Other",
+    "gap_reason_location_off": "location was switched off",
+    "gap_reason_permission_missing": "location permission was missing",
+    "gap_reason_recording_off": "recording was off",
+    "gap_reason_process_restarted": "the app was restarted",
+    "gap_reason_alarm_late": "the phone was asleep",
+    "gap_reason_service_overdue": "the phone was asleep",
+    "gap_reason_timer_late": "the phone was asleep",
+    "gap_reason_no_fix": "no position found",
+    "gap_reason_no_gps_fix": "there was no GPS signal",
+    "gap_reason_unknown": "reason unknown",
+    "stats_title": "Stats",
+    "stats_no_phone": "Select a paired phone (Murena live) to see its statistics.",
+    "stats_empty": "Nothing to show yet.",
+    "stats_week": "Week",
+    "stats_month": "Month",
+    "stats_all": "All",
+    "stats_last_days": "Last {n} days",
+    "stats_note_gap_one": '{n} day had gaps, so totals are "at least".',
+    "stats_note_gap_many": '{n} days had gaps, so totals are "at least".',
+    "stats_note_guess_one": "{n} trip is guessed.",
+    "stats_note_guess_many": "{n} trips are guessed.",
+    "stats_trips": "Trips {n}",
+    "stats_mean": "Mean speed {v} km/h",
+    "stats_typical": "Typical {v} km/h",
+    "stats_fast": "Fast {v} km/h",
+    "stats_slow": "Slow {v} km/h",
+    "stats_steps_label": "Steps",
+    "stats_steps": "mean {mean} a day - best {best}",
+    "parking_popup": "Parked at {at} - {dist} from the phone position",
+    "parking_popup_nodist": "Parked at {at}",
+    "parking_group_popup": "Parked here {n} times: {times}",
+    "parking_merge_label": "Group parking flags closer than",
+    "parking_merge_unit": "m",
+    // V-D7: waiting lines (plain text, shown only for a task longer than 0.4 s) and error lines
+    "busy_opening": "Opening the phone copy... (the first time this can take about 30 seconds)",
+    "busy_opening_n": "Opening the phone copy... {done} of {total} updates read",
+    "busy_drawing": "Drawing the trace ({n} points)...",
+    "busy_days": "Loading the day summaries...",
+    "busy_days_n": "Loading the day summaries... {done} of {total}",
+    "busy_gpx": "Building the GPX file...",
+    "busy_refresh": "Reading your workspace...",
+    "busy_forget": "Forgetting this phone...",
+    "busy_import": "Reading the file...",
+    "busy_pairing": "Pairing: saving the key and opening the phone copy...",
+    "err_drawing": "Could not draw the trace: {error}",
+    "err_days": "Could not load the day summaries ({error}). The trace is not affected; trying again at the next refresh.",
+    "err_gpx": "Could not build the GPX file: {error}",
+    "err_forget": "Could not forget this phone completely: {error}",
+    "err_import": "Could not read the file: {error}",
+    // V-U3: find a moment in the trace panel. Same wording as the phone (hopmap strings.xml find_moment_*, trace_gap_reason*), with {name} placeholders.
+    "find_moment": "Find a moment",
+    "find_moment_button": "Find",
+    "find_moment_hint": "Pick a day and a time inside the period shown: the map goes to the closest recorded point.",
+    "find_moment_empty": "No point recorded in this period",
+    "find_moment_bad_input": "Enter a day and a time.",
+    "find_moment_outside": "That time is outside the period shown. On that day pick between {from} and {to}.",
+    "find_moment_outside_period": "That time is outside the period shown. Pick a moment between {from} and {to}.",
+    "find_moment_exact": "A point was recorded exactly then.",
+    "find_moment_before": "The closest point is {time} before what you asked.",
+    "find_moment_after": "The closest point is {time} after what you asked.",
+    "find_moment_gap": "Nothing was recorded between {from} (point {n1}) and {to} (point {n2}).",
+    "find_moment_other_side": "The other side of the gap: point {n} at {time}",
+    "find_moment_no_day": "No point was recorded on that day.",
+    "find_moment_still": "The phone stayed here from {from} to {to}, so nothing is missing.",
+    "find_moment_activity": "Activity then: {activity}",
+    "find_moment_act_walking": "walking",
+    "find_moment_act_vehicle": "in a vehicle",
+    "find_moment_act_stopped": "still",
+    "find_moment_popup": "Point {n}, {at}",
+    "find_moment_accuracy": "accuracy about {m} m",
+    "trace_gap_reason": "Before this point: {reason}",
+    "trace_gap_reason_process_restarted": "the app had been stopped by the system or by you, then restarted",
+    "trace_gap_reason_alarm_late": "the system delivered the wake-up late (sleep mode, app standby or battery optimisation)",
+    "trace_gap_reason_service_overdue": "the app's own timer did not run in deep sleep, the system wake-up took over",
+    "trace_gap_reason_timer_late": "the phone was in deep sleep and the app's timer ran late",
+    "trace_gap_reason_location_off": "location was switched off",
+    "trace_gap_reason_permission_missing": "the location permission was missing",
+    "trace_gap_reason_recording_off": "recording was switched off",
+    "trace_gap_reason_no_fix": "no usable position could be measured",
+    "trace_gap_reason_no_gps_fix": "there was no GPS signal",
+    "trace_gap_reason_unknown": "reason unknown",
+    "gpx_done": "Downloaded {name}: {tracks} track(s)",
+    "gpx_parts": ", exported in {parts} parts (there is a gap in the recording)",
+    "gpx_local": ". Nothing was sent anywhere.",
+    "gpx_none_day": "No trace points for this day on this computer: nothing to export.",
+    "gpx_none_trip": "No trace points for this trip on this computer: nothing to export.",
+    "gpx_none_range": "No trace points in the shown range: nothing to export."
+  };
+
+  // src/i18n/index.mjs
+  var catalogues = { en: en_default };
+  var current = "en";
+  function pickLocale(requested) {
+    for (const tag of [].concat(requested || [])) {
+      const lang = String(tag).toLowerCase().split("-")[0];
+      if (catalogues[lang]) return lang;
+    }
+    return "en";
+  }
+  function setLocale(lang) {
+    current = catalogues[lang] ? lang : "en";
+    return current;
+  }
+  function t(key, params) {
+    const msg = (catalogues[current] && catalogues[current][key]) ?? en_default[key] ?? key;
+    return String(msg).replace(/\{(\w+)\}/g, (m, name) => params && name in params ? String(params[name]) : m);
+  }
+
   // src/status-report.mjs
   var SKEW_MS = 6e4;
   var DEFAULT_MOVING_DECLARED_MS = 3e5;
@@ -224,7 +453,30 @@
   var SOURCE_LABEL = { gps: "GPS", network: "network", fused: "fused" };
   var sourceLabel = (src) => typeof src === "string" && Object.hasOwn(SOURCE_LABEL, src) ? SOURCE_LABEL[src] : null;
   var num = (x) => Number.isFinite(x) ? x : null;
-  function evaluateStatus(status, { nowMs, lastNewsMs: lastNewsMs2 } = {}) {
+  var CHECK_SRC_KEY = { gps: "status_src_gps", coarse: "status_src_approx" };
+  function lastCheckOf(status) {
+    if (!status) return null;
+    const raw = status.lastCheckTs ?? status.last_check_ts;
+    const ms = typeof raw === "string" ? Date.parse(raw) : raw;
+    if (!Number.isFinite(ms)) return null;
+    const s = status.lastCheckSrc ?? status.last_check_src;
+    const src = typeof s === "string" && ["gps", "coarse", "none"].includes(s.toLowerCase()) ? s.toLowerCase() : null;
+    return { ms, src };
+  }
+  function detailText(status, chk, lastSeenMs, at) {
+    const parts = [];
+    if (chk) {
+      if (num(lastSeenMs)) parts.push(t("status_detail_seen", { at: at(lastSeenMs) }));
+      const key = chk.src && CHECK_SRC_KEY[chk.src];
+      parts.push(t(key ? "status_detail_check_src" : "status_detail_check", { at: at(chk.ms), source: key ? t(key) : "" }));
+    } else {
+      parts.push(t("status_detail_sent", { at: at(status.at) }));
+      const source = sourceLabel(status.lastFixSrc);
+      if (source) parts.push(t("status_detail_fix_src", { source }));
+    }
+    return parts.join(", ");
+  }
+  function evaluateStatus(status, { nowMs, lastNewsMs: lastNewsMs2, lastSeenMs } = {}) {
     const news = num(lastNewsMs2) || 0;
     const at = (ms) => fmtClock(ms, nowMs);
     const usable = status && status.v === 1 && num(status.at) !== null;
@@ -262,22 +514,23 @@
     if (nowMs > nextBy + SKEW_MS) {
       const every = fmtSpan(declared ?? DEFAULT_MOVING_DECLARED_MS, { approx: true });
       if (statusNewer && state === "still") {
-        return { key: "status_probably_still", params: { since: at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at), at: at(lastNews) }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
+        return { key: "status_probably_still", params: { since: at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at), at: at(lastCheckOf(status)?.ms ?? lastNews) }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
       }
       const lastState = statusNewer && state !== null ? Object.hasOwn(STATE_KEY, state) ? STATE_KEY[state] : "status_state_unknown" : "status_state_moving";
       return { key: "status_overdue", params: { at: at(lastNews), every, laststate: lastState }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
     }
     if (statusNewer && state === "still") {
       const night = status.reason === "night_quiet" || status.mode === "night";
-      const source = sourceLabel(status.lastFixSrc);
       const since = at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at);
+      const chk = lastCheckOf(status);
       return {
-        key: night ? "status_night_quiet" : source ? "status_here_still" : "status_here_still_nosrc",
-        params: night ? { since, at: at(status.at) } : source ? { since, at: at(status.at), source } : { since, at: at(status.at) },
+        key: night ? "status_night_quiet" : "status_here_still",
+        params: { since, detail: detailText(status, chk, lastSeenMs, at) },
         tone: "ok",
         kind: "quiet",
         notCurrent: false,
-        badge: false
+        badge: false,
+        check: chk
       };
     }
     if (statusNewer && isUnknownState(state)) {
@@ -496,11 +749,21 @@
   function sortByTime(pts) {
     return pts.map((p, i) => [p, i]).sort((x, y) => x[0].t - y[0].t || x[1] - y[1]).map((x) => x[0]);
   }
+  function pointRow(p) {
+    const r = p && p.f && p.f.properties && p.f.properties.row;
+    return Number.isInteger(r) && r > 0 ? r : null;
+  }
   function numberPoints(sortedPts) {
     sortedPts.forEach((p, i) => {
-      p.num = i + 1;
+      p.num = pointRow(p) ?? i + 1;
     });
     return sortedPts;
+  }
+  var SRC_WORDS = { own_fresh: "own fresh fix", own_continuous: "own continuous GNSS fix", borrowed: "borrowed from another app" };
+  function pointSourceText(p) {
+    const s = p && p.f && p.f.properties && p.f.properties.src;
+    if (typeof s !== "string" || !s.trim()) return "";
+    return Object.hasOwn(SRC_WORDS, s) ? SRC_WORDS[s] : s.trim().slice(0, 40);
   }
   function pointClass(p) {
     const props = p && p.f && p.f.properties || {};
@@ -675,225 +938,6 @@
     const out = [];
     for (let i = 0; i < n; i++) if (keep[i]) out.push(i);
     return out;
-  }
-
-  // src/i18n/en.mjs
-  var en_default = {
-    "pair.err.expired": "The QR code expired before the phone answered. On the phone, open HopMap \u2192 Settings \u2192 \u201CPair a desktop app\u2026\u201D, check that it is signed in to the same Murena account, then try again.",
-    "pair.err.unreadable": "Pairing failed: unreadable answer from the phone. Try again.",
-    "pair.err.sealTimeout": "The phone did not publish the trace for this desktop within {minutes} minutes. On the phone, tap \u201CMatches\u201D when both codes are equal, and check that it is online. Then try again.",
-    "pair.err.clockAhead": "This computer's clock is about {minutes} min ahead of the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
-    "unpair.autoForgotten": "This phone unpaired this desktop; its data was removed. Pair again with the link button (\u{1F517}).",
-    "unpair.unconfirmed": "The viewer copy of this phone could not be found on the server. If the phone unpaired this desktop, it will be removed here at the next refresh; otherwise check the connection.",
-    "pair.err.clockBehind": "This computer's clock is about {minutes} min behind the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
-    "pair.countdown": "This code expires in {time}",
-    // V-F7: watch request (hopmap docs/WATCH-REQUEST.md, STATUS-REPORT.md section 5). PROPOSAL wording, owner decision q3 pending.
-    "watch_sent": "Request sent at {at}; the phone checks at the latest every {every}.",
-    "watch_answered": "Answered at {at}.",
-    "watch_no_answer": "No answer after {minutes} min. The phone may be asleep, offline or running an older version.",
-    "watch_refused": "This phone refuses watch requests (setting on the phone).",
-    "watch_rate_limited": "The phone limits how long it can be watched; try again later.",
-    // Viewer-only keys (not in the shared doc)
-    "watch_button": "Request position now",
-    "watch_button_stop": "Stop requesting",
-    "watch_button_hint": "Asks the phone for frequent updates for about 10 minutes (renewed while this window stays open). Nothing is sent in clear; the first answer can take a few minutes.",
-    "watch_slow": "Asked the phone for frequent updates; the first answer can take a few minutes.",
-    "watch_until": "Frequent updates until {until}.",
-    "watch_expired": "The request ended; the phone is back to its normal schedule.",
-    "watch_stopped": "Request withdrawn.",
-    "watch_too_soon": "Wait a minute before asking again.",
-    "watch_write_failed": "Could not send the request. Check the connection and try again.",
-    "watch_fix_title": "Position asked from the phone",
-    "watch_fix_popup": "At {at}{acc}.",
-    // V-F9: status sentences (hopmap docs/STATUS-REPORT.md section 5). PROPOSAL wording, owner decision q3 pending.
-    "status_here_still": "Here, still since {since} (checked {at}, {source}).",
-    "status_here_still_nosrc": "Here, still since {since} (checked {at}).",
-    "status_probably_still": "Probably here, still since {since}; last check {at}.",
-    "status_night_quiet": "Here, still since {since} (night mode, checked {at}).",
-    "status_warning": "Warning: {text}",
-    "status_moving": "Moving, updated {ago} ago.",
-    "status_overdue": "No news since {at} (expected every {every}). Last known: {laststate}. It may be in a tunnel or without network. Do not assume this is the current position.",
-    "status_location_off": "Location is switched off on this phone since {since}.",
-    "status_permission_missing": "HopMap has no location permission on this phone since {since}.",
-    "status_recording_disabled": "Recording is switched off on this phone since {since}.",
-    "status_battery_saver": "Battery saver is on since {since}: updates may be late.",
-    "status_no_gps_fix": "No GPS signal since {since}: the phone only gets coarse positions, so the movement is unknown. Positions are kept when it finds the signal again.",
-    "status_no_network": "The phone had no network from {since}; positions are kept on the phone and sent when it reconnects.",
-    "status_upload_failing": "Uploads have been failing since {since}; positions are kept on the phone and sent when it works again.",
-    "status_upload_failing_corrupt": "Uploads have been failing since {since}: a history file on the server is damaged; the phone is repairing it. Positions are kept on the phone.",
-    "status_upload_failing_refused": "Uploads have been failing since {since}: the server refused them. Positions are kept on the phone and sent when it works again.",
-    "status_last_gasp_battery_low": "Last message at {at}: battery low (about {pct} %). The phone may have switched off.",
-    "status_last_gasp_battery_low_nopct": "Last message at {at}: battery low. The phone may have switched off.",
-    "status_last_gasp_shutdown": "Last message at {at}: the phone was shutting down.",
-    "status_last_gasp_location_off": "Last message at {at}: location was switched off.",
-    "status_last_gasp_permission_revoked": "Last message at {at}: the location permission was revoked.",
-    "status_unknown_old_phone": "Last seen {at}. (This phone does not announce its status.)",
-    // Viewer-only keys (not in the shared doc): the "last known" state words and the dimmed marker
-    "status_state_still": "still",
-    "status_state_walking": "walking",
-    "status_state_vehicle": "in a vehicle",
-    "status_state_moving": "moving",
-    "status_state_unknown": "unknown",
-    "status_state_unknown_now": "Last news {at}. The movement is unknown, so this position is not necessarily current.",
-    "status_not_current": "Last known position (not necessarily current)",
-    // V-D1 to V-D6: days, trips, statistics, parking (hopmap docs/DAYS.md, DAYS-UX.md). PROPOSAL wording, owner decision pending.
-    "days_none": "This phone does not send day summaries",
-    "days_none_hint": "You can still show any period on the map (the date range in the right panel) and export it as a GPX file.",
-    "days_no_phone": "Select a paired phone (Murena live) to see its days.",
-    "days_empty": "No days yet. Days appear when the phone has recorded a trip.",
-    "days_today": "Today",
-    "days_yesterday": "Yesterday",
-    "days_at_least_sp": "at least ",
-    "days_at_least_no_trip": "at least: no trip recorded",
-    "days_no_trip": "No trip",
-    "days_place_all_day": "{place}, all day",
-    "days_in_transit": "{dist} - {time} in transit",
-    "days_steps": "{n} steps",
-    "days_place": "Place {n}",
-    "days_place_unnamed": "Place",
-    "days_avg": "{v} km/h avg",
-    "days_origin_chosen": "Chosen on the phone: {chosen}. The phone guessed {guess}.",
-    "days_origin_guessed": "Guessed by the phone: {guess}. Corrections are made on the phone.",
-    "days_gap_day": 'This day has gaps: totals are "at least".',
-    "days_gap_trip": 'There is a gap in the recording: the distance and the time are "at least". The export is cut at the gap.',
-    "days_merged": "{n} trips of the same activity shown as one",
-    // V-U1: calendar of the Days tab
-    "cal_view_list": "List",
-    "cal_view_calendar": "Calendar",
-    "cal_prev_month": "Previous month",
-    "cal_next_month": "Next month",
-    "cal_grid": "Calendar of {month}, one dot per activity and day",
-    "cal_no_trip": "no trip",
-    "cal_not_recorded": "nothing recorded",
-    "cal_outside": "outside the recorded period",
-    "cal_size_1": "under 15 min",
-    "cal_size_2": "15 min to 1 h",
-    "cal_size_3": "1 to 3 h",
-    "cal_size_4": "over 3 h",
-    "cal_legend_size": "Dot size is the time spent:",
-    "cal_legend_ring": "A hollow ring is a recorded day without a trip. A day without a mark has nothing recorded.",
-    "cal_open_timeline": "Open the timeline",
-    "cal_card_hint": "Click the day again to open its timeline.",
-    "days_day_empty": "Nothing recorded this day.",
-    "days_back": "Days",
-    "days_prev": "Previous day",
-    "days_next": "Next day",
-    "days_show_on_map": "Show on map",
-    "days_export_gpx": "Export GPX",
-    "days_export_range": "Export GPX of the shown range",
-    "mode_walk": "Walk",
-    "mode_run": "Run",
-    "mode_bike": "Bike",
-    "mode_vehicle": "Vehicle",
-    "mode_car": "Car",
-    "mode_train": "Train",
-    "mode_bus": "Bus",
-    "mode_tram": "Tram",
-    "mode_other_vehicle": "Other vehicle",
-    "mode_other": "Other",
-    "gap_reason_location_off": "location was switched off",
-    "gap_reason_permission_missing": "location permission was missing",
-    "gap_reason_recording_off": "recording was off",
-    "gap_reason_process_restarted": "the app was restarted",
-    "gap_reason_alarm_late": "the phone was asleep",
-    "gap_reason_service_overdue": "the phone was asleep",
-    "gap_reason_timer_late": "the phone was asleep",
-    "gap_reason_no_fix": "no position found",
-    "gap_reason_no_gps_fix": "there was no GPS signal",
-    "gap_reason_unknown": "reason unknown",
-    "stats_title": "Stats",
-    "stats_no_phone": "Select a paired phone (Murena live) to see its statistics.",
-    "stats_empty": "Nothing to show yet.",
-    "stats_week": "Week",
-    "stats_month": "Month",
-    "stats_all": "All",
-    "stats_last_days": "Last {n} days",
-    "stats_note_gap_one": '{n} day had gaps, so totals are "at least".',
-    "stats_note_gap_many": '{n} days had gaps, so totals are "at least".',
-    "stats_note_guess_one": "{n} trip is guessed.",
-    "stats_note_guess_many": "{n} trips are guessed.",
-    "stats_trips": "Trips {n}",
-    "stats_mean": "Mean speed {v} km/h",
-    "stats_typical": "Typical {v} km/h",
-    "stats_fast": "Fast {v} km/h",
-    "stats_slow": "Slow {v} km/h",
-    "stats_steps_label": "Steps",
-    "stats_steps": "mean {mean} a day - best {best}",
-    "parking_popup": "Parked at {at} - {dist} from the phone position",
-    "parking_popup_nodist": "Parked at {at}",
-    // V-D7: waiting lines (plain text, shown only for a task longer than 0.4 s) and error lines
-    "busy_opening": "Opening the phone copy... (the first time this can take about 30 seconds)",
-    "busy_opening_n": "Opening the phone copy... {done} of {total} updates read",
-    "busy_drawing": "Drawing the trace ({n} points)...",
-    "busy_days": "Loading the day summaries...",
-    "busy_days_n": "Loading the day summaries... {done} of {total}",
-    "busy_gpx": "Building the GPX file...",
-    "busy_refresh": "Reading your workspace...",
-    "busy_forget": "Forgetting this phone...",
-    "busy_import": "Reading the file...",
-    "busy_pairing": "Pairing: saving the key and opening the phone copy...",
-    "err_drawing": "Could not draw the trace: {error}",
-    "err_days": "Could not load the day summaries ({error}). The trace is not affected; trying again at the next refresh.",
-    "err_gpx": "Could not build the GPX file: {error}",
-    "err_forget": "Could not forget this phone completely: {error}",
-    "err_import": "Could not read the file: {error}",
-    // V-U3: find a moment in the trace panel. Same wording as the phone (hopmap strings.xml find_moment_*, trace_gap_reason*), with {name} placeholders.
-    "find_moment": "Find a moment",
-    "find_moment_button": "Find",
-    "find_moment_hint": "Pick a day and a time inside the period shown: the map goes to the closest recorded point.",
-    "find_moment_empty": "No point recorded in this period",
-    "find_moment_bad_input": "Enter a day and a time.",
-    "find_moment_outside": "That time is outside the period shown. On that day pick between {from} and {to}.",
-    "find_moment_outside_period": "That time is outside the period shown. Pick a moment between {from} and {to}.",
-    "find_moment_exact": "A point was recorded exactly then.",
-    "find_moment_before": "The closest point is {time} before what you asked.",
-    "find_moment_after": "The closest point is {time} after what you asked.",
-    "find_moment_gap": "Nothing was recorded between {from} (point {n1}) and {to} (point {n2}).",
-    "find_moment_other_side": "The other side of the gap: point {n} at {time}",
-    "find_moment_no_day": "No point was recorded on that day.",
-    "find_moment_still": "The phone stayed here from {from} to {to}, so nothing is missing.",
-    "find_moment_activity": "Activity then: {activity}",
-    "find_moment_act_walking": "walking",
-    "find_moment_act_vehicle": "in a vehicle",
-    "find_moment_act_stopped": "still",
-    "find_moment_popup": "Point {n}, {at}",
-    "find_moment_accuracy": "accuracy about {m} m",
-    "trace_gap_reason": "Before this point: {reason}",
-    "trace_gap_reason_process_restarted": "the app had been stopped by the system or by you, then restarted",
-    "trace_gap_reason_alarm_late": "the system delivered the wake-up late (sleep mode, app standby or battery optimisation)",
-    "trace_gap_reason_service_overdue": "the app's own timer did not run in deep sleep, the system wake-up took over",
-    "trace_gap_reason_timer_late": "the phone was in deep sleep and the app's timer ran late",
-    "trace_gap_reason_location_off": "location was switched off",
-    "trace_gap_reason_permission_missing": "the location permission was missing",
-    "trace_gap_reason_recording_off": "recording was switched off",
-    "trace_gap_reason_no_fix": "no usable position could be measured",
-    "trace_gap_reason_no_gps_fix": "there was no GPS signal",
-    "trace_gap_reason_unknown": "reason unknown",
-    "gpx_done": "Downloaded {name}: {tracks} track(s)",
-    "gpx_parts": ", exported in {parts} parts (there is a gap in the recording)",
-    "gpx_local": ". Nothing was sent anywhere.",
-    "gpx_none_day": "No trace points for this day on this computer: nothing to export.",
-    "gpx_none_trip": "No trace points for this trip on this computer: nothing to export.",
-    "gpx_none_range": "No trace points in the shown range: nothing to export."
-  };
-
-  // src/i18n/index.mjs
-  var catalogues = { en: en_default };
-  var current = "en";
-  function pickLocale(requested) {
-    for (const tag of [].concat(requested || [])) {
-      const lang = String(tag).toLowerCase().split("-")[0];
-      if (catalogues[lang]) return lang;
-    }
-    return "en";
-  }
-  function setLocale(lang) {
-    current = catalogues[lang] ? lang : "en";
-    return current;
-  }
-  function t(key, params) {
-    const msg = (catalogues[current] && catalogues[current][key]) ?? en_default[key] ?? key;
-    return String(msg).replace(/\{(\w+)\}/g, (m, name) => params && name in params ? String(params[name]) : m);
   }
 
   // src/activity-style.mjs
@@ -1458,8 +1502,8 @@
     if (!acts.length) return null;
     return h("span", { class: "day-acts" }, acts.map((a) => h("span", { class: "day-act" }, h("i", { class: "act-chip", style: "background:var(--act-" + a.id + ")", "aria-hidden": "true" }), a.title + (a.s > 0 ? " " + fmtSecs(a.s) : ""))));
   }
-  function plainLine(text) {
-    return h("p", { class: "days-plain", role: "status" }, text);
+  function plainLine(text2) {
+    return h("p", { class: "days-plain", role: "status" }, text2);
   }
   function rowButton(cls, kids, onclick, expanded) {
     return h("button", { class: "day-row " + cls, type: "button", onclick, "aria-expanded": expanded == null ? null : String(expanded) }, kids);
@@ -1897,9 +1941,9 @@
     gaps.forEach((g) => {
       const a = pts[g.i - 1], b = pts[g.i];
       const ll = [[a.lat, a.lon], [b.lat, b.lon]];
-      const text = gapLabel(g, a, b);
+      const text2 = gapLabel(g, a, b);
       L2.polyline(ll, { color: "#6b7280", weight: 2, opacity: 0.6, dashArray: "10 8", interactive: false }).addTo(layer);
-      L2.polyline(ll, { color: "#6b7280", weight: 14, opacity: 0 }).bindTooltip(text, { sticky: true }).addTo(layer);
+      L2.polyline(ll, { color: "#6b7280", weight: 14, opacity: 0 }).bindTooltip(text2, { sticky: true }).addTo(layer);
     });
     stills.forEach((s) => {
       const label = stillLabel(s, o.fmtTime);
@@ -2029,6 +2073,111 @@
     }
   }
 
+  // src/device-name.mjs
+  var text = (x) => typeof x === "string" ? x.trim() : "";
+  function modelName(device) {
+    if (!device || typeof device !== "object") return "";
+    const man = text(device.manufacturer), mod = text(device.model);
+    return (man && mod && mod.toLowerCase().startsWith(man.toLowerCase()) ? mod : [man, mod].filter(Boolean).join(" ")).trim();
+  }
+  function nameFrom({ env, status } = {}) {
+    return modelName(env && env.device) || modelName(status && status.device) || text(status && status.deviceName) || "";
+  }
+  var idOf = (dir) => String(dir || "").split("/").filter(Boolean).pop() || String(dir || "");
+  function displayName(dir, sources, remembered) {
+    return nameFrom(sources) || text(remembered && remembered[dir]) || idOf(dir);
+  }
+  function remember(remembered, dir, sources) {
+    const n = nameFrom(sources);
+    if (!n || remembered && remembered[dir] === n) return remembered || {};
+    return { ...remembered || {}, [dir]: n };
+  }
+
+  // src/parking-flags.mjs
+  var SAME_PARKING_MS = 60 * 6e4;
+  var MAX_TRACE_GAP_MS = 15 * 6e4;
+  var isNum3 = (x) => typeof x === "number" && Number.isFinite(x);
+  function nearestIdx(pts, ms) {
+    let lo = 0, hi = pts.length - 1;
+    if (hi < 0) return -1;
+    while (lo < hi) {
+      const mid = lo + hi >> 1;
+      if (pts[mid].t < ms) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0 && Math.abs(pts[lo - 1].t - ms) <= Math.abs(pts[lo].t - ms)) lo--;
+    return lo;
+  }
+  function parkingFlags({ record, days, pts, maxGapMs = MAX_TRACE_GAP_MS } = {}) {
+    const out = [];
+    if (record && isNum3(record.at) && isNum3(record.lat) && isNum3(record.lon)) out.push({ at: record.at, lat: record.lat, lon: record.lon, exact: true, manual: !!record.manual });
+    const seen = /* @__PURE__ */ new Set();
+    for (const d of days || []) {
+      const start = d && d.parking && d.parking.start;
+      if (!isNum3(start) || seen.has(start)) continue;
+      seen.add(start);
+      if (record && isNum3(record.at) && Math.abs(record.at - start) <= SAME_PARKING_MS) continue;
+      const i = nearestIdx(pts || [], start);
+      if (i < 0 || Math.abs(pts[i].t - start) > maxGapMs) continue;
+      out.push({ at: start, lat: pts[i].lat, lon: pts[i].lon, exact: false, manual: false });
+    }
+    return out.sort((a, b) => a.at - b.at);
+  }
+  function groupFlags(flags, thresholdM) {
+    const groups = [];
+    for (const f of [...flags || []].sort((a, b) => a.at - b.at)) {
+      const g = thresholdM > 0 ? groups.find((x) => distM(x, f) < thresholdM) : null;
+      if (g) {
+        g.items.push(f);
+        recentre(g);
+      } else groups.push({ lat: f.lat, lon: f.lon, items: [f] });
+    }
+    return groups;
+  }
+  function recentre(g) {
+    const exact = g.items.find((i) => i.exact);
+    const src = exact ? [exact] : g.items;
+    g.lat = src.reduce((s, i) => s + i.lat, 0) / src.length;
+    g.lon = src.reduce((s, i) => s + i.lon, 0) / src.length;
+  }
+  function groupPopupText(group, clock) {
+    const times = group.items.map((i) => clock(i.at));
+    return group.items.length === 1 ? t("parking_popup_nodist", { at: times[0] }) : t("parking_group_popup", { n: group.items.length, times: times.join(", ") });
+  }
+
+  // src/view-prefs.mjs
+  var VIEW_TRACE = "trace";
+  var VIEW_LIVE = "live";
+  var DEFAULT_PARKING_MERGE_M = 30;
+  var PARKING_MERGE_MIN_M = 0;
+  var PARKING_MERGE_MAX_M = 1e3;
+  function parsePrefs(text2) {
+    let o = null;
+    try {
+      o = JSON.parse(text2 || "null");
+    } catch (e) {
+      o = null;
+    }
+    const modes = {};
+    if (o && o.modes && typeof o.modes === "object") {
+      for (const [dir, m] of Object.entries(o.modes)) if (m === VIEW_LIVE || m === VIEW_TRACE) modes[dir] = m;
+    }
+    return { modes, parkingMergeM: clampMerge(o && o.parkingMergeM) };
+  }
+  function clampMerge(x) {
+    const n = typeof x === "string" && x.trim() !== "" ? Number(x) : x;
+    if (!Number.isFinite(n) || n < PARKING_MERGE_MIN_M) return DEFAULT_PARKING_MERGE_M;
+    return Math.min(PARKING_MERGE_MAX_M, Math.round(n));
+  }
+  var modeOf = (prefs, dir) => prefs && prefs.modes && prefs.modes[dir] === VIEW_LIVE ? VIEW_LIVE : VIEW_TRACE;
+  function withMode(prefs, dir, mode) {
+    const modes = { ...prefs && prefs.modes };
+    if (mode === VIEW_LIVE) modes[dir] = VIEW_LIVE;
+    else delete modes[dir];
+    return { ...prefs, modes };
+  }
+  var withParkingMerge = (prefs, m) => ({ ...prefs, parkingMergeM: clampMerge(m) });
+
   // src/busy.mjs
   function nextFrame(win = typeof window !== "undefined" ? window : null) {
     if (win && typeof win.requestAnimationFrame === "function") {
@@ -2057,9 +2206,9 @@
       if (delay <= 0) reveal();
       else task.timer = setTimer(reveal, delay);
       return {
-        progress(text) {
-          if (tasks.get(id) === task && task.label !== text) {
-            task.label = text;
+        progress(text2) {
+          if (tasks.get(id) === task && task.label !== text2) {
+            task.label = text2;
             if (task.shown) refresh();
           }
         },
@@ -2140,8 +2289,8 @@
     return d.getUTCFullYear() + "-" + two4(d.getUTCMonth() + 1) + "-" + two4(d.getUTCDate()) + "T" + two4(d.getUTCHours()) + ":" + two4(d.getUTCMinutes());
   }
   var INPUT_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
-  function fromInputValue(text, offsetAt = localOffsetAt) {
-    const m = INPUT_RE.exec(String(text || ""));
+  function fromInputValue(text2, offsetAt = localOffsetAt) {
+    const m = INPUT_RE.exec(String(text2 || ""));
     if (!m) return null;
     const [y, mo, d, h2, mi, s] = [+m[1], +m[2], +m[3], +m[4], +m[5], +(m[6] || 0)];
     if (mo < 1 || mo > 12 || d < 1 || d > 31 || h2 > 23 || mi > 59 || s > 59) return null;
@@ -2337,9 +2486,47 @@
     return ul;
   }
   function deviceTitle(storePath) {
-    const d = sealedMeta && sealedMeta.device;
-    const model = d && [d.manufacturer, d.model].filter(Boolean).join(" ");
-    return model || (storePath.split("/").pop() || storePath);
+    return phoneName(storePath);
+  }
+  var viewPrefs = { modes: {}, parkingMergeM: 30 };
+  try {
+    viewPrefs = parsePrefs(localStorage.getItem("hopmap.viewPrefs"));
+  } catch (e) {
+  }
+  function savePrefs() {
+    try {
+      localStorage.setItem("hopmap.viewPrefs", JSON.stringify(viewPrefs));
+    } catch (e) {
+    }
+  }
+  var isLive = (dir) => appMode === "murena" && !!dir && modeOf(viewPrefs, dir) === VIEW_LIVE;
+  function updateLiveBtn() {
+    const b = $("liveBtn");
+    if (!b) return;
+    const on = isLive(activeStore);
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", String(on));
+    b.hidden = !(appMode === "murena" && !!activeStore);
+  }
+  var deviceNames = {};
+  try {
+    deviceNames = JSON.parse(localStorage.getItem("hopmap.deviceNames") || "{}") || {};
+  } catch (e) {
+    deviceNames = {};
+  }
+  function rememberName(dir, sources) {
+    const next = remember(deviceNames, dir, sources);
+    if (next === deviceNames) return;
+    deviceNames = next;
+    try {
+      localStorage.setItem("hopmap.deviceNames", JSON.stringify(deviceNames));
+    } catch (e) {
+    }
+    if (scanData) renderDeviceSelect();
+  }
+  function phoneName(dir) {
+    const env = dir === activeStore && sealedMeta ? sealedMeta : deviceInfo.get(dir)?.env;
+    return displayName(dir, { env, status: statusCache.get(dir)?.status }, deviceNames);
   }
   function setDevTitle(t2) {
     const el = $("devTitle");
@@ -2363,11 +2550,15 @@
     const sel = $("deviceSelect");
     if (!sel || !scanData) return;
     const stores = collectStores(scanData.tree);
-    sel.innerHTML = stores.map((s) => `<option value="${escHtml(s)}">${escHtml(s)}${pairingFor(s) ? "  \u2714 paired" : "  (not paired)"}</option>`).join("");
+    sel.innerHTML = stores.map((s) => {
+      const n = phoneName(s);
+      return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n === idOf(s) ? s : n)}${pairingFor(s) ? "  \u2714 paired" : "  (not paired)"}</option>`;
+    }).join("");
     if (activeStore && stores.includes(activeStore)) sel.value = activeStore;
   }
   function selectStore(p) {
     activeStore = p;
+    updateLiveBtn();
     hiddenDevices.delete(p);
     setDevTitle("\u{1F438} " + deviceTitle(p));
     const sel = $("deviceSelect");
@@ -2444,6 +2635,7 @@
   }
   async function showStore(storePath) {
     if (!scanData) return;
+    updateLiveBtn();
     const storeNode = findNode(scanData.tree, storePath);
     if (!storeNode) return;
     const file = findFile(storeNode, SEALED_NAME);
@@ -2492,6 +2684,7 @@
     sealedSets = entry.sets;
     lastNewsMs = newsTimeOf(entry, file);
     deviceInfo.set(storePath, { env: entry.env });
+    rememberName(storePath, { env: entry.env });
     if (changed || !traceLayer) await drawTraceSetsBusy(sealedSets);
     setDevTitle("\u{1F438} " + deviceTitle(storePath));
     setStatus(`Trace ${sealedSets.filtered.length} pt(s) / ${sealedSets.noRaw ? "raw stays on the phone" : "raw " + sealedSets.raw.length + " pt(s)"} \u2014 ${snapshotText(entry, file, !!statusOf(storePath))}`, "ok");
@@ -2502,9 +2695,7 @@
   var deviceInfo = /* @__PURE__ */ new Map();
   var overlays = /* @__PURE__ */ new Map();
   function baseLabel(dir) {
-    const d = deviceInfo.get(dir)?.env?.device;
-    const model = d && [d.manufacturer, d.model].filter(Boolean).join(" ");
-    return model || dir.split("/").pop() || dir;
+    return phoneName(dir);
   }
   function deviceLabel(dir) {
     const b = baseLabel(dir);
@@ -2528,7 +2719,7 @@
     if (notePayloadLook(dir, sets.filtered)) queueMicrotask(redrawLooks);
     if (pts.length) {
       const st = deviceStyle(dir);
-      addHopTrace2(layer, pts, null, st);
+      if (!isLive(dir)) addHopTrace2(layer, pts, null, st);
       const cur = currentPosition(pts, showAllPts);
       const last = cur.point;
       L.marker([last.lat, last.lon], { icon: frogIcon(st), keyboard: false }).bindPopup(currentMarkerHtml(cur, escHtml(deviceLabel(dir)))).addTo(layer);
@@ -2556,6 +2747,7 @@
         const entry = await openSealed(file, pr.passphrase, node);
         if (appMode !== "murena" || dir === activeStore) continue;
         deviceInfo.set(dir, { env: entry.env });
+        rememberName(dir, { env: entry.env });
         if (!overlays.has(dir) || overlays.get(dir).sets !== entry.sets) drawOverlay(dir, entry.sets);
       } catch (e) {
       }
@@ -2616,7 +2808,7 @@
       el.hidden = !lines.length;
       el.textContent = lines.length ? lines[lines.length - 1] : "";
     },
-    onError: (text) => setStatus(text, "err")
+    onError: (text2) => setStatus(text2, "err")
   });
   $("fitBtn").onclick = () => {
     const b = L.latLngBounds([]);
@@ -2746,7 +2938,7 @@
   function padLabel(p) {
     const props = p.f.properties || {};
     const c = pointClass(p);
-    return "#" + p.num + (p.ts ? " " + fmtTs(p.dts || p.ts) : "") + (props.accuracy_m ? ` \xB1${Math.round(props.accuracy_m)} m` : "") + (c.nonGps ? ` (${props.provider}, not GPS)` : "") + (c.coarse ? " (coarse)" : "");
+    return "#" + p.num + (p.ts ? " " + fmtTs(p.dts || p.ts) : "") + (props.accuracy_m ? ` \xB1${Math.round(props.accuracy_m)} m` : "") + (c.nonGps ? ` (${props.provider}, not GPS)` : "") + (c.coarse ? " (coarse)" : "") + (pointSourceText(p) ? " - " + pointSourceText(p) : "");
   }
   function addHopTrace2(layer, pts, onPadClick, style = DEVICE_STYLES[0], byMotion = false) {
     return addHopTrace(L, map, layer, drawnPoints(pts, showAllPts), {
@@ -2761,7 +2953,8 @@
     const p = cur.point;
     const acc = p.f.properties?.accuracy_m;
     const ni = cur.newerIgnored;
-    return `<b>${title}</b> #${p.num}<br>${seenHtml(p)}` + (acc ? `<br>accuracy \xB1${Math.round(acc)} m` : "") + (ni ? `<br><i>A newer, less precise fix (#${ni.num}, ${fmtTs(ni.dts || ni.ts)}${ni.f.properties?.accuracy_m ? `, \xB1${Math.round(ni.f.properties.accuracy_m)} m` : ""}) is not shown.</i>` : "");
+    const src = pointSourceText(p);
+    return `<b>${title}</b> #${p.num}<br>${seenHtml(p)}` + (acc ? `<br>accuracy \xB1${Math.round(acc)} m` : "") + (src ? `<br>source: ${escHtml(src)}` : "") + (ni ? `<br><i>A newer, less precise fix (#${ni.num}, ${fmtTs(ni.dts || ni.ts)}${ni.f.properties?.accuracy_m ? `, \xB1${Math.round(ni.f.properties.accuracy_m)} m` : ""}) is not shown.</i>` : "");
   }
   function updateEmptyState() {
     const el = $("emptyState");
@@ -3160,7 +3353,8 @@ ${rBlocks.join(",\n")}
     const isTs = (k, v) => /timestamp|time|date/i.test(k) && typeof v === "string" && !isNaN(Date.parse(v));
     const rows = Object.entries(props).map(([k, v]) => `<tr><td>${escHtml(k)}</td><td>${isTs(k, v) ? escHtml(fmtTs(v)) : escHtml(typeof v === "object" ? JSON.stringify(v) : String(v))}</td></tr>`);
     if (!rows.length) rows.push('<tr><td colspan="2" class="hint">(no properties)</td></tr>');
-    if (p.num) rows.unshift(`<tr><td>number</td><td>#${p.num} (by time, 1-based)</td></tr>`);
+    if (pointSourceText(p)) rows.unshift(`<tr><td>source</td><td>${escHtml(pointSourceText(p))}</td></tr>`);
+    if (p.num) rows.unshift(`<tr><td>number</td><td>#${p.num} (${props.row === p.num ? "row stored by the phone" : "by time, 1-based"})</td></tr>`);
     const pts = currentStepPts();
     let phaseLine = "";
     const mv = props.movement;
@@ -3420,6 +3614,7 @@ ${rBlocks.join(",\n")}
     }
     clearTrace();
     lastSets = allSets;
+    queueMicrotask(syncParking);
     noRawOnPhone = !!allSets.noRaw;
     updateRawButton();
     showFolders();
@@ -3456,7 +3651,8 @@ ${rBlocks.join(",\n")}
       if (appMode === "murena" && activeStore && notePayloadLook(activeStore, sealedSets ? sealedSets.filtered : [])) queueMicrotask(redrawLooks);
       const st = appMode === "murena" && activeStore ? deviceStyle(activeStore) : DEVICE_STYLES[0];
       mainDrawnStyle = st;
-      addHopTrace2(filteredLayer, filteredPts, (p) => userStepTo(filteredPtsArr.indexOf(p)), st, colorByMotion);
+      const live = isLive(activeStore);
+      if (!live) addHopTrace2(filteredLayer, filteredPts, (p) => userStepTo(filteredPtsArr.indexOf(p)), st, colorByMotion);
       const cur = currentPosition(filteredPts, showAllPts);
       const last = cur.point;
       const acc = last.f.properties?.accuracy_m;
@@ -3464,7 +3660,7 @@ ${rBlocks.join(",\n")}
       marker.bindPopup(currentMarkerHtml(cur, "Current position"));
       currentFrog = marker;
       if (acc) L.circle([last.lat, last.lon], { radius: acc, color: st.arc, opacity: 0.35, fillOpacity: 0.06 }).addTo(filteredLayer);
-      if (followPosition) {
+      if (followPosition || live) {
         const zoom = Math.max(map.getZoom(), 14);
         map.setView([last.lat, last.lon], zoom);
       } else {
@@ -3529,10 +3725,10 @@ ${rBlocks.join(",\n")}
   }
   async function importBackup(file) {
     await busy.run(t("busy_import"), async () => {
-      const text = await file.text();
+      const text2 = await file.text();
       let j;
       try {
-        j = JSON.parse(text);
+        j = JSON.parse(text2);
       } catch (e) {
         setStatus("Backup import failed: not valid JSON (" + e.message + ")", "err");
         return;
@@ -3603,6 +3799,7 @@ ${rBlocks.join(",\n")}
       clearTrace();
       clearOverlays();
       appMode = mode;
+      updateLiveBtn();
       syncParking();
       daysView?.render();
       statsView?.render();
@@ -4221,7 +4418,17 @@ ${rBlocks.join(",\n")}
     if (sealedSets && appMode === "murena") drawTraceSets(sealedSets);
   };
   $("modeFiltered").onclick = () => setViewMode("filtered");
-  $("modeRaw").onclick = () => setViewMode("raw");
+  $("modeRaw").onclick = () => {
+    if (isLive(activeStore) && rawNavPts.length) {
+      viewPrefs = withMode(viewPrefs, activeStore, VIEW_TRACE);
+      savePrefs();
+      updateLiveBtn();
+      followPosition = false;
+      if (lastSets) drawTraceSets(lastSets);
+      redrawOverlays();
+    }
+    setViewMode("raw");
+  };
   $("deviceSelect").onchange = (e) => {
     if (e.target.value) selectStore(e.target.value);
   };
@@ -4505,10 +4712,10 @@ ${rBlocks.join(",\n")}
     }
     noteServerClock(pr, r);
     if (pairing !== pr || !r.ok) return;
-    const text = await r.text();
+    const text2 = await r.text();
     let resp;
     try {
-      resp = JSON.parse(text);
+      resp = JSON.parse(text2);
     } catch (e) {
       throw new Error(t("pair.err.unreadable"));
     }
@@ -4637,6 +4844,24 @@ ${rBlocks.join(",\n")}
     $("showAllPtsToggle").setAttribute("aria-pressed", String(showAllPts));
     redrawInPlace();
   };
+  $("liveBtn").onclick = () => {
+    if (!activeStore || appMode !== "murena") return;
+    viewPrefs = withMode(viewPrefs, activeStore, isLive(activeStore) ? VIEW_TRACE : VIEW_LIVE);
+    savePrefs();
+    updateLiveBtn();
+    syncParking();
+    if (isLive(activeStore) && viewMode !== "filtered") setViewMode("filtered");
+    followPosition = false;
+    if (lastSets) drawTraceSets(lastSets);
+    redrawOverlays();
+  };
+  $("parkMergeM").onchange = () => {
+    viewPrefs = withParkingMerge(viewPrefs, $("parkMergeM").value);
+    $("parkMergeM").value = viewPrefs.parkingMergeM;
+    savePrefs();
+    syncParking();
+  };
+  $("parkMergeM").value = viewPrefs.parkingMergeM;
   $("motionColorToggle").onclick = () => {
     colorByMotion = !colorByMotion;
     $("motionColorToggle").classList.toggle("on", colorByMotion);
@@ -4769,7 +4994,7 @@ ${rBlocks.join(",\n")}
       el.classList.toggle("not-current", notCurrent);
       let badge = el.querySelector(".frog-badge");
       if (ev && ev.badge) {
-        const text = t("status_warning", { text: sentence });
+        const text2 = t("status_warning", { text: sentence });
         if (!badge) {
           badge = document.createElement("span");
           badge.className = "frog-badge";
@@ -4777,8 +5002,8 @@ ${rBlocks.join(",\n")}
           badge.textContent = "!";
           el.appendChild(badge);
         }
-        badge.setAttribute("aria-label", text);
-        badge.title = text;
+        badge.setAttribute("aria-label", text2);
+        badge.title = text2;
       } else if (badge) badge.remove();
     }
     const pop = m.getPopup && m.getPopup();
@@ -4833,7 +5058,10 @@ ${rBlocks.join(",\n")}
       if (!r.ok) return;
       const obj = await openWatchFile(new Uint8Array(await r.arrayBuffer()), KIND_STATUS, pr.passphrase, deviceIdOf(dir));
       c.etag = r.headers.get("ETag") || null;
-      if (obj) c.status = pickStatus(c.status, obj);
+      if (obj) {
+        c.status = pickStatus(c.status, obj);
+        rememberName(dir, { status: c.status });
+      }
     } catch (e) {
     }
   }
@@ -4895,7 +5123,9 @@ ${rBlocks.join(",\n")}
       return;
     }
     const status = statusOf(dir);
-    const ev = evaluateStatus(status, { nowMs: Date.now(), lastNewsMs });
+    const seenP = filteredPtsArr.length ? currentPosition(filteredPtsArr, showAllPts).point : null;
+    const lastSeenMs = seenP ? Date.parse(seenP.dts || seenP.ts) || seenP.t || 0 : 0;
+    const ev = evaluateStatus(status, { nowMs: Date.now(), lastNewsMs, lastSeenMs });
     applyCurrentDim(ev);
     const mine = watch.dir === dir;
     const answer = mine ? answerFor(watch.lease, status) : null;
@@ -5071,15 +5301,24 @@ ${rBlocks.join(",\n")}
     }
   }
   function syncParking() {
-    const rec = appMode === "murena" && activeStore && daysState.dir === activeStore ? daysState.parking : null;
     if (parkingMarker) {
       map.removeLayer(parkingMarker);
       parkingMarker = null;
     }
-    if (!rec) return;
-    const icon = L.divIcon({ className: "parking-icon", html: '<span aria-hidden="true">P</span>', iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] });
-    parkingMarker = L.marker([rec.lat, rec.lon], { icon, keyboard: false, alt: "Parking" }).addTo(map);
-    parkingMarker.bindPopup(() => parkingPopup(rec, daysState.phonePos, (ms) => fmtClock(ms)));
+    const here = appMode === "murena" && activeStore && daysState.dir === activeStore;
+    const rec = here ? daysState.parking : null;
+    if (!here || mainHidden()) return;
+    const live = isLive(activeStore);
+    const flags = parkingFlags({ record: rec, days: live ? [] : daysState.map.values(), pts: live ? [] : filteredPtsArr });
+    if (!flags.length) return;
+    parkingMarker = L.layerGroup().addTo(map);
+    for (const g of groupFlags(flags, viewPrefs.parkingMergeM)) {
+      const n = g.items.length;
+      const icon = L.divIcon({ className: "parking-icon", html: '<span aria-hidden="true">P' + (n > 1 ? "<sup>" + n + "</sup>" : "") + "</span>", iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] });
+      const m = L.marker([g.lat, g.lon], { icon, keyboard: false, alt: "Parking" }).addTo(parkingMarker);
+      const only = n === 1 && g.items[0].exact ? rec : null;
+      m.bindPopup(() => escHtml(only ? parkingPopup(only, daysState.phonePos, (ms) => fmtClock(ms)) : groupPopupText(g, (ms) => fmtClock(ms))));
+    }
   }
   function daysModel() {
     const ok = appMode === "murena" && activeStore && daysState.dir === activeStore;
@@ -5096,9 +5335,9 @@ ${rBlocks.join(",\n")}
     const feats = lastSets ? lastSets.filtered : filteredPtsArr.map((p) => p.f);
     return drawnPoints(toPtsLocal(feats), showAllPts);
   }
-  function downloadText(name, text) {
+  function downloadText(name, text2) {
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([text], { type: "application/gpx+xml" }));
+    a.href = URL.createObjectURL(new Blob([text2], { type: "application/gpx+xml" }));
     a.download = name;
     a.click();
     URL.revokeObjectURL(a.href);
