@@ -209,7 +209,7 @@
     "pair.err.sealTimeout": "The phone did not publish the trace for this desktop within {minutes} minutes. On the phone, tap \u201CMatches\u201D when both codes are equal, and check that it is online. Then try again.",
     "pair.err.clockAhead": "This computer's clock is about {minutes} min ahead of the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
     "unpair.autoForgotten": "This phone unpaired this desktop; its data was removed. Pair again with the link button (\u{1F517}).",
-    "unpair.unconfirmed": "The viewer copy of this phone could not be found on the server. If the phone unpaired this desktop, it will be removed here at the next refresh; otherwise check the connection.",
+    "unpair.missingCopy": 'The viewer copy of this phone is missing on the server (the key is kept, the last trace stays on screen). If you unpaired this desktop on a phone with an older app, use Advanced > "Forget this phone"; otherwise the phone will upload a new copy.',
     "pair.err.clockBehind": "This computer's clock is about {minutes} min behind the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
     "pair.countdown": "This code expires in {time}",
     // V-F7: watch request (hopmap docs/WATCH-REQUEST.md, STATUS-REPORT.md section 5). PROPOSAL wording, owner decision q3 pending.
@@ -2092,13 +2092,47 @@
   }
 
   // src/unpair.mjs
-  async function isCertainlyUnpaired({ storeListed, sealedListed, probe }) {
-    if (!storeListed || sealedListed) return false;
+  var UNPAIR_MARKER = "viewer-unpaired.sealed";
+  var UNPAIR_KIND = "hopmap-viewer-unpaired";
+  function isUnpairMarker(env) {
+    if (!env || typeof env !== "object" || env.kind !== UNPAIR_KIND) return false;
+    return env.v === void 0 || Number.isInteger(env.v) && env.v >= 1;
+  }
+  async function checkUnpairMarker({ fetchBytes, open }) {
+    let bytes;
     try {
-      return await probe() === 404;
+      bytes = await fetchBytes();
     } catch (e) {
-      return false;
+      return "retry";
     }
+    let env;
+    try {
+      env = await open(bytes);
+    } catch (e) {
+      return "leftover";
+    }
+    return isUnpairMarker(env) ? "unpaired" : "leftover";
+  }
+  function keysUnder(cache, dir) {
+    const keys = cache instanceof Map ? [...cache.keys()] : Object.keys(cache);
+    const prefix = dir + "/";
+    return keys.filter((k) => k === dir || k.startsWith(prefix));
+  }
+  function dropDeviceCaches(dir, ...caches) {
+    for (const c of caches) {
+      for (const k of keysUnder(c, dir)) {
+        if (c instanceof Map) c.delete(k);
+        else delete c[k];
+      }
+    }
+  }
+  function staleDeltaKeys(cache, dir, baseId, parseName) {
+    const prefix = dir + "/viewer-delta/";
+    return Object.keys(cache).filter((k) => {
+      if (!k.startsWith(prefix)) return false;
+      const id = parseName(k.slice(prefix.length));
+      return !id || baseId == null || id.baseId !== String(baseId);
+    });
   }
 
   // src/api-fetch.mjs
@@ -2483,10 +2517,35 @@
     renderTree(scanData.tree);
     renderDeviceSelect();
     updatePairHint();
+    if (await forgetUnpairedPhones()) return;
     if (appMode !== "murena" || !paired) return;
     if (!activeStore) activeStore = paired.sealedPath ? dirOf(paired.sealedPath) : null;
     if (activeStore) await showStore(activeStore);
     await refreshOverlays();
+  }
+  var markerCache = {};
+  async function forgetUnpairedPhones() {
+    if (!scanData || !pairings.length) return false;
+    for (const pr of [...pairings]) {
+      const dir = dirOf(pr.sealedPath);
+      const node = findNode(scanData.tree, dir);
+      const marker = node && findFile(node, UNPAIR_MARKER);
+      if (!marker) continue;
+      const c = markerCache[marker.path];
+      let verdict = c && c.mtime === marker.mtime && c.passphrase === pr.passphrase ? c.verdict : null;
+      if (!verdict) {
+        verdict = await checkUnpairMarker({
+          fetchBytes: () => fetchFile(marker.path),
+          open: (bytes) => unsealKeystore(bytes, pr.passphrase)
+        });
+        if (verdict !== "retry") markerCache[marker.path] = { mtime: marker.mtime, passphrase: pr.passphrase, verdict };
+      }
+      if (verdict === "unpaired") {
+        await forgetPhone(dir, t("unpair.autoForgotten"));
+        return true;
+      }
+    }
+    return false;
   }
   function makeActionable(el) {
     el.tabIndex = 0;
@@ -2654,6 +2713,7 @@
         entry = { mtime: file.mtime, passphrase, env, baseSets: traceSets(env), sets: null, deltaSig: null, deltas: [] };
         entry.sets = entry.baseSets;
         sealedCache[file.path] = entry;
+        for (const k of staleDeltaKeys(deltaCache, dirOf(file.path), env.baseId, parseDeltaName)) delete deltaCache[k];
       } catch (e) {
         if (!/HTTP/.test(e.message)) sealedCache[file.path] = { mtime: file.mtime, passphrase, error: e };
         throw e;
@@ -2714,16 +2774,7 @@
       return;
     }
     if (!file) {
-      const certain = await isCertainlyUnpaired({
-        storeListed: true,
-        sealedListed: false,
-        probe: async () => (await apiFetch("/api/webdav/file?path=" + encodeURIComponent(storePath + "/" + SEALED_NAME))).status
-      });
-      if (certain) {
-        await forgetPhone(storePath, t("unpair.autoForgotten"));
-        return;
-      }
-      setStatus(t("unpair.unconfirmed"), "err");
+      setStatus(t("unpair.missingCopy"), "err");
       return;
     }
     let entry;
@@ -4880,6 +4931,7 @@ ${rBlocks.join(",\n")}
   $("pairModalClose").onclick = () => closePairModal(false);
   $("davDisconnectBtn").onclick = async () => {
     stopPairing();
+    if (watch.lease.active) await watchStopNow("stopped");
     await apiFetch("/api/webdav/logout").catch(() => {
     });
     davConnected = false;
@@ -4976,12 +5028,13 @@ ${rBlocks.join(",\n")}
     await busy.run(t("busy_forget"), () => forgetPhoneNow(dir, doneMessage), { errorText: (e) => t("err_forget", { error: e.message }), swallow: true });
   }
   async function forgetPhoneNow(dir, doneMessage) {
+    if (watch.dir === dir && watch.lease.active) await watchStopNow("stopped");
     pairings = pairings.filter((x) => dirOf(x.sealedPath) !== dir);
     removeOverlay(dir);
     hiddenDevices.delete(dir);
     deviceInfo.delete(dir);
     if (paired && dirOf(paired.sealedPath) === dir) paired = pairings[pairings.length - 1] || null;
-    for (const k of Object.keys(sealedCache)) if (dirOf(k) === dir) delete sealedCache[k];
+    dropDeviceCaches(dir, sealedCache, deltaCache, daysCache, parkingCache, statusCache, markerCache);
     if (window.electronSecret) {
       if (pairings.length) await savePairings();
       else await window.electronSecret.clear().catch(() => {
@@ -5002,6 +5055,7 @@ ${rBlocks.join(",\n")}
   };
   $("forgetSecretBtn").onclick = async () => {
     stopPairing();
+    if (watch.lease.active) await watchStopNow("stopped");
     if (window.electronSecret) await window.electronSecret.clear().catch(() => {
     });
     if (window.electronWebdav) await window.electronWebdav.clear().catch(() => {
@@ -5019,7 +5073,9 @@ ${rBlocks.join(",\n")}
     sealedMeta = null;
     activeStore = null;
     clearDays();
-    for (const k of Object.keys(sealedCache)) delete sealedCache[k];
+    for (const c of [sealedCache, deltaCache, daysCache, parkingCache, markerCache]) for (const k of Object.keys(c)) delete c[k];
+    statusCache.clear();
+    removeWatchMarker();
     if (appMode === "murena") clearTrace();
     $("davDisconnectBtn").hidden = true;
     updateForgetBtn();

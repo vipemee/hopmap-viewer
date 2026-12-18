@@ -19,11 +19,11 @@ import { sortByTime, numberPoints, pointSourceText, pointClass, drawnPoints, cur
 import { dayFilesFor, parkingFileFor, readMonth, syncMonthReads, mergeDays, readParking, parkingPopup, todayIn } from './days.mjs';
 import { buildGpx, dayTracks, tripTrack, rangeTrack, pointsBetween, tripFileName, dayFileName, rangeFileName } from './gpx.mjs';
 import { createDaysView, createStatsView } from './days-view.mjs';
-import { deltaFilesFor, deltaFeatures, combineSets, freshnessWarning, NO_RAW_MESSAGE } from './trace-merge.mjs';
+import { deltaFilesFor, deltaFeatures, combineSets, freshnessWarning, NO_RAW_MESSAGE, parseDeltaName } from './trace-merge.mjs';
 import { addHopTrace as addHopTraceR } from './trace-render.mjs';
 import { accuracyByCategory } from './phase-accuracy.mjs';
 import { t, setLocale, pickLocale } from './i18n/index.mjs';
-import { isCertainlyUnpaired } from './unpair.mjs';
+import { UNPAIR_MARKER, checkUnpairMarker, dropDeviceCaches, staleDeltaKeys } from './unpair.mjs';
 import { makeApiFetch } from './api-fetch.mjs';
 import { displayName, remember, idOf } from './device-name.mjs';
 import { parkingFlags, groupFlags, groupPopupText } from './parking-flags.mjs';
@@ -118,11 +118,40 @@ async function refreshScan() {
   renderTree(scanData.tree);
   renderDeviceSelect();
   updatePairHint();
+  // 3A / CR-X1: a phone that unpaired this desktop left a marker sealed with its P (forgetPhone refreshes again).
+  if (await forgetUnpairedPhones()) return;
   // Only in murena live mode: in import mode the displayed trace stays the imported one.
   if (appMode !== 'murena' || !paired) return;
   if (!activeStore) activeStore = paired.sealedPath ? dirOf(paired.sealedPath) : null;
   if (activeStore) await showStore(activeStore);
   await refreshOverlays();
+}
+
+/* ---------- unpair marker (hopmap UPLOAD-LAYOUT 5.1, owner decision 3A; src/unpair.mjs) ---------- */
+const markerCache = {}; // viewer-unpaired.sealed path -> { mtime, passphrase, verdict: 'unpaired' | 'leftover' }
+
+/** Forgets every paired phone whose folder holds a viewer-unpaired.sealed that opens with its P (rule 1).
+ *  A marker that does not open is a leftover of an earlier pairing (rule 2); an unreadable one is retried (rule 5).
+ *  Returns true when a phone was forgotten (forgetPhone has refreshed the view already). */
+async function forgetUnpairedPhones() {
+  if (!scanData || !pairings.length) return false;
+  for (const pr of [...pairings]) {
+    const dir = dirOf(pr.sealedPath);
+    const node = findNode(scanData.tree, dir);
+    const marker = node && findFile(node, UNPAIR_MARKER);
+    if (!marker) continue;
+    const c = markerCache[marker.path];
+    let verdict = c && c.mtime === marker.mtime && c.passphrase === pr.passphrase ? c.verdict : null;
+    if (!verdict) {
+      verdict = await checkUnpairMarker({
+        fetchBytes: () => fetchFile(marker.path),
+        open: (bytes) => unsealKeystore(bytes, pr.passphrase),
+      });
+      if (verdict !== 'retry') markerCache[marker.path] = { mtime: marker.mtime, passphrase: pr.passphrase, verdict };
+    }
+    if (verdict === 'unpaired') { await forgetPhone(dir, t('unpair.autoForgotten')); return true; }
+  }
+  return false;
 }
 
 /** Makes a clickable non-button element reachable by keyboard (Tab, Enter / Space) and announced as a button. */
@@ -303,6 +332,8 @@ async function openSealed(file, passphrase, storeNode, onProgress) {
       entry = { mtime: file.mtime, passphrase, env, baseSets: traceSets(env), sets: null, deltaSig: null, deltas: [] };
       entry.sets = entry.baseSets;
       sealedCache[file.path] = entry;
+      // A new base (also the empty base of "Delete all my trace", UPLOAD-LAYOUT 5.1 rule 4): deltas of other bases go.
+      for (const k of staleDeltaKeys(deltaCache, dirOf(file.path), env.baseId, parseDeltaName)) delete deltaCache[k];
     } catch (e) {
       // Don't re-run PBKDF2 on the same file until it changes (network errors are retried).
       if (!/HTTP/.test(e.message)) sealedCache[file.path] = { mtime: file.mtime, passphrase, error: e };
@@ -357,14 +388,10 @@ async function showStore(storePath) {
     return;
   }
   if (!file) {
-    // The phone deletes keystore.sealed.viewer when it unpairs. Forget it here only if that is certain
-    // (folder listed, file not listed, and a direct request answers 404); otherwise say so and retry later.
-    const certain = await isCertainlyUnpaired({
-      storeListed: true, sealedListed: false,
-      probe: async () => (await apiFetch('/api/webdav/file?path=' + encodeURIComponent(storePath + '/' + SEALED_NAME))).status,
-    });
-    if (certain) { await forgetPhone(storePath, t('unpair.autoForgotten')); return; }
-    setStatus(t('unpair.unconfirmed'), 'err');
+    // UPLOAD-LAYOUT 5.1 rule 3: a missing base is NOT an unpair (an unpair leaves viewer-unpaired.sealed, handled in
+    // refreshScan). Keep P and the last trace on screen; old phones (up to 0.1.0-beta36) unpair without a marker, so
+    // the message points to the manual "Forget this phone".
+    setStatus(t('unpair.missingCopy'), 'err');
     return;
   }
   let entry;
@@ -2677,6 +2704,7 @@ $('pairModalClose').onclick = () => closePairModal(false);
  * again shows the trace without re-pairing. "Forget saved account" removes both. */
 $('davDisconnectBtn').onclick = async () => {
   stopPairing();
+  if (watch.lease.active) await watchStopNow('stopped'); // CR-B5: while still logged in, or the phone keeps the lease
   await apiFetch('/api/webdav/logout').catch(() => {});
   davConnected = false;
   lastDavCreds = null;
@@ -2774,10 +2802,13 @@ async function forgetPhone(dir, doneMessage) {
   await busy.run(t('busy_forget'), () => forgetPhoneNow(dir, doneMessage), { errorText: (e) => t('err_forget', { error: e.message }), swallow: true });
 }
 async function forgetPhoneNow(dir, doneMessage) {
+  if (watch.dir === dir && watch.lease.active) await watchStopNow('stopped'); // end an open position request first
   pairings = pairings.filter((x) => dirOf(x.sealedPath) !== dir);
   removeOverlay(dir); hiddenDevices.delete(dir); deviceInfo.delete(dir);
   if (paired && dirOf(paired.sealedPath) === dir) paired = pairings[pairings.length - 1] || null;
-  for (const k of Object.keys(sealedCache)) if (dirOf(k) === dir) delete sealedCache[k];
+  // CR-B4 / UPLOAD-LAYOUT 5.1 rule 1: every decrypted or cached thing of this phone goes (base, every delta of
+  // any baseId, days, parking, status, marker verdicts), so nothing is reused after a re-pair.
+  dropDeviceCaches(dir, sealedCache, deltaCache, daysCache, parkingCache, statusCache, markerCache);
   if (window.electronSecret) { if (pairings.length) await savePairings(); else await window.electronSecret.clear().catch(() => {}); }
   clearTrace(); sealedSets = null; sealedMeta = null; clearDays();
   activeStore = paired ? dirOf(paired.sealedPath) : null;
@@ -2792,6 +2823,7 @@ $('forgetDeviceBtn').onclick = () => { if (activeStore) return forgetPhone(activ
  * out and clears the map. */
 $('forgetSecretBtn').onclick = async () => {
   stopPairing();
+  if (watch.lease.active) await watchStopNow('stopped'); // CR-B5: while still logged in, or the phone keeps the lease
   if (window.electronSecret) await window.electronSecret.clear().catch(() => {});
   if (window.electronWebdav) await window.electronWebdav.clear().catch(() => {});
   await apiFetch('/api/webdav/logout').catch(() => {});
@@ -2804,7 +2836,10 @@ $('forgetSecretBtn').onclick = async () => {
   sealedMeta = null;
   activeStore = null;
   clearDays();
-  for (const k of Object.keys(sealedCache)) delete sealedCache[k];
+  // CR-B4: every cache of decrypted data goes, not only the sealed copies.
+  for (const c of [sealedCache, deltaCache, daysCache, parkingCache, markerCache]) for (const k of Object.keys(c)) delete c[k];
+  statusCache.clear();
+  removeWatchMarker();
   if (appMode === 'murena') clearTrace();
   $('davDisconnectBtn').hidden = true;
   updateForgetBtn();

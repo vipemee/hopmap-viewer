@@ -709,13 +709,28 @@ async function run() {
   await waitFor(`/no longer opens/.test(document.getElementById('davStatus').textContent)`, 'wrong-key message');
   ok('unhappy path: key no longer opens the file → clear message');
 
-  // Phone unpaired this desktop: the viewer copy is deleted.
+  // UPLOAD-LAYOUT 5.1 rule 3: a missing viewer copy is NOT an unpair (delete-all keeps the pairing): key kept.
   files.delete('HopMap/solo/mydevice/keystore.sealed.viewer');
+  await js(`document.getElementById('refreshBtn').click()`);
+  await waitFor(`/copy of this phone is missing/.test(document.getElementById('davStatus').textContent)`, 'missing-copy message');
+  if (!fs.existsSync(path.join(tmp, 'account.sealed'))) throw new Error('key dropped on a missing copy');
+  ok('missing viewer copy → "copy is missing", the key is kept (no auto-forget on a 404)');
+
+  // Rule 2: a marker left by an earlier pairing (sealed with another P) is ignored.
+  putFile('HopMap/solo/mydevice/viewer-unpaired.sealed', await seal(JSON.stringify({ v: 1, kind: 'hopmap-viewer-unpaired', unpairedAt: new Date().toISOString() }), 'an-earlier-pairing-key'));
+  await js(`document.getElementById('refreshBtn').click()`);
+  await waitFor(`/copy of this phone is missing/.test(document.getElementById('davStatus').textContent)`, 'leftover marker ignored');
+  await new Promise((r) => setTimeout(r, 1500));
+  if (!fs.existsSync(path.join(tmp, 'account.sealed'))) throw new Error('key dropped on a leftover marker');
+  ok('unpair marker of an earlier pairing → ignored, key kept');
+
+  // Rule 1: the phone unpaired this desktop: viewer-unpaired.sealed sealed with the current P.
+  putFile('HopMap/solo/mydevice/viewer-unpaired.sealed', await seal(JSON.stringify({ v: 1, kind: 'hopmap-viewer-unpaired', unpairedAt: new Date(Date.now() + 1000).toISOString() }), passphrase));
   await js(`document.getElementById('refreshBtn').click()`);
   await waitFor(`/its data was removed/.test(document.getElementById('davStatus').textContent)`, 'unpaired message');
   await waitFor(`!document.getElementById('pairHint').hidden`, 'pairing offered again');
   if (fs.existsSync(path.join(tmp, 'account.sealed'))) throw new Error('key left after the phone unpaired');
-  ok('unhappy path: viewer copy deleted → viewer forgets that phone by itself and offers pairing');
+  ok('unpair marker sealed with the current key → viewer forgets that phone by itself and offers pairing');
 
   // Forget saved account → keychain files removed, warning back.
   await js(`document.getElementById('forgetSecretBtn').click()`);
