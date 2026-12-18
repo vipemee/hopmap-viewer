@@ -16,7 +16,7 @@ import { resolveStyles, wishOf, joinedOf } from './style-assign.mjs';
 import * as Pair from './pairing.mjs';
 import { lastFixIso } from './last-fix.mjs';
 import { sortByTime, numberPoints, pointSourceText, pointClass, drawnPoints, currentPosition, isDefinitive } from './trace-display.mjs';
-import { dayFilesFor, parkingFileFor, readMonth, keepNewer, mergeDays, readParking, parkingPopup, todayIn } from './days.mjs';
+import { dayFilesFor, parkingFileFor, readMonth, syncMonthReads, mergeDays, readParking, parkingPopup, todayIn } from './days.mjs';
 import { buildGpx, dayTracks, tripTrack, rangeTrack, pointsBetween, tripFileName, dayFileName, rangeFileName } from './gpx.mjs';
 import { createDaysView, createStatsView } from './days-view.mjs';
 import { deltaFilesFor, deltaFeatures, combineSets, freshnessWarning, NO_RAW_MESSAGE } from './trace-merge.mjs';
@@ -3056,21 +3056,14 @@ async function loadDaysFiles(storePath, storeNode, passphrase, task) {
   {
     daysState.phonePos = latestPosition(sealedSets && sealedSets.filtered);
     const files = dayFilesFor(storeNode);
-    const live = new Set(files.map((f) => f.path));
-    for (const k of [...daysState.reads.keys()]) if (!live.has(k)) { daysState.reads.delete(k); delete daysCache[k]; } // a purged month
     let fileNo = 0;
-    for (const f of files) {
-      const c = daysCache[f.path];
-      if (c && c.mtime === f.mtime && c.passphrase === passphrase) continue;
-      task.progress(t('busy_days_n', { done: ++fileNo, total: files.length }));
-      try {
-        const read = readMonth(await unsealKeystore(await fetchFile(f.path), passphrase));
-        daysCache[f.path] = { mtime: f.mtime, passphrase, read };
-        if (read) daysState.reads.set(f.path, keepNewer(daysState.reads.get(f.path), read)); else daysState.reads.delete(f.path);
-      } catch (e) {
-        if (!/HTTP|fetch|network/i.test(e.message)) { daysCache[f.path] = { mtime: f.mtime, passphrase, read: null }; daysState.reads.delete(f.path); }
-      }
-    }
+    // CR-B1: a cached month is put back into daysState.reads (cleared when the phone changed), not skipped.
+    await syncMonthReads({
+      files, reads: daysState.reads, cache: daysCache, passphrase,
+      load: async (f) => readMonth(await unsealKeystore(await fetchFile(f.path), passphrase)),
+      isFinal: (e) => !/HTTP|fetch|network|abort|timeout/i.test(e.message),
+      onLoad: () => task.progress(t('busy_days_n', { done: ++fileNo, total: files.length })),
+    });
     daysState.noFiles = files.length === 0;
     daysState.map = mergeDays([...daysState.reads.values()]);
     const pf = parkingFileFor(storeNode);

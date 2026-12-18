@@ -70,6 +70,34 @@ export function keepNewer(prev, next) {
   return next.seq >= prev.seq ? next : prev;
 }
 
+/**
+ * Brings the month reads of one phone up to date (CR-B1). `reads` (path -> read) is what the Days and Stats
+ * views use; `cache` (path -> { mtime, passphrase, read }) survives a switch to another phone. A month file still
+ * in the cache with the same mtime and passphrase is NOT downloaded again, but its read is put back into `reads`
+ * (it was cleared when the phone changed). Purged months leave both. `load(file)` downloads + unseals + reads one
+ * month (resolves to a read or null); when it throws, `isFinal(error)` says whether to remember the failure
+ * (format error) or retry at the next refresh (network). `onLoad` is called before each download (progress).
+ */
+export async function syncMonthReads({ files, reads, cache, passphrase, load, isFinal = () => true, onLoad = () => {} }) {
+  const live = new Set(files.map((f) => f.path));
+  for (const k of [...reads.keys()]) if (!live.has(k)) { reads.delete(k); delete cache[k]; } // a purged month
+  for (const f of files) {
+    const c = cache[f.path];
+    if (c && c.mtime === f.mtime && c.passphrase === passphrase) {
+      if (c.read) reads.set(f.path, keepNewer(reads.get(f.path), c.read)); else reads.delete(f.path);
+      continue;
+    }
+    onLoad(f);
+    try {
+      const read = await load(f);
+      cache[f.path] = { mtime: f.mtime, passphrase, read };
+      if (read) reads.set(f.path, keepNewer(reads.get(f.path), read)); else reads.delete(f.path);
+    } catch (e) {
+      if (isFinal(e)) { cache[f.path] = { mtime: f.mtime, passphrase, read: null }; reads.delete(f.path); }
+    }
+  }
+}
+
 /** A day summary is usable: v is 1 and the date reads "YYYY-MM-DD". Empty phone-only days are never shown. */
 export function validDay(d) {
   return !!d && typeof d === 'object' && d.v === 1 && typeof d.date === 'string' && DAY_RE.test(d.date) && d.empty !== true;

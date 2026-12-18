@@ -1014,6 +1014,34 @@
     if (!next) return prev;
     return next.seq >= prev.seq ? next : prev;
   }
+  async function syncMonthReads({ files, reads, cache, passphrase, load, isFinal = () => true, onLoad = () => {
+  } }) {
+    const live = new Set(files.map((f) => f.path));
+    for (const k of [...reads.keys()]) if (!live.has(k)) {
+      reads.delete(k);
+      delete cache[k];
+    }
+    for (const f of files) {
+      const c = cache[f.path];
+      if (c && c.mtime === f.mtime && c.passphrase === passphrase) {
+        if (c.read) reads.set(f.path, keepNewer(reads.get(f.path), c.read));
+        else reads.delete(f.path);
+        continue;
+      }
+      onLoad(f);
+      try {
+        const read = await load(f);
+        cache[f.path] = { mtime: f.mtime, passphrase, read };
+        if (read) reads.set(f.path, keepNewer(reads.get(f.path), read));
+        else reads.delete(f.path);
+      } catch (e) {
+        if (isFinal(e)) {
+          cache[f.path] = { mtime: f.mtime, passphrase, read: null };
+          reads.delete(f.path);
+        }
+      }
+    }
+  }
   function validDay(d) {
     return !!d && typeof d === "object" && d.v === 1 && typeof d.date === "string" && DAY_RE.test(d.date) && d.empty !== true;
   }
@@ -5257,28 +5285,16 @@ ${rBlocks.join(",\n")}
     {
       daysState.phonePos = latestPosition(sealedSets && sealedSets.filtered);
       const files = dayFilesFor(storeNode);
-      const live = new Set(files.map((f) => f.path));
-      for (const k of [...daysState.reads.keys()]) if (!live.has(k)) {
-        daysState.reads.delete(k);
-        delete daysCache[k];
-      }
       let fileNo = 0;
-      for (const f of files) {
-        const c = daysCache[f.path];
-        if (c && c.mtime === f.mtime && c.passphrase === passphrase) continue;
-        task.progress(t("busy_days_n", { done: ++fileNo, total: files.length }));
-        try {
-          const read = readMonth(await unsealKeystore(await fetchFile(f.path), passphrase));
-          daysCache[f.path] = { mtime: f.mtime, passphrase, read };
-          if (read) daysState.reads.set(f.path, keepNewer(daysState.reads.get(f.path), read));
-          else daysState.reads.delete(f.path);
-        } catch (e) {
-          if (!/HTTP|fetch|network/i.test(e.message)) {
-            daysCache[f.path] = { mtime: f.mtime, passphrase, read: null };
-            daysState.reads.delete(f.path);
-          }
-        }
-      }
+      await syncMonthReads({
+        files,
+        reads: daysState.reads,
+        cache: daysCache,
+        passphrase,
+        load: async (f) => readMonth(await unsealKeystore(await fetchFile(f.path), passphrase)),
+        isFinal: (e) => !/HTTP|fetch|network|abort|timeout/i.test(e.message),
+        onLoad: () => task.progress(t("busy_days_n", { done: ++fileNo, total: files.length }))
+      });
       daysState.noFiles = files.length === 0;
       daysState.map = mergeDays([...daysState.reads.values()]);
       const pf = parkingFileFor(storeNode);
