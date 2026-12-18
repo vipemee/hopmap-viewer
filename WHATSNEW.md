@@ -12,6 +12,8 @@ Per-release novelties, by category. Newest first.
 
 ### Improvements
 
+- Lighter refresh (CR-I1): every 30 s the viewer now lists only the folders it reads (the phone folders, `viewer-delta/` and `days/`) instead of the whole `HopMap/` tree; the phone history `hist/` (up to 30 day folders of 288 files), `pos/` and `pairing/` are shown in the folder tree as "not listed". About 30 fewer requests and several MB less XML per refresh with the phone history layout 2
+
 ### New features
 
 ## 0.1.0-beta6 (works with phone app 0.1.0-beta35)

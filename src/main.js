@@ -154,6 +154,13 @@ function treeNode(node, depth) {
   if (node.type === 'dir') {
     label.textContent = '📁 ' + node.name;
     li.className = 'dir';
+    if (node.unlisted) {
+      // CR-I1: a folder the viewer does not read (hist/, pos/, pairing/...) is not listed at each refresh.
+      const meta = document.createElement('span');
+      meta.className = 'meta';
+      meta.textContent = ' (not listed: the viewer does not read it)';
+      label.appendChild(meta);
+    }
     if (isStore(node)) {
       label.title = 'Click to show this device on the map';
       label.onclick = () => selectStore(node.path);

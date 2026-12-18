@@ -2514,6 +2514,12 @@
     if (node.type === "dir") {
       label.textContent = "\u{1F4C1} " + node.name;
       li.className = "dir";
+      if (node.unlisted) {
+        const meta = document.createElement("span");
+        meta.className = "meta";
+        meta.textContent = " (not listed: the viewer does not read it)";
+        label.appendChild(meta);
+      }
       if (isStore(node)) {
         label.title = "Click to show this device on the map";
         label.onclick = () => selectStore(node.path);

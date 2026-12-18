@@ -215,8 +215,14 @@ function parsePropfind(xml) {
   return out;
 }
 
-/** Recursive PROPFIND Depth:1 listing -> folder tree for the UI. Sub-folders are listed in
- *  parallel. File contents are never downloaded here (hist/*.bin are MLS-encrypted anyway). */
+/** CR-I1: the folders whose content the viewer reads, so the only ones listed at each refresh: HopMap/,
+ *  HopMap/solo/, each device folder, and its viewer-delta/ and days/. Any other folder (hist/ with up to
+ *  30 day folders of 288 files, pos/, pairing/, ...) is shown in the tree but not opened ("unlisted"). */
+const SCAN_INTO = [/^HopMap$/, /^HopMap\/solo$/, /^HopMap\/solo\/[^/]+$/, /^HopMap\/solo\/[^/]+\/(viewer-delta|days)$/];
+const scanInto = (rel) => SCAN_INTO.some((re) => re.test(rel));
+
+/** PROPFIND Depth:1 listing -> folder tree for the UI, going down only into the folders the viewer reads
+ *  (scanInto). Sub-folders are listed in parallel. File contents are never downloaded here. */
 async function davScan(base, relDir, auth, depth = 0) {
   if (depth > 6) return { name: relDir.split('/').pop(), path: relDir, type: 'dir', children: [] };
   const url = davJoin(base, relDir);
@@ -234,7 +240,8 @@ async function davScan(base, relDir, auth, depth = 0) {
     if (e.href === selfHref) continue; // the folder itself
     const name = e.href.split('/').pop();
     const rel = (relDir === '.' ? '' : relDir + '/') + name;
-    if (e.collection) subdirs.push(davScan(base, rel, auth, depth + 1));
+    if (e.collection && scanInto(rel)) subdirs.push(davScan(base, rel, auth, depth + 1));
+    else if (e.collection) node.children.push({ name, path: rel, type: 'dir', children: [], unlisted: true });
     else node.children.push({ name, path: rel, type: 'file', size: e.size, mtime: e.mtime ? new Date(e.mtime).toISOString() : '' });
   }
   node.children.push(...(await Promise.all(subdirs)));
@@ -427,4 +434,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createServer, startServer, davPath, PORT: DEFAULT_PORT };
+module.exports = { createServer, startServer, davPath, scanInto, PORT: DEFAULT_PORT };

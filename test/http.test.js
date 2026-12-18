@@ -6,7 +6,7 @@
 'use strict';
 const assert = require('assert');
 const http = require('http');
-const { startServer, davPath } = require('../server.js');
+const { startServer, davPath, scanInto } = require('../server.js');
 
 const TOKEN = 'a1'.repeat(24);
 let PORT = 0;
@@ -29,15 +29,30 @@ const get = (path, headers = null) => request('GET', path, { headers });
 
 /* ---------- fake WebDAV server: records every path it is asked for ---------- */
 const davSeen = [];
+// Folder -> entries ('name/' = folder). A phone with history layout 2 (hist/<day>/...), old pos/, pairing/.
+const DAV_TREE = {
+  'HopMap': ['solo/', 'pairing/'],
+  'HopMap/pairing': ['ab.resp.json'],
+  'HopMap/solo': ['dev1/'],
+  'HopMap/solo/dev1': ['keystore.sealed.viewer', 'status.sealed', 'hist/', 'pos/', 'viewer-delta/', 'days/'],
+  'HopMap/solo/dev1/hist': ['2026-12-16/', '2026-12-17/'],
+  'HopMap/solo/dev1/hist/2026-12-17': ['0000-1.bin', '0005-2.bin'],
+  'HopMap/solo/dev1/pos': ['x.bin'],
+  'HopMap/solo/dev1/viewer-delta': ['1-000000.sealed'],
+  'HopMap/solo/dev1/days': ['2026-12.sealed'],
+};
 let davMode = 'ok'; // 'ok' | 'cut' (answers half a body, then drops the socket)
 const fakeDav = http.createServer((req, res) => {
   davSeen.push(req.method + ' ' + req.url);
   req.resume();
   req.on('end', () => {
     if (req.method === 'PROPFIND') {
-      const self = decodeURIComponent(req.url.split('?')[0]);
+      const self = decodeURIComponent(req.url.split('?')[0]).replace(/\/+$/, '');
+      const rel = self.replace(/^\/remote\.php\/webdav\/?/, '');
+      const resp = (href, dir) => `<d:response><d:href>${href}</d:href><d:propstat><d:prop>${dir ? '<d:resourcetype><d:collection/></d:resourcetype>' : '<d:resourcetype/><d:getcontentlength>10</d:getcontentlength>'}</d:prop></d:propstat></d:response>`;
+      const kids = (DAV_TREE[rel] || []).map((n) => resp(self + '/' + n.replace(/\/$/, ''), n.endsWith('/'))).join('');
       res.writeHead(207, { 'Content-Type': 'application/xml' });
-      res.end(`<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>${self}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response></d:multistatus>`);
+      res.end(`<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">${resp(self, true)}${kids}</d:multistatus>`);
       return;
     }
     if (req.method === 'GET' && davMode === 'cut') {
@@ -133,7 +148,27 @@ function davPathTests() {
     assert.strictEqual((await request('DELETE', '/api/webdav/file?path=' + enc('HopMap/solo/d/keystore.sealed.viewer'))).status, 403, 'DELETE sealed copy refused');
     assert.strictEqual((await request('DELETE', '/api/webdav/file?path=' + enc('Documents/taxes.pdf'))).status, 403, 'DELETE outside HopMap refused');
     assert.strictEqual((await request('PUT', '/api/webdav/file?path=' + enc('Documents/x'), { body: 'x' })).status, 403, 'PUT outside HopMap refused');
-    const outside = davSeen.filter((l) => !/ \/remote\.php\/webdav\/HopMap(\/|$|\?)/.test(l));
+    const seenBefore = davSeen.slice();
+    // CR-I1: the scan goes down only into the folders the viewer reads; hist/, pos/, pairing/ are shown unlisted.
+    davSeen.length = 0;
+    const tree = JSON.parse((await get('/api/webdav/scan?path=HopMap')).body.toString('utf8')).tree;
+    const props = davSeen.filter((l) => l.startsWith('PROPFIND')).map((l) => l.replace(/^PROPFIND \/remote\.php\/webdav\//, '')).sort();
+    assert.deepStrictEqual(props, ['HopMap', 'HopMap/solo', 'HopMap/solo/dev1', 'HopMap/solo/dev1/days', 'HopMap/solo/dev1/viewer-delta'], 'listed folders: ' + props.join(', '));
+    const find = (n, p) => (n.path === p ? n : (n.children || []).map((c) => find(c, p)).find(Boolean));
+    for (const p of ['HopMap/pairing', 'HopMap/solo/dev1/hist', 'HopMap/solo/dev1/pos']) {
+      const n = find(tree, p);
+      assert.ok(n && n.type === 'dir' && n.unlisted && n.children.length === 0, p + ' shown, not listed');
+    }
+    assert.strictEqual(find(tree, 'HopMap/solo/dev1/viewer-delta/1-000000.sealed').type, 'file');
+    assert.strictEqual(find(tree, 'HopMap/solo/dev1/days/2026-12.sealed').type, 'file');
+    assert.strictEqual(find(tree, 'HopMap/solo/dev1/keystore.sealed.viewer').type, 'file');
+    davSeen.length = 0;
+    await get('/api/webdav/scan?path=' + enc('HopMap/solo'));
+    assert.strictEqual(davSeen.filter((l) => l.includes('/hist')).length, 0, 'the pairing scan of HopMap/solo skips hist/ too');
+    assert.ok(scanInto('HopMap/solo/x/days') && !scanInto('HopMap/solo/x/hist') && !scanInto('HopMap/solo/x/hist/2026-12-17') && !scanInto('HopMap/pairing'));
+    console.log('scan: only HopMap, solo, device folders, viewer-delta/ and days/ are listed (hist/, pos/, pairing/ not): OK');
+
+    const outside = [...seenBefore, ...davSeen].filter((l) => !/ \/remote\.php\/webdav\/HopMap(\/|$|\?)/.test(l));
     assert.deepStrictEqual(outside, [], 'the WebDAV server never saw a path outside HopMap/');
     console.log('proxy: reads only under HopMap/, writes only watch.req / pairing responses, the WebDAV server saw nothing else: OK');
 
