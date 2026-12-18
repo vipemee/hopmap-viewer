@@ -137,6 +137,15 @@ function davPathTests() {
     assert.deepStrictEqual(outside, [], 'the WebDAV server never saw a path outside HopMap/');
     console.log('proxy: reads only under HopMap/, writes only watch.req / pairing responses, the WebDAV server saw nothing else: OK');
 
+    // CR-B2: a WebDAV answer cut in the middle must end the request (502), not hang it.
+    davMode = 'cut';
+    const t0 = Date.now();
+    const cut = await get('/api/webdav/file?path=' + enc('HopMap/solo/d/keystore.sealed.viewer'));
+    assert.strictEqual(cut.status, 502, 'cut answer → 502');
+    assert.ok(Date.now() - t0 < 10000, 'cut answer ends quickly');
+    davMode = 'ok';
+    console.log('WebDAV answer cut mid-transfer → 502 at once (no hang): OK');
+
     // Static UI: page + CSP header; a malformed percent-encoding must not crash the server.
     const idx = await get('/', {});
     assert.ok(idx.body.toString('utf8').includes('HopMap Viewer'));

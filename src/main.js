@@ -24,6 +24,7 @@ import { addHopTrace as addHopTraceR } from './trace-render.mjs';
 import { accuracyByCategory } from './phase-accuracy.mjs';
 import { t, setLocale, pickLocale } from './i18n/index.mjs';
 import { isCertainlyUnpaired } from './unpair.mjs';
+import { makeApiFetch } from './api-fetch.mjs';
 import { displayName, remember, idOf } from './device-name.mjs';
 import { parkingFlags, groupFlags, groupPopupText } from './parking-flags.mjs';
 import { parsePrefs, modeOf, withMode, withParkingMerge, VIEW_LIVE, VIEW_TRACE } from './view-prefs.mjs';
@@ -876,10 +877,8 @@ function updateReplayLabel() {
  * (#k=...): a fragment is never sent to the server, so another OS user who reaches the port cannot learn it. */
 const API_TOKEN = window.hopmapApiToken || ((/(?:^#|&)k=([0-9a-f]{16,})/.exec(location.hash || '') || [])[1]) || '';
 
-/** fetch() for the local /api/* proxy: adds the headers the server requires (anti-CSRF / DNS rebinding / other local processes). */
-function apiFetch(url, opts = {}) {
-  return fetch(url, { ...opts, headers: { 'X-HopMap-Client': '1', 'X-HopMap-Token': API_TOKEN, ...(opts.headers || {}) } });
-}
+/** fetch() for the local /api/* proxy: the required headers and a 60 s limit (CR-B2, src/api-fetch.mjs). */
+const apiFetch = makeApiFetch({ fetchImpl: (u, o) => fetch(u, o), token: API_TOKEN });
 
 /** Formats an ISO-8601 UTC timestamp in the browser's local time (handles UTC+1/+2). */
 function fmtTs(ts) {

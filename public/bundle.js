@@ -2101,6 +2101,29 @@
     }
   }
 
+  // src/api-fetch.mjs
+  var API_TIMEOUT_MS = 6e4;
+  function makeApiFetch({ fetchImpl, token, timeoutMs = API_TIMEOUT_MS }) {
+    return async function apiFetch2(url, opts = {}) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), timeoutMs);
+      const outer = opts.signal;
+      if (outer) {
+        if (outer.aborted) ctl.abort();
+        else outer.addEventListener("abort", () => ctl.abort(), { once: true });
+      }
+      try {
+        return await fetchImpl(url, { ...opts, signal: ctl.signal, headers: { "X-HopMap-Client": "1", "X-HopMap-Token": token, ...opts.headers || {} } });
+      } catch (e) {
+        clearTimeout(timer);
+        if (ctl.signal.aborted && !(outer && outer.aborted)) {
+          throw new Error(`HTTP request timed out after ${Math.round(timeoutMs / 1e3)} s (network)`);
+        }
+        throw e;
+      }
+    };
+  }
+
   // src/device-name.mjs
   var text = (x) => typeof x === "string" ? x.trim() : "";
   function modelName(device) {
@@ -3199,9 +3222,7 @@
     $("replayTime").textContent = pts[i].ts ? fmtTs(pts[i].dts || pts[i].ts) : "";
   }
   var API_TOKEN = window.hopmapApiToken || (/(?:^#|&)k=([0-9a-f]{16,})/.exec(location.hash || "") || [])[1] || "";
-  function apiFetch(url, opts = {}) {
-    return fetch(url, { ...opts, headers: { "X-HopMap-Client": "1", "X-HopMap-Token": API_TOKEN, ...opts.headers || {} } });
-  }
+  var apiFetch = makeApiFetch({ fetchImpl: (u, o) => fetch(u, o), token: API_TOKEN });
   function fmtTs(ts) {
     const d = new Date(ts);
     if (isNaN(d)) return "invalid time";

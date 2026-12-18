@@ -132,8 +132,15 @@ function davRequest(method, urlStr, auth, depth, body, contentType, extraHeaders
       timeout: 20000,
     }, (res) => {
       const chunks = [];
+      let complete = false;
       res.on('data', (c) => chunks.push(c));
-      res.on('end', () => resolve({ code: res.statusCode, body: Buffer.concat(chunks), date: res.headers.date || '', etag: res.headers.etag || '' }));
+      res.on('end', () => { complete = true; resolve({ code: res.statusCode, body: Buffer.concat(chunks), date: res.headers.date || '', etag: res.headers.etag || '' }); });
+      // CR-B2: an answer cut in the middle emits 'aborted' / 'close' (no 'end', no 'error' without a listener):
+      // without these the promise never settles and the local request hangs forever.
+      const cut = () => { if (!complete) reject(new Error('WebDAV answer cut off before its end')); };
+      res.on('aborted', cut);
+      res.on('error', (e) => { if (!complete) reject(e); });
+      res.on('close', cut);
     });
     req.on('timeout', () => req.destroy(new Error('WebDAV request timed out')));
     req.on('error', reject);
