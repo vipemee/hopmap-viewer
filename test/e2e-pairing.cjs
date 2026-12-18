@@ -802,4 +802,5 @@ app.whenReady().then(() => run().then(
   () => { console.log('e2e pairing: ALL OK'); app.exit(0); },
   (e) => { console.error('FAIL:', e.message); app.exit(1); },
 ));
-setTimeout(() => { console.error('FAIL: global timeout'); app.exit(1); }, 240000);
+// E2E_TIMEOUT_MS: a slow machine needs more than the 4 min default (the whole run took about 10 min on the owner's PC).
+setTimeout(() => { console.error('FAIL: global timeout'); app.exit(1); }, Number(process.env.E2E_TIMEOUT_MS) || 240000);

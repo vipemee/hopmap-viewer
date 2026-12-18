@@ -19,12 +19,13 @@ import { sortByTime, numberPoints, pointSourceText, pointClass, drawnPoints, cur
 import { dayFilesFor, parkingFileFor, readMonth, syncMonthReads, mergeDays, readParking, parkingPopup, todayIn } from './days.mjs';
 import { buildGpx, dayTracks, tripTrack, rangeTrack, pointsBetween, tripFileName, dayFileName, rangeFileName } from './gpx.mjs';
 import { createDaysView, createStatsView } from './days-view.mjs';
-import { deltaFilesFor, deltaFeatures, combineSets, freshnessWarning, NO_RAW_MESSAGE, parseDeltaName, latestFeatureTime } from './trace-merge.mjs';
+import { deltaFilesFor, deltaFeatures, combineSets, freshnessWarning, NO_RAW_MESSAGE, parseDeltaName, latestFeatureTime, isDrawablePoint } from './trace-merge.mjs';
 import { addHopTrace as addHopTraceR } from './trace-render.mjs';
 import { accuracyByCategory } from './phase-accuracy.mjs';
 import { t, setLocale, pickLocale } from './i18n/index.mjs';
 import { UNPAIR_MARKER, checkUnpairMarker, dropDeviceCaches, staleDeltaKeys } from './unpair.mjs';
-import { makeApiFetch } from './api-fetch.mjs';
+import { makeApiFetch, fetchBytes, isNetworkError } from './api-fetch.mjs';
+import { makeSerialRunner, shareInFlight } from './single-flight.mjs';
 import { displayName, remember, idOf } from './device-name.mjs';
 import { parkingFlags, groupFlags, groupPopupText } from './parking-flags.mjs';
 import { parsePrefs, modeOf, withMode, withParkingMerge, VIEW_LIVE, VIEW_TRACE } from './view-prefs.mjs';
@@ -89,7 +90,12 @@ const dirOf = (p) => p.slice(0, p.lastIndexOf('/'));
 
 /* ---------- scan ---------- */
 
-async function refreshScan() {
+/* CR-B3: one refresh at a time. The 30 s timer skips while one runs; another caller (Forget, pairing, Refresh)
+ * gets one more pass after it. Never await refreshScan() from inside refreshScanNow (it would wait for itself). */
+const scanRunner = makeSerialRunner(() => refreshScanNow());
+function refreshScan(opts) { return scanRunner(opts); }
+
+async function refreshScanNow() {
   if (!davConnected) {
     scanData = { root: '(not connected)', tree: { name: '', path: '.', type: 'dir', children: [] } };
     $('rootPath').textContent = scanData.root;
@@ -118,8 +124,8 @@ async function refreshScan() {
   renderTree(scanData.tree);
   renderDeviceSelect();
   updatePairHint();
-  // 3A / CR-X1: a phone that unpaired this desktop left a marker sealed with its P (forgetPhone refreshes again).
-  if (await forgetUnpairedPhones()) return;
+  // 3A / CR-X1: a phone that unpaired this desktop left a marker sealed with its P. The next pass shows what is left.
+  if (await forgetUnpairedPhones()) { renderTree(scanData.tree); renderDeviceSelect(); updatePairHint(); return; }
   // Only in murena live mode: in import mode the displayed trace stays the imported one.
   if (appMode !== 'murena' || !paired) return;
   if (!activeStore) activeStore = paired.sealedPath ? dirOf(paired.sealedPath) : null;
@@ -132,7 +138,7 @@ const markerCache = {}; // viewer-unpaired.sealed path -> { mtime, passphrase, v
 
 /** Forgets every paired phone whose folder holds a viewer-unpaired.sealed that opens with its P (rule 1).
  *  A marker that does not open is a leftover of an earlier pairing (rule 2); an unreadable one is retried (rule 5).
- *  Returns true when a phone was forgotten (forgetPhone has refreshed the view already). */
+ *  Returns true when a phone was forgotten. Runs inside refreshScanNow, so it forgets without a nested refresh. */
 async function forgetUnpairedPhones() {
   if (!scanData || !pairings.length) return false;
   for (const pr of [...pairings]) {
@@ -149,7 +155,7 @@ async function forgetUnpairedPhones() {
       });
       if (verdict !== 'retry') markerCache[marker.path] = { mtime: marker.mtime, passphrase: pr.passphrase, verdict };
     }
-    if (verdict === 'unpaired') { await forgetPhone(dir, t('unpair.autoForgotten')); return true; }
+    if (verdict === 'unpaired') { await forgetPhone(dir, t('unpair.autoForgotten'), { refresh: false }); return true; }
   }
   return false;
 }
@@ -294,32 +300,34 @@ function selectStore(p) {
 
 /* ---------- collect + decrypt ---------- */
 
-async function fetchFile(p) {
-  const r = await apiFetch('/api/webdav/file?path=' + encodeURIComponent(p));
-  if (!r.ok) throw new Error(p + ' → HTTP ' + r.status);
-  return new Uint8Array(await r.arrayBuffer());
-}
+/** CR-B6: any failure to get the file is a NetworkError (retried); only a decrypt / format error is final. */
+const fetchFile = (p) => fetchBytes(apiFetch, p);
 
-const deltaCache = {}; // viewer-delta file path -> { features } | { bad: true } (names are immutable: a name is a cache key)
+// viewer-delta file path -> { features } | { bad: true, mtime } (names are immutable: a name is a cache key; a bad one
+// is tried again when its mtime changes, CR-B6)
+const deltaCache = {};
 
 /** Downloads + unseals the not-yet-cached deltas of this base (V-F8); a missing or failed one is simply retried later. */
 async function loadDeltas(files, baseId, passphrase, onProgress) {
-  const todo = files.filter((f) => !deltaCache[f.path]);
+  const todo = files.filter((f) => { const c = deltaCache[f.path]; return !c || (c.bad && c.mtime !== f.mtime); });
   for (let i = 0; i < todo.length; i += 4) {
     if (onProgress && todo.length > 1) onProgress(i, todo.length);
-    await Promise.all(todo.slice(i, i + 4).map(async (f) => {
+    await Promise.all(todo.slice(i, i + 4).map((f) => shareInFlight(deltaInFlight, f.path, async () => {
       try {
         const env = await unsealKeystore(await fetchFile(f.path), passphrase);
         const feats = deltaFeatures(env, baseId);
-        deltaCache[f.path] = feats ? { features: feats, exportedAt: env.exportedAt } : { bad: true };
+        deltaCache[f.path] = feats ? { features: feats, exportedAt: env.exportedAt } : { bad: true, mtime: f.mtime };
       } catch (e) {
-        // network error / file not yet complete: retry at the next refresh. A real decrypt/format error is final.
-        if (!/HTTP|fetch|network/i.test(e.message)) deltaCache[f.path] = { bad: true };
+        // network error: retry at the next refresh. A decrypt/format error is final until the file changes.
+        if (!isNetworkError(e)) deltaCache[f.path] = { bad: true, mtime: f.mtime };
       }
-    }));
+    })));
   }
   return files.map((f) => deltaCache[f.path]).filter((d) => d && d.features);
 }
+
+const unsealInFlight = new Map(); // CR-B3: path|mtime|passphrase -> running unseal
+const deltaInFlight = new Map();  // CR-B3: delta path -> running download + unseal
 
 /** Opens a keystore.sealed.viewer with the paired passphrase (cached by mtime) and merges its viewer-delta/ files. */
 async function openSealed(file, passphrase, storeNode, onProgress) {
@@ -328,7 +336,8 @@ async function openSealed(file, passphrase, storeNode, onProgress) {
     if (entry.error) throw entry.error;
   } else {
     try {
-      const env = await unsealKeystore(await fetchFile(file.path), passphrase);
+      // CR-B3: a second caller for the same file version shares the running download + PBKDF2.
+      const env = await shareInFlight(unsealInFlight, file.path + '|' + file.mtime + '|' + passphrase, async () => unsealKeystore(await fetchFile(file.path), passphrase));
       entry = { mtime: file.mtime, passphrase, env, baseSets: traceSets(env), sets: null, deltaSig: null, deltas: [] };
       entry.sets = entry.baseSets;
       sealedCache[file.path] = entry;
@@ -336,7 +345,7 @@ async function openSealed(file, passphrase, storeNode, onProgress) {
       for (const k of staleDeltaKeys(deltaCache, dirOf(file.path), env.baseId, parseDeltaName)) delete deltaCache[k];
     } catch (e) {
       // Don't re-run PBKDF2 on the same file until it changes (network errors are retried).
-      if (!/HTTP/.test(e.message)) sealedCache[file.path] = { mtime: file.mtime, passphrase, error: e };
+      if (!isNetworkError(e)) sealedCache[file.path] = { mtime: file.mtime, passphrase, error: e };
       throw e;
     }
   }
@@ -399,9 +408,10 @@ async function showStore(storePath) {
     if (!statusCache.has(storePath)) await pollStatus(storePath);
     entry = await busy.run(t('busy_opening'), (task) => openSealed(file, pr.passphrase, storeNode, (done, total) => task.progress(t('busy_opening_n', { done, total }))));
   } catch (e) {
-    const netErr = /HTTP/.test(e.message);
-    setStatus(netErr
+    setStatus(isNetworkError(e)
         ? `Cannot read the trace of ${storePath}: ${e.message}. Retrying at the next refresh.`
+        : e.name === 'TruncatedSealError' // CR-B6: not "another pairing"
+        ? `The copy of ${storePath} on the server is empty or incomplete. Read again when the phone replaces it.`
         : 'The saved key no longer opens this phone\'s trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (🔗). Not retrying until the file changes.', 'err');
     return;
   }
@@ -939,7 +949,7 @@ function escHtml(s) {
 function toPtsLocal(features, numOf) {
   // numOf (optional Map feature -> number): keeps the numbers of the whole trace when only a date range is shown (V-F6)
   const pts = sortByTime((features || [])
-    .filter((f) => f.geometry && f.geometry.type === 'Point' && Array.isArray(f.geometry.coordinates))
+    .filter(isDrawablePoint) // CR-B9: a malformed point is skipped, it no longer stops the drawing
     // dts = displayed datetime: a kept (reused) point shows the replaced fix's datetime
     // (replaced_timestamp) instead of its own stale timestamp.
     .map((f) => {
@@ -1485,10 +1495,13 @@ function findFile(node, name) {
 /* ---------- import plaintext GeoJSON ---------- */
 
 async function importGeojsonText(name, j) {
-  const features = j && j.type === 'FeatureCollection' && Array.isArray(j.features) ? j.features
+  const all = j && j.type === 'FeatureCollection' && Array.isArray(j.features) ? j.features
     : j && j.type === 'Feature' ? [j] : [];
+  // CR-B9: keep only points with two valid coordinates, and say how many were left out.
+  const features = all.filter(isDrawablePoint);
+  const dropped = all.length - features.length;
   drawFeatures(features);
-  setStatus(`${features.length} point(s) imported from ${name}`, features.length ? 'ok' : 'err');
+  setStatus(`${features.length} point(s) imported from ${name}` + (dropped ? ` (${dropped} skipped: not a point with valid coordinates)` : ''), features.length ? 'ok' : 'err');
 }
 
 /** A backup exported by the app: HopMap, or FindMe (the app's name before 2026-12-07). */
@@ -1597,7 +1610,7 @@ let lastImported = null;  // name of the last imported backup
 function startLive() {
   if (liveTimer) return;
   refreshScan();
-  liveTimer = setInterval(refreshScan, 30000);
+  liveTimer = setInterval(() => refreshScan({ ifIdle: true }), 30000); // CR-B3: never two refreshes at once
 }
 
 function stopLive() {
@@ -2634,7 +2647,7 @@ async function pollSealed(pr) {
     try {
       await busy.run(t('busy_opening'), () => openSealed(f, pr.passphrase));
     } catch (e) {
-      if (/HTTP/.test(e.message)) pr.tried.delete(f.path); // network: retry next time
+      if (isNetworkError(e)) pr.tried.delete(f.path); // network: retry next time
       continue;
     }
     if (pairing !== pr) return;
@@ -2803,10 +2816,10 @@ async function boot() {
 
 /* Forget a phone: drops its key, cached keystore and trace only (other paired phones stay). Used by
  * Advanced > "Forget this phone" and automatically when the phone unpaired this desktop. */
-async function forgetPhone(dir, doneMessage) {
-  await busy.run(t('busy_forget'), () => forgetPhoneNow(dir, doneMessage), { errorText: (e) => t('err_forget', { error: e.message }), swallow: true });
+async function forgetPhone(dir, doneMessage, opts) {
+  await busy.run(t('busy_forget'), () => forgetPhoneNow(dir, doneMessage, opts), { errorText: (e) => t('err_forget', { error: e.message }), swallow: true });
 }
-async function forgetPhoneNow(dir, doneMessage) {
+async function forgetPhoneNow(dir, doneMessage, { refresh = true } = {}) {
   if (watch.dir === dir && watch.lease.active) await watchStopNow('stopped'); // end an open position request first
   pairings = pairings.filter((x) => dirOf(x.sealedPath) !== dir);
   removeOverlay(dir); hiddenDevices.delete(dir); deviceInfo.delete(dir);
@@ -2818,7 +2831,7 @@ async function forgetPhoneNow(dir, doneMessage) {
   clearTrace(); sealedSets = null; sealedMeta = null; clearDays();
   activeStore = paired ? dirOf(paired.sealedPath) : null;
   updatePairHint(); updateForgetBtn();
-  await refreshScan();
+  if (refresh) await refreshScan(); // not from inside a refresh (refreshScanNow re-renders itself)
   setStatus(doneMessage, 'ok');
 }
 
@@ -3094,10 +3107,12 @@ function latestPosition(features) {
   return r ? { lat: r.lat, lon: r.lon } : null;
 }
 
+const daysInFlight = new Map(); // CR-B3: store path -> running loadDaysFiles
 async function loadDays(storePath, storeNode, passphrase) {
   if (daysState.dir !== storePath) { daysState.reads.clear(); daysState.map = new Map(); daysState.parking = null; daysState.dir = storePath; }
   // Days are optional: a failure says so in one plain line and never touches the trace (V-D7).
-  await busy.run(t('busy_days'), (task) => loadDaysFiles(storePath, storeNode, passphrase, task), { errorText: (e) => t('err_days', { error: e.message }), swallow: true });
+  // CR-B3: one run per phone at a time (a second caller shares it).
+  await shareInFlight(daysInFlight, storePath, () => busy.run(t('busy_days'), (task) => loadDaysFiles(storePath, storeNode, passphrase, task), { errorText: (e) => t('err_days', { error: e.message }), swallow: true }));
   if (activeStore === storePath) { syncParking(); daysView?.render(); statsView?.render(); }
 }
 
@@ -3110,7 +3125,7 @@ async function loadDaysFiles(storePath, storeNode, passphrase, task) {
     await syncMonthReads({
       files, reads: daysState.reads, cache: daysCache, passphrase,
       load: async (f) => readMonth(await unsealKeystore(await fetchFile(f.path), passphrase)),
-      isFinal: (e) => !/HTTP|fetch|network|abort|timeout/i.test(e.message),
+      isFinal: (e) => !isNetworkError(e),
       onLoad: () => task.progress(t('busy_days_n', { done: ++fileNo, total: files.length })),
     });
     daysState.noFiles = files.length === 0;
@@ -3125,7 +3140,7 @@ async function loadDaysFiles(storePath, storeNode, passphrase, task) {
           const rec = readParking(await unsealKeystore(await fetchFile(pf.path), passphrase));
           parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec };
           daysState.parking = rec;
-        } catch (e) { if (!/HTTP|fetch|network/i.test(e.message)) { parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec: null }; daysState.parking = null; } }
+        } catch (e) { if (!isNetworkError(e)) { parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec: null }; daysState.parking = null; } }
       }
     }
   }

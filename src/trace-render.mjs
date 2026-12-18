@@ -40,6 +40,25 @@ export function motionsOf(pts) {
  * o: { style, byMotion, motionColors, onPadClick(p), label(p) -> tooltip text, fmtTime(ms, withDate) (still periods), still:false disables them }
  * Returns { gaps, update() , stats() }.
  */
+/**
+ * CR-B12: the parts of a run to draw for the current view. A point is kept when it is in the view or when one of
+ * its two segments crosses the view (segInView: the segment's bounds meet the view), so a long hop whose two ends
+ * are both outside (a train, a 30-min interval crossing the screen) is still drawn. Returns arrays of points.
+ */
+export function visibleParts(use, inView, segInView) {
+  const vis = use.map(inView);
+  const seg = (k) => vis[k] || vis[k + 1] || segInView(use[k], use[k + 1]); // segment k -> k+1
+  const parts = [];
+  let part = [];
+  for (let k = 0; k < use.length; k++) {
+    const touches = vis[k] || (k > 0 && seg(k - 1)) || (k < use.length - 1 && seg(k));
+    if (touches) part.push(use[k]);
+    else if (part.length) { parts.push(part); part = []; }
+  }
+  if (part.length) parts.push(part);
+  return { parts, vis };
+}
+
 export function addHopTrace(L, map, layer, pts, o) {
   const n = pts.length;
   const style = o.style;
@@ -139,20 +158,15 @@ export function addHopTrace(L, map, layer, pts, o) {
     const detail = map.getZoom() >= DETAIL_ZOOM;
     const view = map.getBounds().pad(0.25);
     const inView = (p) => view.contains([p.lat, p.lon]);
+    const segInView = (a, b) => view.intersects([[a.lat, a.lon], [b.lat, b.lon]]);
     const shown = [];   // points that get a pad
     runs.forEach((r) => {
       let use = r;
       if (!detail) use = (r._simp || (r._simp = simplifyIndices(r, SIMPLIFY_TOLERANCE_M).map((k) => r[k])));
-      // keep the segments touching the view (a point inside, or its neighbour inside)
-      const vis = use.map(inView);
-      const part = [];
-      for (let k = 0; k < use.length; k++) {
-        const touches = vis[k] || (k > 0 && vis[k - 1]) || (k < use.length - 1 && vis[k + 1]);
-        if (touches) part.push(use[k]);
-        else if (part.length) { drawLines(part.slice(), detail ? 6 : 4); part.length = 0; }
-        if (vis[k] && !hidePad.has(use[k])) shown.push(use[k]);
-      }
-      if (part.length) drawLines(part, detail ? 6 : 4);
+      // keep the segments touching the view: an end inside, or the segment crossing it (CR-B12)
+      const { parts, vis } = visibleParts(use, inView, segInView);
+      parts.forEach((part) => drawLines(part, detail ? 6 : 4));
+      use.forEach((p, k) => { if (vis[k] && !hidePad.has(p)) shown.push(p); });
     });
     const step = shown.length > MAX_PADS_IN_VIEW ? shown.length / MAX_PADS_IN_VIEW : 1;
     for (let k = 0; k < shown.length; k += step) drawPad(shown[Math.floor(k)]);

@@ -137,4 +137,15 @@ const ts = (list) => list.map((f) => Date.parse(f.properties.timestamp) - T0).ma
   assert.strictEqual(latestFeatureTime([]), -Infinity);
   console.log('latestFeatureTime: 300,000 points, mixed and bad times: OK');
 }
+// CR-B9: only points with two valid coordinates are drawn.
+{
+  const { isDrawablePoint } = await import('../src/trace-merge.mjs');
+  const P = (c, type = 'Point') => ({ type: 'Feature', geometry: { type, coordinates: c }, properties: {} });
+  assert.ok(isDrawablePoint(P([2.35, 48.85])));
+  assert.ok(isDrawablePoint(P([-180, -90])) && isDrawablePoint(P([180, 90, 35])));
+  for (const bad of [P([]), P([2.35]), P(['2.35', '48.85']), P([NaN, 1]), P([1, Infinity]), P([200, 10]), P([10, 95]), P(null), P([1, 2], 'LineString'), { type: 'Feature' }, null, {}]) {
+    assert.ok(!isDrawablePoint(bad), JSON.stringify(bad));
+  }
+  console.log('isDrawablePoint: valid points kept, missing / text / NaN / out-of-range coordinates and non-points left out: OK');
+}
 console.log('trace-merge tests: ALL OK');

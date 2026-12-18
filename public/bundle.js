@@ -8,6 +8,11 @@
   }
   async function unsealKeystore(sealedBytes, passphrase) {
     const buf = toU8(sealedBytes);
+    if (buf.length < 8 + 16 + 12 + 16) {
+      const e = new Error(`The sealed file is empty or incomplete (${buf.length} bytes): the phone may still be uploading it.`);
+      e.name = "TruncatedSealError";
+      throw e;
+    }
     const magic = new TextDecoder().decode(buf.slice(0, 8));
     if (magic !== MAGIC) throw new Error("Unknown sealed file format");
     const salt = buf.slice(8, 24);
@@ -1861,6 +1866,12 @@
     const raw = f && f.properties && f.properties.timestamp;
     return typeof raw === "number" ? raw : Date.parse(raw || "");
   }
+  function isDrawablePoint(f) {
+    const c = f && f.geometry && f.geometry.type === "Point" && f.geometry.coordinates;
+    if (!Array.isArray(c)) return false;
+    const lon = c[0], lat = c[1];
+    return typeof lon === "number" && typeof lat === "number" && Number.isFinite(lon) && Number.isFinite(lat) && lon >= -180 && lon <= 180 && lat >= -90 && lat <= 90;
+  }
   function latestFeatureTime(features) {
     let m = -Infinity;
     for (const f of features || []) {
@@ -1943,6 +1954,22 @@
       if (m) prev = m;
       return prev;
     });
+  }
+  function visibleParts(use, inView, segInView) {
+    const vis = use.map(inView);
+    const seg = (k) => vis[k] || vis[k + 1] || segInView(use[k], use[k + 1]);
+    const parts = [];
+    let part = [];
+    for (let k = 0; k < use.length; k++) {
+      const touches = vis[k] || k > 0 && seg(k - 1) || k < use.length - 1 && seg(k);
+      if (touches) part.push(use[k]);
+      else if (part.length) {
+        parts.push(part);
+        part = [];
+      }
+    }
+    if (part.length) parts.push(part);
+    return { parts, vis };
   }
   function addHopTrace(L2, map2, layer, pts, o) {
     const n = pts.length;
@@ -2039,22 +2066,16 @@
       const detail = map2.getZoom() >= DETAIL_ZOOM;
       const view = map2.getBounds().pad(0.25);
       const inView = (p) => view.contains([p.lat, p.lon]);
+      const segInView = (a, b) => view.intersects([[a.lat, a.lon], [b.lat, b.lon]]);
       const shown = [];
       runs.forEach((r) => {
         let use = r;
         if (!detail) use = r._simp || (r._simp = simplifyIndices(r, SIMPLIFY_TOLERANCE_M).map((k) => r[k]));
-        const vis = use.map(inView);
-        const part = [];
-        for (let k = 0; k < use.length; k++) {
-          const touches = vis[k] || k > 0 && vis[k - 1] || k < use.length - 1 && vis[k + 1];
-          if (touches) part.push(use[k]);
-          else if (part.length) {
-            drawLines(part.slice(), detail ? 6 : 4);
-            part.length = 0;
-          }
-          if (vis[k] && !hidePad.has(use[k])) shown.push(use[k]);
-        }
-        if (part.length) drawLines(part, detail ? 6 : 4);
+        const { parts, vis } = visibleParts(use, inView, segInView);
+        parts.forEach((part) => drawLines(part, detail ? 6 : 4));
+        use.forEach((p, k) => {
+          if (vis[k] && !hidePad.has(p)) shown.push(p);
+        });
       });
       const step = shown.length > MAX_PADS_IN_VIEW ? shown.length / MAX_PADS_IN_VIEW : 1;
       for (let k = 0; k < shown.length; k += step) drawPad(shown[Math.floor(k)]);
@@ -2106,10 +2127,10 @@
     if (!env || typeof env !== "object" || env.kind !== UNPAIR_KIND) return false;
     return env.v === void 0 || Number.isInteger(env.v) && env.v >= 1;
   }
-  async function checkUnpairMarker({ fetchBytes, open }) {
+  async function checkUnpairMarker({ fetchBytes: fetchBytes2, open }) {
     let bytes;
     try {
-      bytes = await fetchBytes();
+      bytes = await fetchBytes2();
     } catch (e) {
       return "retry";
     }
@@ -2145,6 +2166,16 @@
 
   // src/api-fetch.mjs
   var API_TIMEOUT_MS = 6e4;
+  var NetworkError = class extends Error {
+    constructor(message, status) {
+      super(message);
+      this.name = "NetworkError";
+      if (status != null) this.status = status;
+    }
+  };
+  function isNetworkError(e) {
+    return !!e && (e instanceof NetworkError || e.name === "NetworkError" || e instanceof TypeError && /fetch|network/i.test(e.message));
+  }
   function makeApiFetch({ fetchImpl, token, timeoutMs = API_TIMEOUT_MS }) {
     return async function apiFetch2(url, opts = {}) {
       const ctl = new AbortController();
@@ -2158,12 +2189,52 @@
         return await fetchImpl(url, { ...opts, signal: ctl.signal, headers: { "X-HopMap-Client": "1", "X-HopMap-Token": token, ...opts.headers || {} } });
       } catch (e) {
         clearTimeout(timer);
-        if (ctl.signal.aborted && !(outer && outer.aborted)) {
-          throw new Error(`HTTP request timed out after ${Math.round(timeoutMs / 1e3)} s (network)`);
-        }
-        throw e;
+        if (outer && outer.aborted) throw e;
+        if (ctl.signal.aborted) throw new NetworkError(`HTTP request timed out after ${Math.round(timeoutMs / 1e3)} s (network)`);
+        throw new NetworkError(`network error: ${e && e.message ? e.message : e}`);
       }
     };
+  }
+  async function fetchBytes(apiFetch2, p) {
+    const r = await apiFetch2("/api/webdav/file?path=" + encodeURIComponent(p));
+    if (!r.ok) throw new NetworkError(p + " \u2192 HTTP " + r.status, r.status);
+    try {
+      return new Uint8Array(await r.arrayBuffer());
+    } catch (e) {
+      throw new NetworkError(p + " \u2192 download interrupted (network)");
+    }
+  }
+
+  // src/single-flight.mjs
+  function makeSerialRunner(fn) {
+    let current2 = null;
+    let again = false;
+    return function run({ ifIdle = false } = {}) {
+      if (current2) {
+        if (!ifIdle) again = true;
+        return current2;
+      }
+      current2 = (async () => {
+        try {
+          do {
+            again = false;
+            await fn();
+          } while (again);
+        } finally {
+          current2 = null;
+        }
+      })();
+      return current2;
+    };
+  }
+  function shareInFlight(map2, key, fn) {
+    const running = map2.get(key);
+    if (running) return running;
+    const p = Promise.resolve().then(fn).finally(() => {
+      if (map2.get(key) === p) map2.delete(key);
+    });
+    map2.set(key, p);
+    return p;
   }
 
   // src/device-name.mjs
@@ -2496,7 +2567,11 @@
   var davConnected = false;
   var lastDavCreds = null;
   var dirOf = (p) => p.slice(0, p.lastIndexOf("/"));
-  async function refreshScan() {
+  var scanRunner = makeSerialRunner(() => refreshScanNow());
+  function refreshScan(opts) {
+    return scanRunner(opts);
+  }
+  async function refreshScanNow() {
     if (!davConnected) {
       scanData = { root: "(not connected)", tree: { name: "", path: ".", type: "dir", children: [] } };
       $("rootPath").textContent = scanData.root;
@@ -2525,7 +2600,12 @@
     renderTree(scanData.tree);
     renderDeviceSelect();
     updatePairHint();
-    if (await forgetUnpairedPhones()) return;
+    if (await forgetUnpairedPhones()) {
+      renderTree(scanData.tree);
+      renderDeviceSelect();
+      updatePairHint();
+      return;
+    }
     if (appMode !== "murena" || !paired) return;
     if (!activeStore) activeStore = paired.sealedPath ? dirOf(paired.sealedPath) : null;
     if (activeStore) await showStore(activeStore);
@@ -2549,7 +2629,7 @@
         if (verdict !== "retry") markerCache[marker.path] = { mtime: marker.mtime, passphrase: pr.passphrase, verdict };
       }
       if (verdict === "unpaired") {
-        await forgetPhone(dir, t("unpair.autoForgotten"));
+        await forgetPhone(dir, t("unpair.autoForgotten"), { refresh: false });
         return true;
       }
     }
@@ -2689,41 +2769,42 @@
     if (sel && [...sel.options].some((o) => o.value === p)) sel.value = p;
     showStore(p).then(refreshOverlays);
   }
-  async function fetchFile(p) {
-    const r = await apiFetch("/api/webdav/file?path=" + encodeURIComponent(p));
-    if (!r.ok) throw new Error(p + " \u2192 HTTP " + r.status);
-    return new Uint8Array(await r.arrayBuffer());
-  }
+  var fetchFile = (p) => fetchBytes(apiFetch, p);
   var deltaCache = {};
   async function loadDeltas(files, baseId, passphrase, onProgress) {
-    const todo = files.filter((f) => !deltaCache[f.path]);
+    const todo = files.filter((f) => {
+      const c = deltaCache[f.path];
+      return !c || c.bad && c.mtime !== f.mtime;
+    });
     for (let i = 0; i < todo.length; i += 4) {
       if (onProgress && todo.length > 1) onProgress(i, todo.length);
-      await Promise.all(todo.slice(i, i + 4).map(async (f) => {
+      await Promise.all(todo.slice(i, i + 4).map((f) => shareInFlight(deltaInFlight, f.path, async () => {
         try {
           const env = await unsealKeystore(await fetchFile(f.path), passphrase);
           const feats = deltaFeatures(env, baseId);
-          deltaCache[f.path] = feats ? { features: feats, exportedAt: env.exportedAt } : { bad: true };
+          deltaCache[f.path] = feats ? { features: feats, exportedAt: env.exportedAt } : { bad: true, mtime: f.mtime };
         } catch (e) {
-          if (!/HTTP|fetch|network/i.test(e.message)) deltaCache[f.path] = { bad: true };
+          if (!isNetworkError(e)) deltaCache[f.path] = { bad: true, mtime: f.mtime };
         }
-      }));
+      })));
     }
     return files.map((f) => deltaCache[f.path]).filter((d) => d && d.features);
   }
+  var unsealInFlight = /* @__PURE__ */ new Map();
+  var deltaInFlight = /* @__PURE__ */ new Map();
   async function openSealed(file, passphrase, storeNode, onProgress) {
     let entry = sealedCache[file.path];
     if (entry && entry.mtime === file.mtime && entry.passphrase === passphrase) {
       if (entry.error) throw entry.error;
     } else {
       try {
-        const env = await unsealKeystore(await fetchFile(file.path), passphrase);
+        const env = await shareInFlight(unsealInFlight, file.path + "|" + file.mtime + "|" + passphrase, async () => unsealKeystore(await fetchFile(file.path), passphrase));
         entry = { mtime: file.mtime, passphrase, env, baseSets: traceSets(env), sets: null, deltaSig: null, deltas: [] };
         entry.sets = entry.baseSets;
         sealedCache[file.path] = entry;
         for (const k of staleDeltaKeys(deltaCache, dirOf(file.path), env.baseId, parseDeltaName)) delete deltaCache[k];
       } catch (e) {
-        if (!/HTTP/.test(e.message)) sealedCache[file.path] = { mtime: file.mtime, passphrase, error: e };
+        if (!isNetworkError(e)) sealedCache[file.path] = { mtime: file.mtime, passphrase, error: e };
         throw e;
       }
     }
@@ -2790,8 +2871,7 @@
       if (!statusCache.has(storePath)) await pollStatus(storePath);
       entry = await busy.run(t("busy_opening"), (task) => openSealed(file, pr.passphrase, storeNode, (done, total) => task.progress(t("busy_opening_n", { done, total }))));
     } catch (e) {
-      const netErr = /HTTP/.test(e.message);
-      setStatus(netErr ? `Cannot read the trace of ${storePath}: ${e.message}. Retrying at the next refresh.` : `The saved key no longer opens this phone's trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (\u{1F517}). Not retrying until the file changes.`, "err");
+      setStatus(isNetworkError(e) ? `Cannot read the trace of ${storePath}: ${e.message}. Retrying at the next refresh.` : e.name === "TruncatedSealError" ? `The copy of ${storePath} on the server is empty or incomplete. Read again when the phone replaces it.` : `The saved key no longer opens this phone's trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (\u{1F517}). Not retrying until the file changes.`, "err");
       return;
     }
     if (activeStore !== storePath || appMode !== "murena") return;
@@ -3303,7 +3383,7 @@
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
   function toPtsLocal(features, numOf) {
-    const pts = sortByTime((features || []).filter((f) => f.geometry && f.geometry.type === "Point" && Array.isArray(f.geometry.coordinates)).map((f) => {
+    const pts = sortByTime((features || []).filter(isDrawablePoint).map((f) => {
       const raw = f.properties?.timestamp;
       const t2 = typeof raw === "number" ? raw : Date.parse(raw || "") || 0;
       const ts = typeof raw === "number" ? new Date(raw).toISOString() : String(raw || "");
@@ -3802,9 +3882,11 @@ ${rBlocks.join(",\n")}
     return null;
   }
   async function importGeojsonText(name, j) {
-    const features = j && j.type === "FeatureCollection" && Array.isArray(j.features) ? j.features : j && j.type === "Feature" ? [j] : [];
+    const all = j && j.type === "FeatureCollection" && Array.isArray(j.features) ? j.features : j && j.type === "Feature" ? [j] : [];
+    const features = all.filter(isDrawablePoint);
+    const dropped = all.length - features.length;
     drawFeatures(features);
-    setStatus(`${features.length} point(s) imported from ${name}`, features.length ? "ok" : "err");
+    setStatus(`${features.length} point(s) imported from ${name}` + (dropped ? ` (${dropped} skipped: not a point with valid coordinates)` : ""), features.length ? "ok" : "err");
   }
   function isAppBackup(j) {
     return !!(j && (j.app?.name === "HopMap" || j.app?.name === "FindMe") && j.exportedAt);
@@ -3897,7 +3979,7 @@ ${rBlocks.join(",\n")}
   function startLive() {
     if (liveTimer) return;
     refreshScan();
-    liveTimer = setInterval(refreshScan, 3e4);
+    liveTimer = setInterval(() => refreshScan({ ifIdle: true }), 3e4);
   }
   function stopLive() {
     if (liveTimer) {
@@ -4871,7 +4953,7 @@ ${rBlocks.join(",\n")}
       try {
         await busy.run(t("busy_opening"), () => openSealed(f, pr.passphrase));
       } catch (e) {
-        if (/HTTP/.test(e.message)) pr.tried.delete(f.path);
+        if (isNetworkError(e)) pr.tried.delete(f.path);
         continue;
       }
       if (pairing !== pr) return;
@@ -5036,10 +5118,10 @@ ${rBlocks.join(",\n")}
     updateForgetBtn();
     if (!connected) await refreshScan();
   }
-  async function forgetPhone(dir, doneMessage) {
-    await busy.run(t("busy_forget"), () => forgetPhoneNow(dir, doneMessage), { errorText: (e) => t("err_forget", { error: e.message }), swallow: true });
+  async function forgetPhone(dir, doneMessage, opts) {
+    await busy.run(t("busy_forget"), () => forgetPhoneNow(dir, doneMessage, opts), { errorText: (e) => t("err_forget", { error: e.message }), swallow: true });
   }
-  async function forgetPhoneNow(dir, doneMessage) {
+  async function forgetPhoneNow(dir, doneMessage, { refresh = true } = {}) {
     if (watch.dir === dir && watch.lease.active) await watchStopNow("stopped");
     pairings = pairings.filter((x) => dirOf(x.sealedPath) !== dir);
     removeOverlay(dir);
@@ -5059,7 +5141,7 @@ ${rBlocks.join(",\n")}
     activeStore = paired ? dirOf(paired.sealedPath) : null;
     updatePairHint();
     updateForgetBtn();
-    await refreshScan();
+    if (refresh) await refreshScan();
     setStatus(doneMessage, "ok");
   }
   $("forgetDeviceBtn").onclick = () => {
@@ -5364,6 +5446,7 @@ ${rBlocks.join(",\n")}
     const r = best || any;
     return r ? { lat: r.lat, lon: r.lon } : null;
   }
+  var daysInFlight = /* @__PURE__ */ new Map();
   async function loadDays(storePath, storeNode, passphrase) {
     if (daysState.dir !== storePath) {
       daysState.reads.clear();
@@ -5371,7 +5454,7 @@ ${rBlocks.join(",\n")}
       daysState.parking = null;
       daysState.dir = storePath;
     }
-    await busy.run(t("busy_days"), (task) => loadDaysFiles(storePath, storeNode, passphrase, task), { errorText: (e) => t("err_days", { error: e.message }), swallow: true });
+    await shareInFlight(daysInFlight, storePath, () => busy.run(t("busy_days"), (task) => loadDaysFiles(storePath, storeNode, passphrase, task), { errorText: (e) => t("err_days", { error: e.message }), swallow: true }));
     if (activeStore === storePath) {
       syncParking();
       daysView?.render();
@@ -5389,7 +5472,7 @@ ${rBlocks.join(",\n")}
         cache: daysCache,
         passphrase,
         load: async (f) => readMonth(await unsealKeystore(await fetchFile(f.path), passphrase)),
-        isFinal: (e) => !/HTTP|fetch|network|abort|timeout/i.test(e.message),
+        isFinal: (e) => !isNetworkError(e),
         onLoad: () => task.progress(t("busy_days_n", { done: ++fileNo, total: files.length }))
       });
       daysState.noFiles = files.length === 0;
@@ -5405,7 +5488,7 @@ ${rBlocks.join(",\n")}
             parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec };
             daysState.parking = rec;
           } catch (e) {
-            if (!/HTTP|fetch|network/i.test(e.message)) {
+            if (!isNetworkError(e)) {
               parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec: null };
               daysState.parking = null;
             }
