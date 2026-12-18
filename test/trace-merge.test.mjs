@@ -128,4 +128,13 @@ const ts = (list) => list.map((f) => Date.parse(f.properties.timestamp) - T0).ma
   assert.strictEqual(freshnessWarning({ lastUpdateMs: NaN, nowMs: now }), '');
   console.log('freshness OK');
 }
+// CR-B13: latest time over a very large trace, no RangeError; unusable times ignored.
+{
+  const { latestFeatureTime } = await import('../src/trace-merge.mjs');
+  const big = Array.from({ length: 300000 }, (_, i) => ({ properties: { timestamp: 1700000000000 + i * 1000 } }));
+  assert.strictEqual(latestFeatureTime(big), 1700000000000 + 299999 * 1000);
+  assert.strictEqual(latestFeatureTime([{ properties: { timestamp: '2026-12-18T10:00:00Z' } }, { properties: { timestamp: 'bad' } }, {}, null]), Date.parse('2026-12-18T10:00:00Z'));
+  assert.strictEqual(latestFeatureTime([]), -Infinity);
+  console.log('latestFeatureTime: 300,000 points, mixed and bad times: OK');
+}
 console.log('trace-merge tests: ALL OK');

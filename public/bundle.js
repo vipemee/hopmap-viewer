@@ -1861,6 +1861,14 @@
     const raw = f && f.properties && f.properties.timestamp;
     return typeof raw === "number" ? raw : Date.parse(raw || "");
   }
+  function latestFeatureTime(features) {
+    let m = -Infinity;
+    for (const f of features || []) {
+      const t2 = featureTime(f);
+      if (t2 > m) m = t2;
+    }
+    return m;
+  }
   function mergeFeatures(...lists) {
     const seen = /* @__PURE__ */ new Set();
     const dated = [];
@@ -3203,6 +3211,8 @@
     replay = null;
     const pb = $("playBtn");
     if (pb) pb.textContent = "\u25B6";
+    const bar = $("replayBar");
+    if (bar) bar.hidden = true;
   }
   function startReplay(pts) {
     stopReplay();
@@ -3662,7 +3672,7 @@ ${rBlocks.join(",\n")}
   };
   function lastTraceTime() {
     const f = lastSets && lastSets.filtered;
-    const t2 = f && f.length ? Math.max(...f.map(ptTime).filter(Number.isFinite)) : NaN;
+    const t2 = f && f.length ? latestFeatureTime(f) : NaN;
     return Number.isFinite(t2) ? t2 : null;
   }
   function setRange(from, to) {
@@ -3687,7 +3697,7 @@ ${rBlocks.join(",\n")}
   };
   $("rangeTo").onchange = () => {
     const v = $("rangeTo").value;
-    setRange(rangeFrom, v ? new Date(v).getTime() : null);
+    setRange(rangeFrom, v ? new Date(v).getTime() + 59999 : null);
   };
   $("range1h").onclick = () => {
     const t2 = lastTraceTime();
@@ -4700,6 +4710,7 @@ ${rBlocks.join(",\n")}
     pairing.timer = setInterval(pollPairing, PAIR_POLL_MS);
   }
   function stopPairing() {
+    pairStartSeq++;
     const pr = pairing;
     if (!pr) return;
     pairing = null;
@@ -4983,6 +4994,7 @@ ${rBlocks.join(",\n")}
     followPosition = false;
     if (lastSets) drawTraceSets(lastSets);
     else if (filteredPtsArr.length && appMode === "import") drawFeatures(filteredPtsArr.map((q) => q.f));
+    redrawOverlays();
     followPosition = keepFollow;
     map.setView(c, z, { animate: false });
   }
@@ -5184,9 +5196,11 @@ ${rBlocks.join(",\n")}
       watchMarker = null;
     }
   }
+  var lastPtMemo = { sets: null, t: 0 };
   function updateWatchMarker(dir, status) {
     const fix = dir === activeStore ? watchFix(status) : null;
-    const lastPt = sealedSets && sealedSets.filtered.length ? Math.max(...sealedSets.filtered.map((f) => Date.parse(f.properties && f.properties.timestamp)).filter(Number.isFinite)) : 0;
+    if (lastPtMemo.sets !== sealedSets) lastPtMemo = { sets: sealedSets, t: sealedSets && sealedSets.filtered.length ? latestFeatureTime(sealedSets.filtered) : 0 };
+    const lastPt = lastPtMemo.t;
     if (!fix || fix.t <= lastPt || appMode !== "murena" || mainHidden()) {
       removeWatchMarker();
       return;

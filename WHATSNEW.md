@@ -12,6 +12,11 @@ Per-release novelties, by category. Newest first.
 - Unpair and "Delete all my trace" are no longer confused (CR-X1, owner decision 3A, phone contract UPLOAD-LAYOUT 5.1): the viewer forgets a phone only when the phone left an unpair marker (viewer-unpaired.sealed) that opens with this desktop's key; a marker from an earlier pairing is ignored. A missing viewer copy no longer removes the key (it says the copy is missing and keeps the last trace); an empty copy (the phone deleted its trace but stays paired) shows an empty trace. Phones up to 0.1.0-beta36 unpair without a marker: use Advanced > Forget this phone
 - Forget this phone and Forget saved account now remove every decrypted piece of that phone from memory (CR-B4): deltas, day summaries, parking and the last status answer, not only the main copy; nothing is reused after a new pairing
 - Disconnect and Forget saved account end an open position request before logging out (CR-B5): the phone no longer keeps its frequent updates for up to 10 minutes
+- Show non-GPS / coarse points and Colour hops by motion now apply to every phone on the map at once, not only the selected one (CR-B7)
+- The replay bar no longer stays on screen with a dead Play button after leaving a GeoJSON import (CR-B8)
+- The To field of the date range keeps the whole chosen minute: To = 14:30 now includes a point at 14:30:20 (CR-B10)
+- Cancel while the pairing QR code is being prepared no longer leaves a hidden poller running behind the closed window (CR-B11)
+- Very large traces (above about 100,000 points) no longer break the 1 h / 24 h range buttons and the fresh-position marker, and the 5 s status check no longer re-reads every point time (CR-B13)
 
 ### Improvements
 

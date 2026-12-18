@@ -45,6 +45,14 @@ export function featureTime(f) {
   return typeof raw === 'number' ? raw : Date.parse(raw || '');
 }
 
+/** CR-B13: the latest featureTime of a list (-Infinity when none is usable), in a loop: Math.max(...array)
+ *  throws a RangeError past about 100,000 points. */
+export function latestFeatureTime(features) {
+  let m = -Infinity;
+  for (const f of features || []) { const t = featureTime(f); if (t > m) m = t; }
+  return m;
+}
+
 /**
  * Union of feature lists keyed by properties.timestamp (a point present twice keeps its FIRST copy:
  * the base wins over a later delta), sorted by time. Features without a usable timestamp are kept

@@ -19,7 +19,7 @@ import { sortByTime, numberPoints, pointSourceText, pointClass, drawnPoints, cur
 import { dayFilesFor, parkingFileFor, readMonth, syncMonthReads, mergeDays, readParking, parkingPopup, todayIn } from './days.mjs';
 import { buildGpx, dayTracks, tripTrack, rangeTrack, pointsBetween, tripFileName, dayFileName, rangeFileName } from './gpx.mjs';
 import { createDaysView, createStatsView } from './days-view.mjs';
-import { deltaFilesFor, deltaFeatures, combineSets, freshnessWarning, NO_RAW_MESSAGE, parseDeltaName } from './trace-merge.mjs';
+import { deltaFilesFor, deltaFeatures, combineSets, freshnessWarning, NO_RAW_MESSAGE, parseDeltaName, latestFeatureTime } from './trace-merge.mjs';
 import { addHopTrace as addHopTraceR } from './trace-render.mjs';
 import { accuracyByCategory } from './phase-accuracy.mjs';
 import { t, setLocale, pickLocale } from './i18n/index.mjs';
@@ -836,6 +836,8 @@ function stopReplay() {
   replay = null;
   const pb = $('playBtn');
   if (pb) pb.textContent = '▶';
+  const bar = $('replayBar');
+  if (bar) bar.hidden = true; // CR-B8: no replay, no bar (startReplay shows it again)
 }
 
 function startReplay(pts) {
@@ -1352,7 +1354,7 @@ const toLocalInput = (ms) => {
 
 function lastTraceTime() {
   const f = lastSets && lastSets.filtered;
-  const t = f && f.length ? Math.max(...f.map(ptTime).filter(Number.isFinite)) : NaN;
+  const t = f && f.length ? latestFeatureTime(f) : NaN; // CR-B13: a loop, not Math.max(...array)
   return Number.isFinite(t) ? t : null;
 }
 
@@ -1372,7 +1374,8 @@ function setRange(from, to) {
 }
 
 $('rangeFrom').onchange = () => { const v = $('rangeFrom').value; setRange(v ? new Date(v).getTime() : null, rangeTo); };
-$('rangeTo').onchange = () => { const v = $('rangeTo').value; setRange(rangeFrom, v ? new Date(v).getTime() : null); };
+// CR-B10: the field has minute precision; a typed To includes its whole minute (14:30 keeps 14:30:20).
+$('rangeTo').onchange = () => { const v = $('rangeTo').value; setRange(rangeFrom, v ? new Date(v).getTime() + 59999 : null); };
 $('range1h').onclick = () => { const t = lastTraceTime(); if (t != null) setRange(t - 3600000, null); };
 $('range24h').onclick = () => { const t = lastTraceTime(); if (t != null) setRange(t - 86400000, null); };
 $('rangeAll').onclick = () => setRange(null, null);
@@ -2470,6 +2473,7 @@ async function startPairSession() {
 
 /** Ends the session: stops polling, wipes the secrets, removes the response file if any. */
 function stopPairing() {
+  pairStartSeq++; // CR-B11: a session still being created when Cancel is pressed must not start polling
   const pr = pairing;
   if (!pr) return;
   pairing = null;
@@ -2754,6 +2758,7 @@ function redrawInPlace() {
   followPosition = false; // redraw in place: do not jump to the latest point
   if (lastSets) drawTraceSets(lastSets);
   else if (filteredPtsArr.length && appMode === 'import') drawFeatures(filteredPtsArr.map((q) => q.f));
+  redrawOverlays(); // CR-B7: the other phones follow the same display settings
   followPosition = keepFollow;
   map.setView(c, z, { animate: false });
 };
@@ -2959,10 +2964,13 @@ function removeWatchMarker() {
   if (watchMarker) { map.removeLayer(watchMarker); watchMarker = null; }
 }
 
+let lastPtMemo = { sets: null, t: 0 };
 /** The fresh position of a watch answer, while it is newer than everything the trace shows. */
 function updateWatchMarker(dir, status) {
   const fix = dir === activeStore ? watchFix(status) : null;
-  const lastPt = sealedSets && sealedSets.filtered.length ? Math.max(...sealedSets.filtered.map((f) => Date.parse(f.properties && f.properties.timestamp)).filter(Number.isFinite)) : 0;
+  // CR-B13: computed once per trace (this runs every 5 s), in a loop.
+  if (lastPtMemo.sets !== sealedSets) lastPtMemo = { sets: sealedSets, t: sealedSets && sealedSets.filtered.length ? latestFeatureTime(sealedSets.filtered) : 0 };
+  const lastPt = lastPtMemo.t;
   if (!fix || fix.t <= lastPt || appMode !== 'murena' || mainHidden()) { removeWatchMarker(); return; }
   if (watchMarker && watchMarker._fixT === fix.t) return;
   removeWatchMarker();
