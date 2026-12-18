@@ -37,6 +37,7 @@ npm run build      # browser bundle (public/bundle.js)
 npm start          # prints http://127.0.0.1:8787/#k=<key>   (HOPMAP_PORT=8080 to change the port)
 ```
 
+The web version is meant for developers (the local Windows launcher only starts the desktop app).
 Open the link that `npm start` prints: the part after `#k=` is a random key of this launch, required by the
 local API and never written into the page, so another user of the same computer cannot use your Murena session.
 A new key is made at every start; the plain `http://127.0.0.1:8787/` opens the page but cannot connect.

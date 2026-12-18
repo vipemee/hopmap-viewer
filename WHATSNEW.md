@@ -25,6 +25,7 @@ Per-release novelties, by category. Newest first.
 ### Improvements
 
 - Lighter refresh (CR-I1): every 30 s the viewer now lists only the folders it reads (the phone folders, `viewer-delta/` and `days/`) instead of the whole `HopMap/` tree; the phone history `hist/` (up to 30 day folders of 288 files), `pos/` and `pairing/` are shown in the folder tree as "not listed". About 30 fewer requests and several MB less XML per refresh with the phone history layout 2
+- The Windows launcher `hopmap-viewer.bat` only starts the desktop app (owner decision C, 2026-12-18): it no longer falls back to the web version on `http://127.0.0.1:8787/`, which cannot connect without the link printed by `npm start` since CR-S1; when the desktop app is missing or does not start it says so. The web version stays for developers (`npm start`, then the printed `#k=` link)
 
 ### New features
 
