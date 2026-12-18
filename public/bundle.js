@@ -3170,7 +3170,7 @@
     const i = Math.min(pts.length - 1, Math.floor(replay.pos));
     $("replayTime").textContent = pts[i].ts ? fmtTs(pts[i].dts || pts[i].ts) : "";
   }
-  var API_TOKEN = window.hopmapApiToken || (document.querySelector('meta[name="hopmap-token"]') || {}).content || "";
+  var API_TOKEN = window.hopmapApiToken || (/(?:^#|&)k=([0-9a-f]{16,})/.exec(location.hash || "") || [])[1] || "";
   function apiFetch(url, opts = {}) {
     return fetch(url, { ...opts, headers: { "X-HopMap-Client": "1", "X-HopMap-Token": API_TOKEN, ...opts.headers || {} } });
   }
@@ -4468,6 +4468,7 @@ ${rBlocks.join(",\n")}
     }
   }
   function friendlyDavError(status, err) {
+    if (status === 403) return "The local viewer refused the request: open the viewer with the link printed by 'npm start' (it holds the key of this launch), or use the desktop app.";
     if (status === 401) return "Murena refused the e-mail / app password (wrong, or the app password was revoked). Create a new app password in Murena \u2192 Settings \u2192 Security.";
     if (status === 502) return "Murena could not be reached (" + (err || "network error") + "). Check your connection and retry.";
     return err || "HTTP " + status;

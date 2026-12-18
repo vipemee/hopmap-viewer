@@ -1,88 +1,158 @@
 /**
- * End-to-end test of the HTTP server (must be running: npm start).
+ * End-to-end test of the HTTP server and its WebDAV proxy. Starts its own server on a random port
+ * (with a known per-launch token) and a fake WebDAV server on 127.0.0.1, then stops both.
  *   node test/http.test.js
  */
 'use strict';
 const assert = require('assert');
 const http = require('http');
+const { startServer, davPath } = require('../server.js');
 
-const PORT = process.env.HOPMAP_PORT || process.env.FINDME_PORT || 8787;
+const TOKEN = 'a1'.repeat(24);
+let PORT = 0;
 
-let TOKEN = ''; // read from the page: the web version (npm start) injects it in <meta name="hopmap-token">
-
-/** GET with optional extra headers; the local API needs X-HopMap-Client + the token, sent by default. */
-function get(path, headers = null) {
+/** Request to the viewer server; the local API needs X-HopMap-Client + the token, sent by default. */
+function request(method, path, { headers = null, body = null } = {}) {
   if (headers === null) headers = { 'X-HopMap-Client': '1', 'X-HopMap-Token': TOKEN };
   return new Promise((resolve, reject) => {
-    http.get({ host: '127.0.0.1', port: PORT, path, headers }, (res) => {
+    const req = http.request({ host: '127.0.0.1', port: PORT, method, path, headers }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
-    }).on('error', reject);
+    });
+    req.on('error', reject);
+    if (body) req.write(body);
+    req.end();
   });
+}
+const get = (path, headers = null) => request('GET', path, { headers });
+
+/* ---------- fake WebDAV server: records every path it is asked for ---------- */
+const davSeen = [];
+let davMode = 'ok'; // 'ok' | 'cut' (answers half a body, then drops the socket)
+const fakeDav = http.createServer((req, res) => {
+  davSeen.push(req.method + ' ' + req.url);
+  req.resume();
+  req.on('end', () => {
+    if (req.method === 'PROPFIND') {
+      const self = decodeURIComponent(req.url.split('?')[0]);
+      res.writeHead(207, { 'Content-Type': 'application/xml' });
+      res.end(`<?xml version="1.0"?><d:multistatus xmlns:d="DAV:"><d:response><d:href>${self}</d:href><d:propstat><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:propstat></d:response></d:multistatus>`);
+      return;
+    }
+    if (req.method === 'GET' && davMode === 'cut') {
+      res.writeHead(200, { 'Content-Length': '100000' });
+      res.write(Buffer.alloc(1000));
+      setTimeout(() => res.socket.destroy(), 50);
+      return;
+    }
+    res.writeHead(req.method === 'GET' ? 200 : 201);
+    res.end(req.method === 'GET' ? 'data' : '');
+  });
+});
+
+function davPathTests() {
+  const ok = (p, op, want) => assert.strictEqual(davPath(p, op), want, `${op} ${p}`);
+  const bad = (p, op) => assert.throws(() => davPath(p, op), undefined, `${op} ${JSON.stringify(p)} must be refused`);
+  ok('HopMap', 'read', 'HopMap');
+  ok('/HopMap/solo/dev1/keystore.sealed.viewer', 'read', 'HopMap/solo/dev1/keystore.sealed.viewer');
+  ok('HopMap/solo/dev1/days/2026-12.sealed', 'read', 'HopMap/solo/dev1/days/2026-12.sealed');
+  ok('HopMap/solo/dev1/watch.req', 'PUT', 'HopMap/solo/dev1/watch.req');
+  ok('HopMap/solo/dev1/watch.req', 'DELETE', 'HopMap/solo/dev1/watch.req');
+  ok('HopMap/pairing/0a1b.resp.json', 'DELETE', 'HopMap/pairing/0a1b.resp.json');
+  for (const p of ['', '/', 'Documents', 'Documents/x', 'hopmap/solo', 'HopMapX/a', 'FindMe/solo',
+    'HopMap/..', 'HopMap/../Documents', 'HopMap/./solo', 'HopMap//solo', 'HopMap/solo/', 'HopMap/ ../x',
+    'HopMap/.. ', 'HopMap/...', 'HopMap/%2e%2e/x', 'HopMap/%2e%2e%2fDocuments', 'HopMap\\..\\Documents',
+    'HopMap/solo\\..\\..\\x', 'HopMap/a\u0000b', 'HopMap/a\nb', 'HopMap/ a', '../HopMap', 'HopMap/%252e']) bad(p, 'read');
+  // Writes: only watch.req (PUT, DELETE) and a pairing response (DELETE).
+  bad('HopMap/solo/dev1/keystore.sealed.viewer', 'PUT');
+  bad('HopMap/solo/dev1/keystore.sealed.viewer', 'DELETE');
+  bad('HopMap/pairing/0a1b.resp.json', 'PUT');
+  bad('HopMap/solo/dev1/sub/watch.req', 'PUT');
+  bad('HopMap/solo/watch.req', 'PUT');
+  bad('Documents/watch.req', 'PUT');
+  bad('HopMap/solo/dev1/watch.req', 'MKCOL');
+  console.log('davPath: HopMap/ only, traversal and encoded tricks refused, writes limited to watch.req and pairing responses: OK');
 }
 
 (async () => {
-  const home = await get('/', {});
-  const m = home.body.toString('utf8').match(/<meta name="hopmap-token" content="([0-9a-f]+)">/);
-  assert.ok(m, 'the page carries the per-launch API token (web version)');
-  TOKEN = m[1];
-  console.log('GET / carries the per-launch API token: OK');
+  davPathTests();
 
-  const foreign = await get('/', { Host: 'evil.example' });
-  assert.ok(/<meta name="hopmap-token" content="">/.test(foreign.body.toString('utf8')), 'no token for a foreign Host');
-  console.log('GET / with Host evil.example has no token: OK');
+  await new Promise((r) => fakeDav.listen(0, '127.0.0.1', r));
+  const davPort = fakeDav.address().port;
+  const server = await startServer({ port: 0, token: TOKEN });
+  PORT = server.address().port;
+  try {
+    const home = await get('/', {});
+    assert.strictEqual(home.status, 200);
+    const html = home.body.toString('utf8');
+    assert.ok(!html.includes(TOKEN) && !html.includes('hopmap-token'), 'the served page never carries the API token (CR-S1)');
+    console.log('GET / does not carry the API token: OK');
 
-  // Local-mirror endpoints are gone: only the WebDAV proxy remains.
-  const scan = await get('/api/scan');
-  assert.strictEqual(scan.status, 404, 'local /api/scan removed');
-  console.log('GET /api/scan → 404 (local mirror removed): OK');
+    // Local-mirror endpoints are gone: only the WebDAV proxy remains.
+    assert.strictEqual((await get('/api/scan')).status, 404, 'local /api/scan removed');
+    assert.strictEqual((await get('/api/file?path=solo/pos.bin')).status, 404, 'local /api/file removed');
+    console.log('GET /api/scan, /api/file → 404 (local mirror removed): OK');
 
-  const davScan = await get('/api/webdav/scan?path=HopMap');
-  assert.strictEqual(davScan.status, 401, 'webdav requires login');
-  console.log('GET /api/webdav/scan without login → 401: OK');
+    assert.strictEqual((await get('/api/webdav/scan?path=HopMap')).status, 401, 'webdav requires login');
+    console.log('GET /api/webdav/scan without login → 401: OK');
 
-  // Local API guard: no client header, or a foreign Host / Origin, is refused.
-  const noHeader = await get('/api/webdav/scan?path=HopMap', { 'X-HopMap-Token': TOKEN });
-  assert.strictEqual(noHeader.status, 403, 'API needs the client header');
-  console.log('GET /api/... without X-HopMap-Client → 403: OK');
+    // Local API guard: no client header, no / wrong token, or a foreign Host / Origin, is refused.
+    assert.strictEqual((await get('/api/webdav/scan?path=HopMap', { 'X-HopMap-Token': TOKEN })).status, 403, 'API needs the client header');
+    assert.strictEqual((await get('/api/webdav/scan?path=HopMap', { 'X-HopMap-Client': '1' })).status, 403, 'API needs the token');
+    assert.strictEqual((await get('/api/webdav/scan?path=HopMap', { 'X-HopMap-Client': '1', 'X-HopMap-Token': '0'.repeat(TOKEN.length) })).status, 403, 'wrong token refused');
+    assert.strictEqual((await get('/api/webdav/scan?path=HopMap', { 'X-HopMap-Client': '1', 'X-HopMap-Token': 'abc' })).status, 403, 'short token refused');
+    assert.strictEqual((await get('/api/webdav/scan?path=HopMap', { 'X-HopMap-Client': '1', 'X-HopMap-Token': TOKEN, Host: 'evil.example' })).status, 403, 'DNS-rebinding Host refused');
+    assert.strictEqual((await get('/api/webdav/scan?path=HopMap', { 'X-HopMap-Client': '1', 'X-HopMap-Token': TOKEN, Origin: 'https://evil.example' })).status, 403, 'cross-origin request refused');
+    console.log('GET /api/... without header, without / with a wrong token, foreign Host or Origin → 403: OK');
 
-  const noToken = await get('/api/webdav/scan?path=HopMap', { 'X-HopMap-Client': '1' });
-  assert.strictEqual(noToken.status, 403, 'API needs the token');
-  console.log('GET /api/... without X-HopMap-Token → 403: OK');
+    // A server started without a token: nobody knows its token, the API is closed.
+    const closed = await startServer({ port: 0 });
+    try {
+      const r = await new Promise((resolve, reject) => http.get({ host: '127.0.0.1', port: closed.address().port, path: '/api/webdav/scan?path=HopMap', headers: { 'X-HopMap-Client': '1', 'X-HopMap-Token': TOKEN } }, (res) => { res.resume(); resolve(res.statusCode); }).on('error', reject));
+      assert.strictEqual(r, 403);
+    } finally { closed.close(); }
+    console.log('server without a token given: API closed (403): OK');
 
-  const wrongToken = await get('/api/webdav/scan?path=HopMap', { 'X-HopMap-Client': '1', 'X-HopMap-Token': '0'.repeat(TOKEN.length) });
-  assert.strictEqual(wrongToken.status, 403, 'wrong token refused');
-  const shortToken = await get('/api/webdav/scan?path=HopMap', { 'X-HopMap-Client': '1', 'X-HopMap-Token': 'abc' });
-  assert.strictEqual(shortToken.status, 403, 'short token refused');
-  console.log('GET /api/... with a wrong or short token → 403: OK');
+    // Log in to the fake WebDAV, then check the path policy end to end.
+    const login = await request('POST', '/api/webdav/login', { headers: { 'X-HopMap-Client': '1', 'X-HopMap-Token': TOKEN, 'Content-Type': 'application/json' }, body: JSON.stringify({ server: `http://127.0.0.1:${davPort}`, login: 'u', password: 'p' }) });
+    assert.strictEqual(login.status, 200, 'login to the fake WebDAV');
+    davSeen.length = 0;
+    const enc = encodeURIComponent;
+    assert.strictEqual((await get('/api/webdav/scan?path=HopMap')).status, 200, 'scan of HopMap allowed');
+    assert.strictEqual((await get('/api/webdav/file?path=' + enc('HopMap/solo/d/keystore.sealed.viewer'))).status, 200, 'read under HopMap allowed');
+    for (const p of ['', 'Documents', 'HopMap/../Documents', 'HopMap/%2e%2e/Documents', 'HopMap\\..\\x']) {
+      assert.strictEqual((await get('/api/webdav/scan?path=' + enc(p))).status, 403, 'scan ' + p);
+      assert.strictEqual((await get('/api/webdav/file?path=' + enc(p))).status, 403, 'get ' + p);
+    }
+    assert.strictEqual((await get('/api/webdav/scan')).status, 403, 'scan without a path = account root: refused');
+    assert.strictEqual((await request('PUT', '/api/webdav/file?path=' + enc('HopMap/solo/d/watch.req'), { body: 'x' })).status, 200, 'PUT watch.req allowed');
+    assert.strictEqual((await request('DELETE', '/api/webdav/file?path=' + enc('HopMap/solo/d/watch.req'))).status, 200, 'DELETE watch.req allowed');
+    assert.strictEqual((await request('DELETE', '/api/webdav/file?path=' + enc('HopMap/pairing/ab.resp.json'))).status, 200, 'DELETE pairing response allowed');
+    assert.strictEqual((await request('PUT', '/api/webdav/file?path=' + enc('HopMap/solo/d/keystore.sealed.viewer'), { body: 'x' })).status, 403, 'PUT sealed copy refused');
+    assert.strictEqual((await request('DELETE', '/api/webdav/file?path=' + enc('HopMap/solo/d/keystore.sealed.viewer'))).status, 403, 'DELETE sealed copy refused');
+    assert.strictEqual((await request('DELETE', '/api/webdav/file?path=' + enc('Documents/taxes.pdf'))).status, 403, 'DELETE outside HopMap refused');
+    assert.strictEqual((await request('PUT', '/api/webdav/file?path=' + enc('Documents/x'), { body: 'x' })).status, 403, 'PUT outside HopMap refused');
+    const outside = davSeen.filter((l) => !/ \/remote\.php\/webdav\/HopMap(\/|$|\?)/.test(l));
+    assert.deepStrictEqual(outside, [], 'the WebDAV server never saw a path outside HopMap/');
+    console.log('proxy: reads only under HopMap/, writes only watch.req / pairing responses, the WebDAV server saw nothing else: OK');
 
-  const rebind = await get('/api/webdav/scan?path=HopMap', { 'X-HopMap-Client': '1', 'X-HopMap-Token': TOKEN, Host: 'evil.example' });
-  assert.strictEqual(rebind.status, 403, 'DNS-rebinding Host refused');
-  console.log('GET /api/... with Host evil.example → 403: OK');
+    // Static UI: page + CSP header; a malformed percent-encoding must not crash the server.
+    const idx = await get('/', {});
+    assert.ok(idx.body.toString('utf8').includes('HopMap Viewer'));
+    assert.ok(/default-src 'self'/.test(idx.headers['content-security-policy'] || ''), 'CSP header present');
+    console.log('GET /: OK (with CSP)');
 
-  const crossOrigin = await get('/api/webdav/scan?path=HopMap', { 'X-HopMap-Client': '1', 'X-HopMap-Token': TOKEN, Origin: 'https://evil.example' });
-  assert.strictEqual(crossOrigin.status, 403, 'cross-origin request refused');
-  console.log('GET /api/... with foreign Origin → 403: OK');
+    assert.strictEqual((await get('/%E0%A4%A', {})).status, 400, 'malformed URL → 400');
+    assert.strictEqual((await get('/', {})).status, 200, 'server still alive after malformed URL');
+    console.log('GET /%E0%A4%A → 400, server still up: OK');
 
-  // Static UI: page + CSP header; a malformed percent-encoding must not crash the server.
-  const idx = await get('/', {});
-  assert.strictEqual(idx.status, 200);
-  assert.ok(idx.body.toString('utf8').includes('HopMap Viewer'));
-  assert.ok(/default-src 'self'/.test(idx.headers['content-security-policy'] || ''), 'CSP header present');
-  console.log('GET /: OK (with CSP)');
-
-  const bad = await get('/%E0%A4%A', {});
-  assert.strictEqual(bad.status, 400, 'malformed URL → 400');
-  const still = await get('/', {});
-  assert.strictEqual(still.status, 200, 'server still alive after malformed URL');
-  console.log('GET /%E0%A4%A → 400, server still up: OK');
-
-  const bundle = await get('/bundle.js', {});
-  assert.strictEqual(bundle.status, 200);
-  console.log('GET /bundle.js: OK (', bundle.body.length, 'bytes )');
-
-  const file = await get('/api/file?path=solo/pos.bin');
-  assert.strictEqual(file.status, 404, 'local /api/file removed');
-  console.log('GET /api/file → 404 (local mirror removed): OK');
+    const bundle = await get('/bundle.js', {});
+    assert.strictEqual(bundle.status, 200);
+    console.log('GET /bundle.js: OK (', bundle.body.length, 'bytes )');
+    console.log('http test OK');
+  } finally {
+    server.close();
+    fakeDav.close();
+  }
 })().catch((e) => { console.error('FAIL:', e.message); process.exit(1); });

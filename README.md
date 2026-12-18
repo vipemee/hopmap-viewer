@@ -34,8 +34,12 @@ npm run electron   # builds the bundle, then opens the desktop window
 ```bash
 npm install
 npm run build      # browser bundle (public/bundle.js)
-npm start          # http://127.0.0.1:8787   (HOPMAP_PORT=8080 to change the port)
+npm start          # prints http://127.0.0.1:8787/#k=<key>   (HOPMAP_PORT=8080 to change the port)
 ```
+
+Open the link that `npm start` prints: the part after `#k=` is a random key of this launch, required by the
+local API and never written into the page, so another user of the same computer cannot use your Murena session.
+A new key is made at every start; the plain `http://127.0.0.1:8787/` opens the page but cannot connect.
 
 The web version keeps everything in memory: reloading the page means pairing again.
 
@@ -104,8 +108,7 @@ Files written by the old FindMe app (`kind: "findme-trace"`) are still accepted.
 ## Tests
 
 ```bash
-npm run test:unit   # sealed format + pairing v2 (PAIRING-V2.md §13 vectors, RFC 7748); Node >= 20
-npm start & npm test   # the same + the local HTTP API (needs the server running)
+npm run test:unit   # all unit tests, including the local HTTP API against a fake WebDAV server (starts its own servers); Node >= 20
 npm run test:e2e    # whole pairing + relaunch in the real Electron app, against a fake WebDAV server
 ```
 

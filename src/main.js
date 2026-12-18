@@ -872,8 +872,9 @@ function updateReplayLabel() {
   $('replayTime').textContent = pts[i].ts ? fmtTs(pts[i].dts || pts[i].ts) : '';
 }
 
-/** Token of the local API: from the Electron preload (IPC), else from the page (web version). */
-const API_TOKEN = window.hopmapApiToken || (document.querySelector('meta[name="hopmap-token"]') || {}).content || '';
+/* CR-S1: never in the HTML. Desktop: the preload (IPC). Web version: the fragment of the link printed by npm start
+ * (#k=...): a fragment is never sent to the server, so another OS user who reaches the port cannot learn it. */
+const API_TOKEN = window.hopmapApiToken || ((/(?:^#|&)k=([0-9a-f]{16,})/.exec(location.hash || '') || [])[1]) || '';
 
 /** fetch() for the local /api/* proxy: adds the headers the server requires (anti-CSRF / DNS rebinding / other local processes). */
 function apiFetch(url, opts = {}) {
@@ -2298,6 +2299,7 @@ async function doDavConnect(creds, { persist = true } = {}) {
 }
 
 function friendlyDavError(status, err) {
+  if (status === 403) return 'The local viewer refused the request: open the viewer with the link printed by \'npm start\' (it holds the key of this launch), or use the desktop app.';
   if (status === 401) return 'Murena refused the e-mail / app password (wrong, or the app password was revoked). Create a new app password in Murena → Settings → Security.';
   if (status === 502) return 'Murena could not be reached (' + (err || 'network error') + '). Check your connection and retry.';
   return err || 'HTTP ' + status;

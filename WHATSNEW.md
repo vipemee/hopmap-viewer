@@ -2,6 +2,16 @@
 
 Per-release novelties, by category. Newest first.
 
+## Unreleased
+
+### Fixes
+
+- Security (CR-S1): the local proxy now reaches only the `HopMap/` folder of the Murena account (reads under `HopMap/`; writes only the position request `watch.req` and the deletion of a pairing response), with traversal and encoded paths refused. The web version (`npm start`) no longer writes its access key into the page: it prints a link `http://127.0.0.1:8787/#k=...` to open, so another user of the same computer cannot use your Murena session. The desktop app is unchanged for the user. `test/http.test.js` starts its own servers and runs with the unit tests
+
+### Improvements
+
+### New features
+
 ## 0.1.0-beta6 (works with phone app 0.1.0-beta35)
 
 ### Fixes

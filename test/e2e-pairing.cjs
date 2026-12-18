@@ -246,9 +246,9 @@ async function run() {
     const html = await (await fetch('/')).text();
     const noToken = await fetch('/api/webdav/scan?path=HopMap', { headers: { 'X-HopMap-Client': '1' } });
     const withToken = await fetch('/api/webdav/scan?path=HopMap', { headers: { 'X-HopMap-Client': '1', 'X-HopMap-Token': window.hopmapApiToken } });
-    return { len: (window.hopmapApiToken || '').length, inHtml: html.includes(window.hopmapApiToken), emptyMeta: html.includes('name="hopmap-token" content=""'), noToken: noToken.status, withToken: withToken.status };
+    return { len: (window.hopmapApiToken || '').length, inHtml: html.includes(window.hopmapApiToken), noTokenMeta: !html.includes('hopmap-token'), noToken: noToken.status, withToken: withToken.status };
   })()`);
-  if (tokenCheck.len < 32 || tokenCheck.inHtml || !tokenCheck.emptyMeta) throw new Error('API token delivery wrong: ' + JSON.stringify(tokenCheck));
+  if (tokenCheck.len < 32 || tokenCheck.inHtml || !tokenCheck.noTokenMeta) throw new Error('API token delivery wrong: ' + JSON.stringify(tokenCheck));
   if (tokenCheck.noToken !== 403 || tokenCheck.withToken !== 401) throw new Error('API token enforcement wrong: ' + JSON.stringify(tokenCheck));
   ok('API token: delivered over IPC (not in the HTML), required by the API (403 without, 401 not-logged-in with)');
 

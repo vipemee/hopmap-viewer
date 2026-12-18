@@ -16,8 +16,8 @@ What the viewer protects, against whom, and where the limits are.
 | Network observer | TLS to Murena; tile requests to `tile.openstreetmap.org` (tile coordinates, so roughly the area you look at) | Trace content |
 | OpenStreetMap | Which map tiles you load | Your trace points |
 | Local viewer server (`server.js`, 127.0.0.1) | WebDAV login (memory only) and ciphertext it proxies | `P`, plaintext: decryption happens in the renderer |
-| Another local process (same OS account) | Can read the process memory and use the keychain as the user (not defended). Cannot call the desktop app's local API without the IPC-delivered token | |
-| Another local user (other OS account) | Nothing in the user's profile | |
+| Another local process (same OS account) | Can read the process memory, the browser history (web version link) and use the keychain as the user (not defended). Cannot call the desktop app's local API without the IPC-delivered token | |
+| Another local user (other OS account) | That a viewer listens on a loopback port. Without the per-launch token every `/api/*` call is refused (403), in the desktop app and in the web version (the token is never in the served page) | The token, the WebDAV login, any file of the account |
 | A web page in the user's browser | Only what the loopback API accepts (see below) | |
 
 ## Controls
@@ -25,10 +25,16 @@ What the viewer protects, against whom, and where the limits are.
 - **Loopback only**: the server binds to 127.0.0.1.
 - **API guard**: every `/api/*` call needs the `X-HopMap-Client` header, a loopback `Host`/`Origin` and the
   per-launch random `X-HopMap-Token`. The first two stop DNS rebinding and cross-site requests. The token
-  stops other local processes: in the desktop app it reaches the window over IPC (preload) and is never
-  in the served HTML, so a process that merely connects to the port cannot call the API. In the web
-  version (`npm start`) there is no such channel, the token is in the page, and a local process can read
-  it: there the protection is against other sites only.
+  stops other local users and processes that merely connect to the port: it is never in the served HTML.
+  In the desktop app it reaches the window over IPC (preload). In the web version (`npm start`) the server
+  prints a link `http://127.0.0.1:<port>/#k=<token>`: the fragment is never sent over HTTP, and only the
+  user who started the server sees the terminal and the browser that opens it. (Until 2026-12-18 the web
+  version wrote the token into the page, so another OS user could read it from the port: CR-S1.)
+- **Path confinement**: whatever the page asks, the proxy reads only under `HopMap/` of the account and
+  writes only `HopMap/solo/<device>/watch.req` (PUT, DELETE) and `HopMap/pairing/<id>.resp.json` (DELETE).
+  Paths are checked segment by segment: no `.` / `..`, empty segment, backslash, `%` (double encoding) or
+  control character (`davPath` in `server.js`). Even with the token, the local API cannot reach the rest
+  of the Murena account.
 - **CSP**: scripts from this origin only; images from this origin, `data:` and `tile.openstreetmap.org`;
   `connect-src 'self'`; no framing, no forms.
 - **Electron**: sandboxed renderer, `will-navigate` and `window.open` go to the system browser,
@@ -52,4 +58,5 @@ What the viewer protects, against whom, and where the limits are.
   stays decryptable with the key it was sealed for. Unpairing on the phone does not erase them.
 - **Stale copy**: the viewer shows the phone's last sealed snapshot, not a live feed; the status line
   warns when it is more than 6 hours old.
-- **WebDAV password**: an app password gives full access to the Murena account's files. Use a dedicated one.
+- **WebDAV password**: an app password gives full access to the Murena account's files. The viewer's proxy only
+  uses it for `HopMap/` (see Path confinement), but the password itself is not scoped: use a dedicated one.
