@@ -34,6 +34,8 @@ Per-release novelties, by category. Newest first.
 
 ### Improvements
 
+- Checked against the phone's own sample (dev15, PHASES.md section 12): the label group, the live last phase, the empty base after Delete all my trace and the month file records are read as written. When the phone's day view merged two trips, a phase's numbers are matched by time overlap and marked "for the whole merged trip"; a damaged record is skipped, never a crash. The viewer counts the points of a phase itself (the phone writes no point_count).
+
 - Internal clean-up after the phases change (V-C10): leftover styles of the old motion check and the old median table are removed and the program is a little smaller.
 
 - Documentation now says the phone supplies phases and activities and the viewer only reads them (V-C9): README, the hint in the left panel, and the developer rules.

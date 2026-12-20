@@ -1809,6 +1809,7 @@ function phaseNumbersText(c) {
   if (c.distance_m != null) parts.push(`distance ${c.distance_m >= 1000 ? (c.distance_m / 1000).toFixed(2) + ' km' : Math.round(c.distance_m) + ' m'}`);
   if (c.moving_ms != null) parts.push(`moving ${fmtSec(c.moving_ms / 1000)}`);
   if (c.parking_ref) parts.push('ends in a parking');
+  if (parts.length && c.wholeTrip) parts.push('(for the whole merged trip)');
   return parts.join(' · ');
 }
 /** Confidence and refinement as the phone says them. */

@@ -179,21 +179,41 @@ export function phaseRecords(daysMap) {
   return out;
 }
 
+/** The record that covers a run when the ids differ (the phone's day view merged two trips: the record carries the merged trip's
+ *  start, the points carry the ids of the parts): the record with the longest time overlap, else null. Never throws on bad records. */
+function recordByOverlap(records, t0, t1) {
+  let best = null, bestMs = 0;
+  for (const r of records.values()) {
+    if (!r || typeof r !== 'object') continue;
+    const a = Number(r.start_ts), b = Number(r.end_ts);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+    const ms = Math.min(b, t1) - Math.max(a, t0);
+    if (ms > bestMs || (ms === 0 && !best && a <= t0 && t1 <= b)) { best = r; bestMs = ms; }
+  }
+  return best;
+}
+
 /**
- * The cards of the Phases view: one per run of the points, the numbers of the phone's record added when it has one
- * (distance_m, moving_ms, point_count, parking_ref, user_activity). `records` = phaseRecords(...) or an empty map.
+ * The cards of the Phases view: one per run of the points. The phone's record is matched by phase_id first, then by time overlap
+ * (a merged trip); its numbers (distance_m, moving_ms, point_count, parking_ref) are added, `wholeTrip` says they belong to the
+ * merged trip and not to this part. The point count is the number of points shown (the phone writes no point_count yet).
+ * `records` = phaseRecords(...) or an empty map.
  */
 export function phaseCards(pts, records) {
   return phaseRuns(pts).map((r) => {
-    const rec = records && records.get(r.phase_id);
+    let rec = (records && records.get(r.phase_id)) || null, whole = false;
+    if (rec && typeof rec !== 'object') rec = null;
+    if (!rec && records && records.size) { rec = recordByOverlap(records, r.t0, r.t1); whole = !!rec; }
+    const num = (v) => (Number.isFinite(v) ? v : null);
     return {
-      phase_id: r.phase_id, activity: rec ? recordActivity(rec) : r.activity,
+      phase_id: r.phase_id, activity: rec && !whole ? recordActivity(rec) : (rec && typeof rec.user_activity === 'string' ? recordActivity(rec) : r.activity),
       activity_conf: r.activity_conf, refined: r.refined,
       t0: r.t0, t1: r.t1, count: r.count, points: r.points,
-      distance_m: rec && Number.isFinite(rec.distance_m) ? rec.distance_m : null,
-      moving_ms: rec && Number.isFinite(rec.moving_ms) ? rec.moving_ms : null,
+      distance_m: rec ? num(rec.distance_m) : null,
+      moving_ms: rec ? num(rec.moving_ms) : null,
       parking_ref: rec && typeof rec.parking_ref === 'string' ? rec.parking_ref : null,
       user: !!(rec && typeof rec.user_activity === 'string'),
+      wholeTrip: whole,
     };
   });
 }
