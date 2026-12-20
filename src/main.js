@@ -18,7 +18,7 @@ import { sortByTime, numberPoints, pointClass, drawnPoints, currentPosition, isD
 import { dayFilesFor, parkingFileFor, readMonth, keepNewer, mergeDays, readParking, parkingPopup, todayIn } from './days.mjs';
 import { buildGpx, dayTracks, tripTrack, rangeTrack, pointsBetween, tripFileName, dayFileName, rangeFileName } from './gpx.mjs';
 import { createDaysView, createStatsView } from './days-view.mjs';
-import { deltaFilesFor, deltaFeatures, combineSets, freshnessWarning, NO_RAW_MESSAGE } from './trace-merge.mjs';
+import { deltaFilesFor, deltasIgnoredNote, deltaFeatures, combineSets, freshnessWarning, NO_RAW_MESSAGE } from './trace-merge.mjs';
 import { addHopTrace as addHopTraceR } from './trace-render.mjs';
 import { accuracyByCategory } from './phase-accuracy.mjs';
 import { t, setLocale, pickLocale } from './i18n/index.mjs';
@@ -276,7 +276,7 @@ async function openSealed(file, passphrase, storeNode) {
 }
 
 /** Freshness of the viewer copy: the phone uploads only when something is new, so an old copy is not "phone dead". */
-function snapshotText(entry, file, hasStatus = false) {
+function snapshotText(entry, file, hasStatus = false, storeNode = null) {
   const env = entry.env;
   const at = env && env.exportedAt ? fmtTs(env.exportedAt) : fmtTs(file.mtime);
   const baseT = new Date(env && env.exportedAt ? env.exportedAt : file.mtime).getTime();
@@ -284,7 +284,7 @@ function snapshotText(entry, file, hasStatus = false) {
   const fromDelta = Number.isFinite(deltaT) && deltaT > baseT;
   const last = fromDelta ? deltaT : baseT;
   const declared = env && Number.isFinite(env.uploadIntervalMs) ? env.uploadIntervalMs : null;
-  return `trace as of ${fromDelta ? fmtTs(last) : at}` + (hasStatus ? '' : freshnessWarning({
+  return `trace as of ${fromDelta ? fmtTs(last) : at}` + deltasIgnoredNote(env, storeNode) + (hasStatus ? '' : freshnessWarning({
     lastUpdateMs: last, nowMs: Date.now(), hasBaseId: env && env.baseId != null, fromDelta, declaredIntervalMs: declared }));
 }
 
@@ -336,7 +336,7 @@ async function showStore(storePath) {
   deviceInfo.set(storePath, { env: entry.env });
   if (changed || !traceLayer) drawTraceSets(sealedSets); // redraw also after a mode switch cleared the map
   setDevTitle('🐸 ' + deviceTitle(storePath));
-  setStatus(`Trace ${sealedSets.filtered.length} pt(s) / ${sealedSets.noRaw ? 'raw stays on the phone' : 'raw ' + sealedSets.raw.length + ' pt(s)'} — ${snapshotText(entry, file, !!statusOf(storePath))}`, 'ok');
+  setStatus(`Trace ${sealedSets.filtered.length} pt(s) / ${sealedSets.noRaw ? 'raw stays on the phone' : 'raw ' + sealedSets.raw.length + ' pt(s)'} — ${snapshotText(entry, file, !!statusOf(storePath), storeNode)}`, 'ok');
   renderStatusBox();
   await loadDays(storePath, storeNode, pr.passphrase); // after the trace: a failure here never hides the trace
 }

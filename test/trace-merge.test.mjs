@@ -4,7 +4,7 @@ import assert from 'assert';
 import { webcrypto } from 'crypto';
 import { unsealKeystore, traceSets } from '../src/decrypt.js';
 import {
-  parseDeltaName, deltaFilesFor, deltaFeatures, mergeFeatures, combineSets, staleLimitMs, freshnessWarning, NO_RAW_MESSAGE,
+  parseDeltaName, deltaFilesFor, deltasIgnoredNote, deltaFeatures, mergeFeatures, combineSets, staleLimitMs, freshnessWarning, NO_RAW_MESSAGE,
 } from '../src/trace-merge.mjs';
 
 const T0 = Date.parse('2026-01-01T08:00:00Z');
@@ -127,5 +127,18 @@ const ts = (list) => list.map((f) => Date.parse(f.properties.timestamp) - T0).ma
   assert.ok(freshnessWarning({ lastUpdateMs: now - 30 * H, nowMs: now, hasBaseId: true }) !== '');
   assert.strictEqual(freshnessWarning({ lastUpdateMs: NaN, nowMs: now }), '');
   console.log('freshness OK');
+}
+// CR-X1: base without baseId while viewer-delta/ holds deltas -> a diagnostic note, never silent
+{
+  const dir = (names) => ({ type: 'dir', name: 'dev', children: [{ type: 'dir', name: 'viewer-delta', children: names.map((n) => ({ type: 'file', name: n })) }] });
+  const store = dir(['111-000000.sealed', '111-000001.sealed', 'junk.txt']);
+  assert.match(deltasIgnoredNote({ v: 2 }, store), /2 delta file\(s\) ignored.*no baseId.*daily/);
+  assert.strictEqual(deltasIgnoredNote({ v: 2, baseId: '111' }, store), '');            // base with baseId: deltas are read
+  assert.strictEqual(deltasIgnoredNote({ v: 2, baseId: 0 }, store), '');
+  assert.strictEqual(deltasIgnoredNote({ v: 2 }, dir(['junk.txt'])), '');                // no real delta file
+  assert.strictEqual(deltasIgnoredNote({ v: 2 }, dir([])), '');
+  assert.strictEqual(deltasIgnoredNote({ v: 2 }, { type: 'dir', children: [] }), '');    // setting off: no folder
+  assert.strictEqual(deltasIgnoredNote(null, store), ''); assert.strictEqual(deltasIgnoredNote({ v: 2 }, null), '');
+  console.log('CR-X1 note OK');
 }
 console.log('trace-merge tests: ALL OK');

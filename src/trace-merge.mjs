@@ -32,6 +32,14 @@ export function deltaFilesFor(storeNode, baseId) {
     .map((x) => x.node);
 }
 
+/** CR-X1: the base has no baseId (daily copy only) while the store holds viewer-delta/ files: they are ignored. */
+export function deltasIgnoredNote(env, storeNode) {
+  if (!env || env.baseId != null || !storeNode) return '';
+  const dir = (storeNode.children || []).find((c) => c.type === 'dir' && c.name === DELTA_DIR);
+  const n = dir ? (dir.children || []).filter((c) => c.type === 'file' && parseDeltaName(c.name)).length : 0;
+  return n ? ` (${n} delta file(s) ignored: this copy has no baseId, so it is updated daily only)` : '';
+}
+
 /** A decrypted delta envelope is usable for this base? Returns its filtered list, else null. */
 export function deltaFeatures(env, baseId) {
   if (!env || env.kind !== DELTA_KIND || !Array.isArray(env.filtered)) return null;
