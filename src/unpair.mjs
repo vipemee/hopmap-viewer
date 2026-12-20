@@ -21,3 +21,14 @@ export async function isCertainlyUnpaired({ storeListed, sealedListed, probe }) 
     return false;
   }
 }
+
+/**
+ * CR-X2: drops every cache entry whose key (a WebDAV path) lies inside a device folder, e.g. the delta cache
+ * of a phone that unpaired (its deltas live in <dir>/viewer-delta/). Returns the number of dropped entries.
+ */
+export function dropCacheForDevice(cache, dir) {
+  const prefix = String(dir).replace(/\/+$/, '') + '/';
+  let n = 0;
+  for (const k of Object.keys(cache)) if (k.startsWith(prefix)) { delete cache[k]; n++; }
+  return n;
+}

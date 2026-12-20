@@ -22,7 +22,7 @@ import { deltaFilesFor, deltasIgnoredNote, deltaFeatures, combineSets, freshness
 import { addHopTrace as addHopTraceR } from './trace-render.mjs';
 import { accuracyByCategory } from './phase-accuracy.mjs';
 import { t, setLocale, pickLocale } from './i18n/index.mjs';
-import { isCertainlyUnpaired } from './unpair.mjs';
+import { isCertainlyUnpaired, dropCacheForDevice } from './unpair.mjs';
 
 setLocale(pickLocale(typeof navigator !== 'undefined' ? navigator.languages : []));
 
@@ -2563,6 +2563,7 @@ async function forgetPhone(dir, doneMessage) {
   removeOverlay(dir); hiddenDevices.delete(dir); deviceInfo.delete(dir);
   if (paired && dirOf(paired.sealedPath) === dir) paired = pairings[pairings.length - 1] || null;
   for (const k of Object.keys(sealedCache)) if (dirOf(k) === dir) delete sealedCache[k];
+  dropCacheForDevice(deltaCache, dir); // CR-X2: deltas live in <dir>/viewer-delta/, dirOf() would not match them
   if (window.electronSecret) { if (pairings.length) await savePairings(); else await window.electronSecret.clear().catch(() => {}); }
   clearTrace(); sealedSets = null; sealedMeta = null; clearDays();
   activeStore = paired ? dirOf(paired.sealedPath) : null;

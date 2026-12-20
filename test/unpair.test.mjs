@@ -1,5 +1,5 @@
 import assert from 'assert';
-import { isCertainlyUnpaired } from '../src/unpair.mjs';
+import { isCertainlyUnpaired, dropCacheForDevice } from '../src/unpair.mjs';
 
 const probeOf = (v) => async () => { if (v instanceof Error) throw v; return v; };
 
@@ -21,4 +21,17 @@ assert.strictEqual(await isCertainlyUnpaired({ storeListed: false, sealedListed:
 let called = false;
 await isCertainlyUnpaired({ storeListed: true, sealedListed: true, probe: async () => { called = true; return 404; } });
 assert.strictEqual(called, false);
+// CR-X2: the delta cache of the unpaired phone is dropped, other phones (even with a similar name) are kept
+{
+  const cache = {
+    'solo/dev1/viewer-delta/1-000000.sealed': { features: [] }, 'solo/dev1/viewer-delta/1-000001.sealed': { bad: true },
+    'solo/dev10/viewer-delta/1-000000.sealed': { features: [] }, 'solo/dev2/viewer-delta/9-000000.sealed': { features: [] },
+  };
+  assert.strictEqual(dropCacheForDevice(cache, 'solo/dev1'), 2);
+  assert.deepStrictEqual(Object.keys(cache).sort(), ['solo/dev10/viewer-delta/1-000000.sealed', 'solo/dev2/viewer-delta/9-000000.sealed']);
+  assert.strictEqual(dropCacheForDevice(cache, 'solo/dev1/'), 0);   // trailing slash tolerated, nothing left
+  assert.strictEqual(dropCacheForDevice(cache, 'solo/dev2/'), 1);
+  assert.strictEqual(dropCacheForDevice({}, 'solo/dev1'), 0);
+  console.log('CR-X2 delta cache drop OK');
+}
 console.log('unpair tests OK');

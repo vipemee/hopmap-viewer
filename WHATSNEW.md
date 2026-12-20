@@ -2,6 +2,17 @@
 
 Per-release novelties, by category. Newest first.
 
+## Unreleased (branch feat/viewer-cr-x)
+
+### Fixes
+
+- A phone whose last message was "shutting down" or "battery low" but that kept recording is no longer shown as shut down (CR-X4): when the status carries a fix (`lastFixAt`) newer than the start of the last-gasp reason, the viewer treats that message as stale and shows the normal sentence (still / moving / no news since). Works around a phone bug fixed in newer builds
+- Forgetting a phone, or the automatic forget when the phone unpaired, now also drops that phone's cached delta files (CR-X2), so nothing of it stays in memory if the same folder is paired again later
+
+### Improvements
+
+- When a phone's copy has no `baseId` while a `viewer-delta/` folder holds delta files, the status line now says "N delta file(s) ignored: this copy has no baseId, so it is updated daily only" instead of silently showing an older trace (CR-X1)
+
 ## 0.1.0-beta2 (works with phone app 0.1.0-beta31)
 
 ### Improvements

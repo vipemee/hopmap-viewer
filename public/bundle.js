@@ -230,7 +230,8 @@
     }
     const statusNewer = status.at >= news;
     const state = typeof status.state === "string" ? status.state : null;
-    if (statusNewer && typeof status.reason === "string" && !CALM.has(status.reason)) {
+    const staleGasp = status.reason === "last_gasp" && num(status.lastFixAt) !== null && status.lastFixAt > (num(status.reasonSince) ?? status.at);
+    if (statusNewer && !staleGasp && typeof status.reason === "string" && !CALM.has(status.reason)) {
       const since = at(num(status.reasonSince) ?? status.at);
       if (status.reason === "last_gasp" && GASPS.has(status.gasp)) {
         const pct = status.battery ? num(status.battery.pct) : null;
@@ -1381,6 +1382,12 @@
     if (!dir) return [];
     return (dir.children || []).filter((c) => c.type === "file").map((c) => ({ node: c, id: parseDeltaName(c.name) })).filter((x) => x.id && x.id.baseId === String(baseId)).sort((a, b) => a.id.seq - b.id.seq).map((x) => x.node);
   }
+  function deltasIgnoredNote(env, storeNode) {
+    if (!env || env.baseId != null || !storeNode) return "";
+    const dir = (storeNode.children || []).find((c) => c.type === "dir" && c.name === DELTA_DIR);
+    const n = dir ? (dir.children || []).filter((c) => c.type === "file" && parseDeltaName(c.name)).length : 0;
+    return n ? ` (${n} delta file(s) ignored: this copy has no baseId, so it is updated daily only)` : "";
+  }
   function deltaFeatures(env, baseId) {
     if (!env || env.kind !== DELTA_KIND || !Array.isArray(env.filtered)) return null;
     if (String(env.baseId) !== String(baseId)) return null;
@@ -1629,6 +1636,15 @@
       return false;
     }
   }
+  function dropCacheForDevice(cache, dir) {
+    const prefix = String(dir).replace(/\/+$/, "") + "/";
+    let n = 0;
+    for (const k of Object.keys(cache)) if (k.startsWith(prefix)) {
+      delete cache[k];
+      n++;
+    }
+    return n;
+  }
 
   // src/main.js
   setLocale(pickLocale(typeof navigator !== "undefined" ? navigator.languages : []));
@@ -1843,7 +1859,7 @@
     }
     return entry;
   }
-  function snapshotText(entry, file, hasStatus = false) {
+  function snapshotText(entry, file, hasStatus = false, storeNode = null) {
     const env = entry.env;
     const at = env && env.exportedAt ? fmtTs(env.exportedAt) : fmtTs(file.mtime);
     const baseT = new Date(env && env.exportedAt ? env.exportedAt : file.mtime).getTime();
@@ -1851,7 +1867,7 @@
     const fromDelta = Number.isFinite(deltaT) && deltaT > baseT;
     const last = fromDelta ? deltaT : baseT;
     const declared = env && Number.isFinite(env.uploadIntervalMs) ? env.uploadIntervalMs : null;
-    return `trace as of ${fromDelta ? fmtTs(last) : at}` + (hasStatus ? "" : freshnessWarning({
+    return `trace as of ${fromDelta ? fmtTs(last) : at}` + deltasIgnoredNote(env, storeNode) + (hasStatus ? "" : freshnessWarning({
       lastUpdateMs: last,
       nowMs: Date.now(),
       hasBaseId: env && env.baseId != null,
@@ -1914,7 +1930,7 @@
     deviceInfo.set(storePath, { env: entry.env });
     if (changed || !traceLayer) drawTraceSets(sealedSets);
     setDevTitle("\u{1F438} " + deviceTitle(storePath));
-    setStatus(`Trace ${sealedSets.filtered.length} pt(s) / ${sealedSets.noRaw ? "raw stays on the phone" : "raw " + sealedSets.raw.length + " pt(s)"} \u2014 ${snapshotText(entry, file, !!statusOf(storePath))}`, "ok");
+    setStatus(`Trace ${sealedSets.filtered.length} pt(s) / ${sealedSets.noRaw ? "raw stays on the phone" : "raw " + sealedSets.raw.length + " pt(s)"} \u2014 ${snapshotText(entry, file, !!statusOf(storePath), storeNode)}`, "ok");
     renderStatusBox();
     await loadDays(storePath, storeNode, pr.passphrase);
   }
@@ -3967,6 +3983,7 @@ ${rBlocks.join(",\n")}
     deviceInfo.delete(dir);
     if (paired && dirOf(paired.sealedPath) === dir) paired = pairings[pairings.length - 1] || null;
     for (const k of Object.keys(sealedCache)) if (dirOf(k) === dir) delete sealedCache[k];
+    dropCacheForDevice(deltaCache, dir);
     if (window.electronSecret) {
       if (pairings.length) await savePairings();
       else await window.electronSecret.clear().catch(() => {
