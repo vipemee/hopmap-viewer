@@ -26,7 +26,7 @@ import { t, setLocale, pickLocale } from './i18n/index.mjs';
 import { UNPAIR_MARKER, checkUnpairMarker, dropDeviceCaches, staleDeltaKeys } from './unpair.mjs';
 import { makeApiFetch, fetchBytes, isNetworkError } from './api-fetch.mjs';
 import { makeSerialRunner, shareInFlight } from './single-flight.mjs';
-import { displayName, remember, idOf } from './device-name.mjs';
+import { displayName, remember, isUnnamed, setCustomName } from './device-name.mjs';
 import { parkingFlags, groupFlags, groupPopupText } from './parking-flags.mjs';
 import { parsePrefs, modeOf, withMode, withParkingMerge, VIEW_LIVE, VIEW_TRACE } from './view-prefs.mjs';
 import { createBusy, nextFrame } from './busy.mjs';
@@ -252,10 +252,27 @@ function rememberName(dir, sources) {
   try { localStorage.setItem('hopmap.deviceNames', JSON.stringify(deviceNames)); } catch (e) { /* private mode: kept in memory */ }
   if (scanData) renderDeviceSelect();
 }
-/** Name of the phone in folder dir: opened envelope (only the one of THIS phone), status, remembered name, else the id. */
+/* V-I1b: the name the owner gave a phone in this viewer (a guaranteed fallback while the phone sends no name), local, per folder. */
+let customNames = {};
+try { customNames = JSON.parse(localStorage.getItem('hopmap.deviceCustomNames') || '{}') || {}; } catch (e) { customNames = {}; }
+function saveCustomName(dir, name) {
+  customNames = setCustomName(customNames, dir, name);
+  try { localStorage.setItem('hopmap.deviceCustomNames', JSON.stringify(customNames)); } catch (e) { /* kept in memory */ }
+  refreshPhoneNames();
+}
+/** Name of the phone in folder dir: the owner's name, the opened envelope (only the one of THIS phone), status, remembered name, else "Phone (id ab12)". */
 function phoneName(dir) {
+  return displayName(dir, nameSources(dir), deviceNames, customNames);
+}
+function nameSources(dir) {
   const env = dir === activeStore && sealedMeta ? sealedMeta : deviceInfo.get(dir)?.env;
-  return displayName(dir, { env, status: statusCache.get(dir)?.status }, deviceNames);
+  return { env, deltas: deviceInfo.get(dir)?.deltas, status: statusCache.get(dir)?.status };
+}
+/** Redraws every place that shows a phone name. */
+function refreshPhoneNames() {
+  if (scanData) renderDeviceSelect();
+  renderDeviceList();
+  if (activeStore && appMode === 'murena') setDevTitle('🐸 ' + deviceTitle(activeStore));
 }
 
 /** Centered title on top of the main window: current device / imported backup. */
@@ -286,7 +303,7 @@ function renderDeviceSelect() {
   const sel = $('deviceSelect');
   if (!sel || !scanData) return;
   const stores = collectStores(scanData.tree);
-  sel.innerHTML = stores.map((s) => { const n = phoneName(s); return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n === idOf(s) ? s : n)}${pairingFor(s) ? '  ✔ paired' : '  (not paired)'}</option>`; }).join('');
+  sel.innerHTML = stores.map((s) => { const n = phoneName(s); return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n)}${pairingFor(s) ? '  ✔ paired' : '  (not paired)'}</option>`; }).join('');
   if (activeStore && stores.includes(activeStore)) sel.value = activeStore;
 }
 
@@ -318,7 +335,7 @@ async function loadDeltas(files, baseId, passphrase, onProgress) {
       try {
         const env = await unsealKeystore(await fetchFile(f.path), passphrase);
         const feats = deltaFeatures(env, baseId);
-        deltaCache[f.path] = feats ? { features: feats, exportedAt: env.exportedAt } : { bad: true, mtime: f.mtime };
+        deltaCache[f.path] = feats ? { features: feats, exportedAt: env.exportedAt, deviceName: env.deviceName, seq: env.seq } : { bad: true, mtime: f.mtime };
       } catch (e) {
         // network error: retry at the next refresh. A decrypt/format error is final until the file changes.
         if (!isNetworkError(e)) deltaCache[f.path] = { bad: true, mtime: f.mtime };
@@ -334,20 +351,21 @@ const deltaInFlight = new Map();  // CR-B3: delta path -> running download + uns
 /** Opens a keystore.sealed.viewer with the paired passphrase (cached by mtime) and merges its viewer-delta/ files. */
 async function openSealed(file, passphrase, storeNode, onProgress) {
   let entry = sealedCache[file.path];
-  if (entry && entry.mtime === file.mtime && entry.passphrase === passphrase) {
+  const stamp = file.mtime + '|' + (file.size ?? '');
+  if (entry && entry.mtime === stamp && entry.passphrase === passphrase) {
     if (entry.error) throw entry.error;
   } else {
     try {
       // CR-B3: a second caller for the same file version shares the running download + PBKDF2.
-      const env = await shareInFlight(unsealInFlight, file.path + '|' + file.mtime + '|' + passphrase, async () => unsealKeystore(await fetchFile(file.path), passphrase));
-      entry = { mtime: file.mtime, passphrase, env, baseSets: traceSets(env), sets: null, deltaSig: null, deltas: [] };
+      const env = await shareInFlight(unsealInFlight, file.path + '|' + stamp + '|' + passphrase, async () => unsealKeystore(await fetchFile(file.path), passphrase));
+      entry = { mtime: stamp, passphrase, env, baseSets: traceSets(env), sets: null, deltaSig: null, deltas: [] };
       entry.sets = entry.baseSets;
       sealedCache[file.path] = entry;
       // A new base (also the empty base of "Delete all my trace", UPLOAD-LAYOUT 5.1 rule 4): deltas of other bases go.
       for (const k of staleDeltaKeys(deltaCache, dirOf(file.path), env.baseId, parseDeltaName)) delete deltaCache[k];
     } catch (e) {
       // Don't re-run PBKDF2 on the same file until it changes (network errors are retried).
-      if (!isNetworkError(e)) sealedCache[file.path] = { mtime: file.mtime, passphrase, error: e };
+      if (!isNetworkError(e)) sealedCache[file.path] = { mtime: stamp, passphrase, error: e };
       throw e;
     }
   }
@@ -395,13 +413,24 @@ async function showStore(storePath) {
   if (!pr) {
     // Another phone of the account that this desktop is not paired with: don't leave the previous phone's trace on screen.
     if (activeStore === storePath) { clearTrace(); sealedSets = null; sealedMeta = null; clearDays(); setDevTitle('🐸 ' + deviceTitle(storePath)); }
-    setStatus(`${storePath} is a phone this desktop is not paired with. Use “Pair another phone” (🔗) to add it.`, 'err');
+    setStatus(`${phoneName(storePath)} is a phone this desktop is not paired with. Use “Pair another phone” (🔗) to add it.`, 'err');
     return;
   }
   if (!file) {
     // UPLOAD-LAYOUT 5.1 rule 3: a missing base is NOT an unpair (an unpair leaves viewer-unpaired.sealed, handled in
     // refreshScan). Keep P and the last trace on screen; old phones (up to 0.1.0-beta36) unpair without a marker, so
     // the message points to the manual "Forget this phone".
+    // V-I1c: but when the file is CERTAINLY gone (folder listed, base not listed, a direct request answers 404), the
+    // phone deleted its data ("Delete all my trace" on a build that deletes the copy instead of emptying it): showing the
+    // old points would present deleted data as current. Drop the shown trace and every cache of this phone, keep the pairing.
+    let gone = false;
+    try { gone = (await apiFetch('/api/webdav/file?path=' + encodeURIComponent(storePath + '/' + SEALED_NAME))).status === 404; } catch (e) { gone = false; } // a network error or 5xx is not "gone"
+    if (gone) {
+      dropDeviceCaches(storePath, sealedCache, deltaCache, daysCache, parkingCache, statusCache, markerCache);
+      if (activeStore === storePath) { clearTrace(); sealedSets = null; sealedMeta = null; lastNewsMs = 0; clearDays(); removeOverlay(storePath); renderStatusBox(); }
+      setStatus(t('unpair.copyDeleted'), 'err');
+      return;
+    }
     setStatus(t('unpair.missingCopy'), 'err');
     return;
   }
@@ -411,9 +440,9 @@ async function showStore(storePath) {
     entry = await busy.run(t('busy_opening'), (task) => openSealed(file, pr.passphrase, storeNode, (done, total) => task.progress(t('busy_opening_n', { done, total }))));
   } catch (e) {
     setStatus(isNetworkError(e)
-        ? `Cannot read the trace of ${storePath}: ${e.message}. Retrying at the next refresh.`
+        ? `Cannot read the trace of ${phoneName(storePath)}: ${e.message}. Retrying at the next refresh.`
         : e.name === 'TruncatedSealError' // CR-B6: not "another pairing"
-        ? `The copy of ${storePath} on the server is empty or incomplete. Read again when the phone replaces it.`
+        ? `The copy of ${phoneName(storePath)} on the server is empty or incomplete. Read again when the phone replaces it.`
         : 'The saved key no longer opens this phone\'s trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (🔗). Not retrying until the file changes.', 'err');
     return;
   }
@@ -422,8 +451,8 @@ async function showStore(storePath) {
   sealedMeta = entry.env;
   sealedSets = entry.sets;
   lastNewsMs = newsTimeOf(entry, file);
-  deviceInfo.set(storePath, { env: entry.env });
-  rememberName(storePath, { env: entry.env });
+  deviceInfo.set(storePath, { env: entry.env, deltas: entry.deltas });
+  rememberName(storePath, { env: entry.env, deltas: entry.deltas });
   if (changed || !traceLayer) await drawTraceSetsBusy(sealedSets); // redraw also after a mode switch cleared the map
   setDevTitle('🐸 ' + deviceTitle(storePath));
   setStatus(`Trace ${sealedSets.filtered.length} pt(s) / ${sealedSets.noRaw ? 'raw stays on the phone' : 'raw ' + sealedSets.raw.length + ' pt(s)'} — ${snapshotText(entry, file, !!statusOf(storePath), storeNode)}`, 'ok');
@@ -496,8 +525,8 @@ async function refreshOverlays() {
     try {
       const entry = await openSealed(file, pr.passphrase, node);
       if (appMode !== 'murena' || dir === activeStore) continue; // the user moved on meanwhile
-      deviceInfo.set(dir, { env: entry.env });
-      rememberName(dir, { env: entry.env });
+      deviceInfo.set(dir, { env: entry.env, deltas: entry.deltas });
+      rememberName(dir, { env: entry.env, deltas: entry.deltas });
       if (!overlays.has(dir) || overlays.get(dir).sets !== entry.sets) drawOverlay(dir, entry.sets);
     } catch (e) { /* this phone's key no longer opens its copy: it is simply not drawn; selecting it explains why */ }
   }
@@ -539,16 +568,32 @@ function renderDeviceList() {
     const sub = [main ? 'selected' : '', st.name, env && env.exportedAt ? 'as of ' + when(env.exportedAt) : ''].filter(Boolean).join(' · ');
     return `<li class="dev-row${hidden ? ' off' : ''}${main ? ' main' : ''}" data-dir="${escHtml(dir)}">
       <button class="dev-eye" aria-pressed="${!hidden}" title="${hidden ? 'Show' : 'Hide'} on the map" aria-label="${hidden ? 'Show' : 'Hide'} ${escHtml(label)} on the map">${hidden ? '🙈' : '👁'}</button>
+      <button class="dev-rename" title="Rename this phone (kept on this computer only)" aria-label="Rename ${escHtml(label)}">✎</button>
       <button class="dev-pick" title="Select this phone: details, ← → stepping, phases">${frogSvg(st, 30, 27)}<span class="dev-txt"><b>${escHtml(label)}</b><small>${escHtml(sub)}</small></span></button>
     </li>`;
   }).join('');
 }
 
+/* V-I1b: rename form (one for the Phones list and the folder picker). An empty name goes back to the automatic one. */
+let renamingDir = null;
+function openRename(dir) {
+  renamingDir = dir;
+  $('renameInput').value = customNames[dir] || '';
+  $('renameInput').placeholder = isUnnamed(dir, nameSources(dir), deviceNames, customNames) ? 'e.g. Anna phone' : phoneName(dir);
+  $('renameForm').hidden = false;
+  $('renameInput').focus();
+}
+function closeRename() { renamingDir = null; $('renameForm').hidden = true; }
+$('renameForm').onsubmit = (e) => { e.preventDefault(); if (renamingDir) saveCustomName(renamingDir, $('renameInput').value); closeRename(); };
+$('renameCancel').onclick = closeRename;
+$('renameFolderBtn').onclick = () => { const s = $('deviceSelect').value || activeStore; if (s) openRename(s); };
+
 $('deviceList').onclick = (e) => {
   const li = e.target.closest('.dev-row');
   if (!li) return;
   const dir = li.dataset.dir;
-  if (e.target.closest('.dev-eye')) setDeviceVisible(dir, hiddenDevices.has(dir));
+  if (e.target.closest('.dev-rename')) openRename(dir);
+  else if (e.target.closest('.dev-eye')) setDeviceVisible(dir, hiddenDevices.has(dir));
   else if (e.target.closest('.dev-pick')) selectStore(dir);
 };
 

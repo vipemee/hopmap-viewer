@@ -455,3 +455,4 @@ button.cal-cell:hover { border-color: var(--g-400); }
 .cal-card h3 { margin: 0 0 4px; font-size: 14px; }
 .cal-legend { margin-top: 10px; }
 .cal-size { display: inline-block; border-radius: 50%; background: var(--muted); margin-right: 5px; vertical-align: middle; }
+#sidebar .dev-rename { width: 34px; flex: none; padding: 0; font-size: 15px; border-radius: 8px; }

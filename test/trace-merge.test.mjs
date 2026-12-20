@@ -161,4 +161,27 @@ const ts = (list) => list.map((f) => Date.parse(f.properties.timestamp) - T0).ma
   }
   console.log('isDrawablePoint: valid points kept, missing / text / NaN / out-of-range coordinates and non-points left out: OK');
 }
+// V-I1c: "Delete all my trace": a base with 15 points, then an EMPTY base (new baseId, no deltas) = zero points, whatever
+// old deltas are left on the server, whether or not the new base carries a baseId.
+{
+  const feat = (i) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [2 + i / 1000, 48] }, properties: { timestamp: '2026-12-08T10:' + String(i).padStart(2, '0') + ':00Z' } });
+  const pts = Array.from({ length: 15 }, (_, i) => feat(i));
+  const base = { v: 2, kind: 'hopmap-trace', exportedAt: '2026-12-08T11:00:00Z', baseId: '111', filtered: pts };
+  const emptyId = { v: 2, kind: 'hopmap-trace', exportedAt: '2026-12-20T10:00:00Z', baseId: '222', filtered: [] };
+  const emptyNo = { v: 2, kind: 'hopmap-trace', exportedAt: '2026-12-20T10:00:00Z', filtered: [] };
+  const sets = (env, deltaLists = []) => combineSets(traceSets(env), deltaLists);
+  assert.strictEqual(sets(base).filtered.length, 15);
+  assert.strictEqual(sets(emptyId).filtered.length, 0);
+  assert.strictEqual(sets(emptyNo).filtered.length, 0);
+  // old deltas of the old base (baseId 111) are not read for the new base (222), and not at all without a baseId
+  const store = { type: 'dir', children: [{ type: 'dir', name: 'viewer-delta', children: [{ type: 'file', name: '111-000000.sealed' }, { type: 'file', name: '111-000001.sealed' }] }] };
+  assert.deepStrictEqual(deltaFilesFor(store, '222'), []);
+  assert.deepStrictEqual(deltaFilesFor(store, emptyNo.baseId), []);
+  // a delta that slips through for another baseId carries no points either
+  assert.strictEqual(deltaFeatures({ kind: 'hopmap-trace-delta', baseId: '111', filtered: pts }, '222'), null);
+  // the empty set stays empty after the merge (nothing falls back to an older set)
+  assert.strictEqual(sets(emptyId, []).filtered.length, 0);
+  assert.strictEqual(sets(emptyId, [[]]).filtered.length, 0);
+  console.log('V-I1c empty base after delete-all: zero points OK');
+}
 console.log('trace-merge tests: ALL OK');

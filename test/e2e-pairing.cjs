@@ -695,6 +695,37 @@ async function run() {
   if ((await animalOf('HopMap/solo/phone2')) === firstAnimal) throw new Error('both phones share one animal');
   ok('several phones: both on the map with different animals, hide/show per phone, animals stay put');
 
+  // V-I1b: a phone with no name sent is never shown by its folder path; the owner can name it, and the name sticks.
+  const rowName = (dir) => js(`document.querySelector('.dev-row[data-dir="${dir}"] .dev-txt b').textContent`);
+  const optName = (dir) => js(`[...document.querySelectorAll('#deviceSelect option')].find((o) => o.value === ${JSON.stringify(dir)}).textContent`);
+  const n2 = await rowName('HopMap/solo/phone2');
+  if (/HopMap\/|solo\//.test(n2) || !/^Phone \(id phon\)$/.test(n2)) throw new Error('unnamed phone label: ' + n2);
+  if (/HopMap\/solo/.test(await optName('HopMap/solo/aaaa-other'))) throw new Error('folder picker shows a folder path');
+  await js(`document.querySelector('.dev-row[data-dir="HopMap/solo/phone2"] .dev-rename').click()`);
+  await waitFor(`!document.getElementById('renameForm').hidden`, 'rename form open');
+  await js(`(() => { const i = document.getElementById('renameInput'); i.value = 'Anna phone'; document.getElementById('renameForm').requestSubmit(); })()`);
+  await waitFor(`document.querySelector('.dev-row[data-dir="HopMap/solo/phone2"] .dev-txt b').textContent === 'Anna phone'`, 'renamed in the Phones list');
+  if (!/^Anna phone/.test(await optName('HopMap/solo/phone2'))) throw new Error('renamed phone not in the folder picker');
+  if ((await rowName('HopMap/solo/mydevice')) === 'Anna phone') throw new Error('rename leaked to the other phone');
+  ok('device name: unnamed phone shows "Phone (id xxxx)" never a path; owner rename shows in the Phones list and the folder picker');
+
+  // V-I1c: the phone deleted its viewer copy (Delete all my trace on a build that deletes it): no old points stay on
+  // screen, the pairing is kept, and the trace comes back when the phone uploads a copy again.
+  {
+    const P2 = 'HopMap/solo/phone2/keystore.sealed.viewer';
+    await selectDevice('HopMap/solo/phone2');
+    await waitFor(`/Trace 4 pt/.test(document.getElementById('davStatus').textContent)`, 'phone2 shown before its copy is deleted');
+    files.delete(P2);
+    await js(`document.getElementById('refreshBtn').click()`);
+    await waitFor(`/removed its copy of the trace/.test(document.getElementById('davStatus').textContent)`, 'deleted copy says so');
+    await waitFor(`document.querySelectorAll('.frog-icon').length === 1`, 'the deleted phone is no longer drawn (only the other phone)');
+    if (!(await js(`!!document.querySelector('.dev-row[data-dir="HopMap/solo/phone2"]')`))) throw new Error('pairing lost after the copy was deleted');
+    putFile(P2, await seal(trace(4), Pair.passphraseOf(second.P)));
+    await js(`document.getElementById('refreshBtn').click()`);
+    await waitFor(`/Trace 4 pt/.test(document.getElementById('davStatus').textContent)`, 'trace back after a new copy');
+    ok('phone deleted its viewer copy: no old points shown, pairing kept, trace back with the next copy');
+  }
+
   // Forget one phone: the other stays paired.
   await selectDevice('HopMap/solo/phone2');
   await waitFor(`/Trace 4 pt/.test(document.getElementById('davStatus').textContent)`, 'phone2 selected');
@@ -712,14 +743,14 @@ async function run() {
   // UPLOAD-LAYOUT 5.1 rule 3: a missing viewer copy is NOT an unpair (delete-all keeps the pairing): key kept.
   files.delete('HopMap/solo/mydevice/keystore.sealed.viewer');
   await js(`document.getElementById('refreshBtn').click()`);
-  await waitFor(`/copy of this phone is missing/.test(document.getElementById('davStatus').textContent)`, 'missing-copy message');
+  await waitFor(`/removed its copy of the trace/.test(document.getElementById('davStatus').textContent)`, 'missing-copy message');
   if (!fs.existsSync(path.join(tmp, 'account.sealed'))) throw new Error('key dropped on a missing copy');
   ok('missing viewer copy → "copy is missing", the key is kept (no auto-forget on a 404)');
 
   // Rule 2: a marker left by an earlier pairing (sealed with another P) is ignored.
   putFile('HopMap/solo/mydevice/viewer-unpaired.sealed', await seal(JSON.stringify({ v: 1, kind: 'hopmap-viewer-unpaired', unpairedAt: new Date().toISOString() }), 'an-earlier-pairing-key'));
   await js(`document.getElementById('refreshBtn').click()`);
-  await waitFor(`/copy of this phone is missing/.test(document.getElementById('davStatus').textContent)`, 'leftover marker ignored');
+  await waitFor(`/removed its copy of the trace/.test(document.getElementById('davStatus').textContent)`, 'leftover marker ignored');
   await new Promise((r) => setTimeout(r, 1500));
   if (!fs.existsSync(path.join(tmp, 'account.sealed'))) throw new Error('key dropped on a leftover marker');
   ok('unpair marker of an earlier pairing → ignored, key kept');

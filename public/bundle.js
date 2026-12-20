@@ -214,6 +214,7 @@
     "pair.err.sealTimeout": "The phone did not publish the trace for this desktop within {minutes} minutes. On the phone, tap \u201CMatches\u201D when both codes are equal, and check that it is online. Then try again.",
     "pair.err.clockAhead": "This computer's clock is about {minutes} min ahead of the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
     "unpair.autoForgotten": "This phone unpaired this desktop; its data was removed. Pair again with the link button (\u{1F517}).",
+    "unpair.copyDeleted": 'The phone removed its copy of the trace from the server (for example after "Delete all my trace"): nothing is shown. The pairing is kept; the trace comes back when the phone uploads a new copy.',
     "unpair.missingCopy": 'The viewer copy of this phone is missing on the server (the key is kept, the last trace stays on screen). If you unpaired this desktop on a phone with an older app, use Advanced > "Forget this phone"; otherwise the phone will upload a new copy.',
     "pair.err.clockBehind": "This computer's clock is about {minutes} min behind the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
     "pair.countdown": "This code expires in {time}",
@@ -2251,12 +2252,36 @@
     const man = text(device.manufacturer), mod = text(device.model);
     return (man && mod && mod.toLowerCase().startsWith(man.toLowerCase()) ? mod : [man, mod].filter(Boolean).join(" ")).trim();
   }
-  function nameFrom({ env, status } = {}) {
-    return modelName(env && env.device) || modelName(status && status.device) || text(status && status.deviceName) || "";
+  function nameFrom({ env, status, deltas } = {}) {
+    return text(status && status.deviceName) || newestDeltaName(deltas) || text(env && env.deviceName) || modelName(env && env.device) || modelName(status && status.device) || "";
+  }
+  function newestDeltaName(deltas) {
+    if (!Array.isArray(deltas)) return "";
+    const key = (d) => Number.isFinite(d && d.seq) ? d.seq : -1;
+    const at = (d) => {
+      const t2 = Date.parse(d && d.exportedAt);
+      return Number.isFinite(t2) ? t2 : 0;
+    };
+    const sorted = deltas.filter((d) => d && text(d.deviceName)).sort((a, b) => key(b) - key(a) || at(b) - at(a));
+    return sorted.length ? text(sorted[0].deviceName) : "";
   }
   var idOf = (dir) => String(dir || "").split("/").filter(Boolean).pop() || String(dir || "");
-  function displayName(dir, sources, remembered) {
-    return nameFrom(sources) || text(remembered && remembered[dir]) || idOf(dir);
+  function fallbackLabel(dir) {
+    const id = idOf(dir).replace(/[^A-Za-z0-9]/g, "");
+    return id ? `Phone (id ${id.slice(0, 4)})` : "Phone";
+  }
+  function displayName(dir, sources, remembered, custom) {
+    return text(custom && custom[dir]) || nameFrom(sources) || text(remembered && remembered[dir]) || fallbackLabel(dir);
+  }
+  function isUnnamed(dir, sources, remembered, custom) {
+    return !(text(custom && custom[dir]) || nameFrom(sources) || text(remembered && remembered[dir]));
+  }
+  function setCustomName(custom, dir, name) {
+    const n = text(name).replace(/\s+/g, " ").slice(0, 60);
+    const next = { ...custom || {} };
+    if (n) next[dir] = n;
+    else delete next[dir];
+    return next;
   }
   function remember(remembered, dir, sources) {
     const n = nameFrom(sources);
@@ -2764,9 +2789,31 @@
     }
     if (scanData) renderDeviceSelect();
   }
+  var customNames = {};
+  try {
+    customNames = JSON.parse(localStorage.getItem("hopmap.deviceCustomNames") || "{}") || {};
+  } catch (e) {
+    customNames = {};
+  }
+  function saveCustomName(dir, name) {
+    customNames = setCustomName(customNames, dir, name);
+    try {
+      localStorage.setItem("hopmap.deviceCustomNames", JSON.stringify(customNames));
+    } catch (e) {
+    }
+    refreshPhoneNames();
+  }
   function phoneName(dir) {
+    return displayName(dir, nameSources(dir), deviceNames, customNames);
+  }
+  function nameSources(dir) {
     const env = dir === activeStore && sealedMeta ? sealedMeta : deviceInfo.get(dir)?.env;
-    return displayName(dir, { env, status: statusCache.get(dir)?.status }, deviceNames);
+    return { env, deltas: deviceInfo.get(dir)?.deltas, status: statusCache.get(dir)?.status };
+  }
+  function refreshPhoneNames() {
+    if (scanData) renderDeviceSelect();
+    renderDeviceList();
+    if (activeStore && appMode === "murena") setDevTitle("\u{1F438} " + deviceTitle(activeStore));
   }
   function setDevTitle(t2) {
     const el = $("devTitle");
@@ -2792,7 +2839,7 @@
     const stores = collectStores(scanData.tree);
     sel.innerHTML = stores.map((s) => {
       const n = phoneName(s);
-      return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n === idOf(s) ? s : n)}${pairingFor(s) ? "  \u2714 paired" : "  (not paired)"}</option>`;
+      return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n)}${pairingFor(s) ? "  \u2714 paired" : "  (not paired)"}</option>`;
     }).join("");
     if (activeStore && stores.includes(activeStore)) sel.value = activeStore;
   }
@@ -2818,7 +2865,7 @@
         try {
           const env = await unsealKeystore(await fetchFile(f.path), passphrase);
           const feats = deltaFeatures(env, baseId);
-          deltaCache[f.path] = feats ? { features: feats, exportedAt: env.exportedAt } : { bad: true, mtime: f.mtime };
+          deltaCache[f.path] = feats ? { features: feats, exportedAt: env.exportedAt, deviceName: env.deviceName, seq: env.seq } : { bad: true, mtime: f.mtime };
         } catch (e) {
           if (!isNetworkError(e)) deltaCache[f.path] = { bad: true, mtime: f.mtime };
         }
@@ -2830,17 +2877,18 @@
   var deltaInFlight = /* @__PURE__ */ new Map();
   async function openSealed(file, passphrase, storeNode, onProgress) {
     let entry = sealedCache[file.path];
-    if (entry && entry.mtime === file.mtime && entry.passphrase === passphrase) {
+    const stamp = file.mtime + "|" + (file.size ?? "");
+    if (entry && entry.mtime === stamp && entry.passphrase === passphrase) {
       if (entry.error) throw entry.error;
     } else {
       try {
-        const env = await shareInFlight(unsealInFlight, file.path + "|" + file.mtime + "|" + passphrase, async () => unsealKeystore(await fetchFile(file.path), passphrase));
-        entry = { mtime: file.mtime, passphrase, env, baseSets: traceSets(env), sets: null, deltaSig: null, deltas: [] };
+        const env = await shareInFlight(unsealInFlight, file.path + "|" + stamp + "|" + passphrase, async () => unsealKeystore(await fetchFile(file.path), passphrase));
+        entry = { mtime: stamp, passphrase, env, baseSets: traceSets(env), sets: null, deltaSig: null, deltas: [] };
         entry.sets = entry.baseSets;
         sealedCache[file.path] = entry;
         for (const k of staleDeltaKeys(deltaCache, dirOf(file.path), env.baseId, parseDeltaName)) delete deltaCache[k];
       } catch (e) {
-        if (!isNetworkError(e)) sealedCache[file.path] = { mtime: file.mtime, passphrase, error: e };
+        if (!isNetworkError(e)) sealedCache[file.path] = { mtime: stamp, passphrase, error: e };
         throw e;
       }
     }
@@ -2895,10 +2943,30 @@
         clearDays();
         setDevTitle("\u{1F438} " + deviceTitle(storePath));
       }
-      setStatus(`${storePath} is a phone this desktop is not paired with. Use \u201CPair another phone\u201D (\u{1F517}) to add it.`, "err");
+      setStatus(`${phoneName(storePath)} is a phone this desktop is not paired with. Use \u201CPair another phone\u201D (\u{1F517}) to add it.`, "err");
       return;
     }
     if (!file) {
+      let gone = false;
+      try {
+        gone = (await apiFetch("/api/webdav/file?path=" + encodeURIComponent(storePath + "/" + SEALED_NAME))).status === 404;
+      } catch (e) {
+        gone = false;
+      }
+      if (gone) {
+        dropDeviceCaches(storePath, sealedCache, deltaCache, daysCache, parkingCache, statusCache, markerCache);
+        if (activeStore === storePath) {
+          clearTrace();
+          sealedSets = null;
+          sealedMeta = null;
+          lastNewsMs = 0;
+          clearDays();
+          removeOverlay(storePath);
+          renderStatusBox();
+        }
+        setStatus(t("unpair.copyDeleted"), "err");
+        return;
+      }
       setStatus(t("unpair.missingCopy"), "err");
       return;
     }
@@ -2907,7 +2975,7 @@
       if (!statusCache.has(storePath)) await pollStatus(storePath);
       entry = await busy.run(t("busy_opening"), (task) => openSealed(file, pr.passphrase, storeNode, (done, total) => task.progress(t("busy_opening_n", { done, total }))));
     } catch (e) {
-      setStatus(isNetworkError(e) ? `Cannot read the trace of ${storePath}: ${e.message}. Retrying at the next refresh.` : e.name === "TruncatedSealError" ? `The copy of ${storePath} on the server is empty or incomplete. Read again when the phone replaces it.` : `The saved key no longer opens this phone's trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (\u{1F517}). Not retrying until the file changes.`, "err");
+      setStatus(isNetworkError(e) ? `Cannot read the trace of ${phoneName(storePath)}: ${e.message}. Retrying at the next refresh.` : e.name === "TruncatedSealError" ? `The copy of ${phoneName(storePath)} on the server is empty or incomplete. Read again when the phone replaces it.` : `The saved key no longer opens this phone's trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (\u{1F517}). Not retrying until the file changes.`, "err");
       return;
     }
     if (activeStore !== storePath || appMode !== "murena") return;
@@ -2915,8 +2983,8 @@
     sealedMeta = entry.env;
     sealedSets = entry.sets;
     lastNewsMs = newsTimeOf(entry, file);
-    deviceInfo.set(storePath, { env: entry.env });
-    rememberName(storePath, { env: entry.env });
+    deviceInfo.set(storePath, { env: entry.env, deltas: entry.deltas });
+    rememberName(storePath, { env: entry.env, deltas: entry.deltas });
     if (changed || !traceLayer) await drawTraceSetsBusy(sealedSets);
     setDevTitle("\u{1F438} " + deviceTitle(storePath));
     setStatus(`Trace ${sealedSets.filtered.length} pt(s) / ${sealedSets.noRaw ? "raw stays on the phone" : "raw " + sealedSets.raw.length + " pt(s)"} \u2014 ${snapshotText(entry, file, !!statusOf(storePath), storeNode)}`, "ok");
@@ -2978,8 +3046,8 @@
       try {
         const entry = await openSealed(file, pr.passphrase, node);
         if (appMode !== "murena" || dir === activeStore) continue;
-        deviceInfo.set(dir, { env: entry.env });
-        rememberName(dir, { env: entry.env });
+        deviceInfo.set(dir, { env: entry.env, deltas: entry.deltas });
+        rememberName(dir, { env: entry.env, deltas: entry.deltas });
         if (!overlays.has(dir) || overlays.get(dir).sets !== entry.sets) drawOverlay(dir, entry.sets);
       } catch (e) {
       }
@@ -3022,15 +3090,39 @@
       const sub = [main ? "selected" : "", st.name, env && env.exportedAt ? "as of " + when(env.exportedAt) : ""].filter(Boolean).join(" \xB7 ");
       return `<li class="dev-row${hidden ? " off" : ""}${main ? " main" : ""}" data-dir="${escHtml(dir)}">
       <button class="dev-eye" aria-pressed="${!hidden}" title="${hidden ? "Show" : "Hide"} on the map" aria-label="${hidden ? "Show" : "Hide"} ${escHtml(label)} on the map">${hidden ? "\u{1F648}" : "\u{1F441}"}</button>
+      <button class="dev-rename" title="Rename this phone (kept on this computer only)" aria-label="Rename ${escHtml(label)}">\u270E</button>
       <button class="dev-pick" title="Select this phone: details, \u2190 \u2192 stepping, phases">${frogSvg(st, 30, 27)}<span class="dev-txt"><b>${escHtml(label)}</b><small>${escHtml(sub)}</small></span></button>
     </li>`;
     }).join("");
   }
+  var renamingDir = null;
+  function openRename(dir) {
+    renamingDir = dir;
+    $("renameInput").value = customNames[dir] || "";
+    $("renameInput").placeholder = isUnnamed(dir, nameSources(dir), deviceNames, customNames) ? "e.g. Anna phone" : phoneName(dir);
+    $("renameForm").hidden = false;
+    $("renameInput").focus();
+  }
+  function closeRename() {
+    renamingDir = null;
+    $("renameForm").hidden = true;
+  }
+  $("renameForm").onsubmit = (e) => {
+    e.preventDefault();
+    if (renamingDir) saveCustomName(renamingDir, $("renameInput").value);
+    closeRename();
+  };
+  $("renameCancel").onclick = closeRename;
+  $("renameFolderBtn").onclick = () => {
+    const s = $("deviceSelect").value || activeStore;
+    if (s) openRename(s);
+  };
   $("deviceList").onclick = (e) => {
     const li = e.target.closest(".dev-row");
     if (!li) return;
     const dir = li.dataset.dir;
-    if (e.target.closest(".dev-eye")) setDeviceVisible(dir, hiddenDevices.has(dir));
+    if (e.target.closest(".dev-rename")) openRename(dir);
+    else if (e.target.closest(".dev-eye")) setDeviceVisible(dir, hiddenDevices.has(dir));
     else if (e.target.closest(".dev-pick")) selectStore(dir);
   };
   var busy = createBusy({

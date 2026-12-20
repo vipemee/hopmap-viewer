@@ -10,6 +10,7 @@ export default {
   'pair.err.sealTimeout': 'The phone did not publish the trace for this desktop within {minutes} minutes. On the phone, tap “Matches” when both codes are equal, and check that it is online. Then try again.',
   'pair.err.clockAhead': "This computer's clock is about {minutes} min ahead of the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
   'unpair.autoForgotten': 'This phone unpaired this desktop; its data was removed. Pair again with the link button (🔗).',
+  'unpair.copyDeleted': 'The phone removed its copy of the trace from the server (for example after "Delete all my trace"): nothing is shown. The pairing is kept; the trace comes back when the phone uploads a new copy.',
   'unpair.missingCopy': 'The viewer copy of this phone is missing on the server (the key is kept, the last trace stays on screen). If you unpaired this desktop on a phone with an older app, use Advanced > "Forget this phone"; otherwise the phone will upload a new copy.',
   'pair.err.clockBehind': "This computer's clock is about {minutes} min behind the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
   'pair.countdown': 'This code expires in {time}',

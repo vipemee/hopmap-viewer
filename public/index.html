@@ -46,6 +46,12 @@
       <p id="pairHint" class="warn-box" hidden>⚠ This desktop is not paired with your phone yet. If you lose your phone, you won’t be able to see where it is from here. Pair it now, while you still have it.</p>
       <span id="davStatus" class="status" role="status" aria-live="polite"></span>
 
+      <form id="renameForm" class="hint" hidden>
+        <label>Name of this phone (kept on this computer only): <input id="renameInput" type="text" maxlength="60" autocomplete="off"></label>
+        <button type="submit" class="mini">Save</button> <button type="button" id="renameCancel" class="mini ghost">Cancel</button>
+        <span class="hint">Leave empty to use the name the phone sends.</span>
+      </form>
+
       <div id="devicesSection" hidden>
         <h2>Phones</h2>
         <ul id="deviceList" class="dev-list"></ul>
@@ -54,7 +60,7 @@
 
       <div id="foldersSection" hidden>
         <h2>Folders</h2>
-        <p class="hint block">Device: <select id="deviceSelect"></select></p>
+        <p class="hint block">Device: <select id="deviceSelect"></select> <button id="renameFolderBtn" class="mini ghost" title="Rename the selected phone (kept on this computer only)">✎ Rename</button></p>
         <div id="tree" class="tree">loading…</div>
         <p class="hint">Auto-refresh every 30 s. <button id="refreshBtn" class="mini">Refresh</button></p>
       </div>
