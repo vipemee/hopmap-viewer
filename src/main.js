@@ -26,7 +26,8 @@ import { t, setLocale, pickLocale } from './i18n/index.mjs';
 import { UNPAIR_MARKER, checkUnpairMarker, dropDeviceCaches, staleDeltaKeys } from './unpair.mjs';
 import { makeApiFetch, fetchBytes, isNetworkError } from './api-fetch.mjs';
 import { makeSerialRunner, shareInFlight } from './single-flight.mjs';
-import { displayName, remember, isUnnamed, setCustomName } from './device-name.mjs';
+import { displayName, remember, isUnnamed, setCustomName, nameSource } from './device-name.mjs';
+import { classifyPhones, STATE, diagnosticLine } from './phones.mjs';
 import { parkingFlags, groupFlags, groupPopupText } from './parking-flags.mjs';
 import { parsePrefs, modeOf, withMode, withParkingMerge, VIEW_LIVE, VIEW_TRACE } from './view-prefs.mjs';
 import { createBusy, nextFrame } from './busy.mjs';
@@ -76,6 +77,7 @@ let paired = null;       // { passphrase, sealedPath } | null: the most recently
 /* One key per phone (several phones can share a Murena account): the pairing of a device folder is
  * found by the folder of its keystore.sealed.viewer. `paired` is the latest one (opens first). */
 let pairings = [];       // [{ passphrase, sealedPath }]
+const copyState = {};    // V-I5: phone folder -> 'ok' | 'bad' (its saved key opened / failed to open the viewer copy)
 const pairingFor = (storePath) => pairings.find((x) => dirOf(x.sealedPath) === storePath) || null;
 async function savePairings() {
   if (!window.electronSecret) return;
@@ -130,7 +132,10 @@ async function refreshScanNow() {
   if (await forgetUnpairedPhones()) { renderTree(scanData.tree); renderDeviceSelect(); updatePairHint(); return; }
   // Only in murena live mode: in import mode the displayed trace stays the imported one.
   if (appMode !== 'murena' || !paired) return;
-  if (!activeStore) activeStore = paired.sealedPath ? dirOf(paired.sealedPath) : null;
+  // V-I5: never stay on a folder that is gone from the server: take the last phone that is really paired
+  const live = phoneEntries().filter((e) => e.paired).map((e) => e.dir);
+  const cur = phoneEntries().find((e) => e.dir === activeStore);
+  if (!activeStore || (cur && cur.state === STATE.GONE)) activeStore = live.length ? live[live.length - 1] : (paired.sealedPath ? dirOf(paired.sealedPath) : null);
   if (activeStore) await showStore(activeStore);
   await refreshOverlays();
 }
@@ -303,7 +308,9 @@ function renderDeviceSelect() {
   const sel = $('deviceSelect');
   if (!sel || !scanData) return;
   const stores = collectStores(scanData.tree);
-  sel.innerHTML = stores.map((s) => { const n = phoneName(s); return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n)}${pairingFor(s) ? '  ✔ paired' : '  (not paired)'}</option>`; }).join('');
+  const byDir = new Map(phoneEntries().map((e) => [e.dir, e]));
+  const tag = { [STATE.PAIRED]: '  ✔ paired', [STATE.NOT_PAIRED]: '  (not paired)', [STATE.COPY_MISSING]: '  (no viewer copy: not paired)', [STATE.KEY_STALE]: '  (key no longer opens the copy)' };
+  sel.innerHTML = stores.map((s) => { const n = phoneName(s); return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n)}${tag[(byDir.get(s) || {}).state] || ''}</option>`; }).join('');
   if (activeStore && stores.includes(activeStore)) sel.value = activeStore;
 }
 
@@ -435,6 +442,7 @@ async function showStore(storePath) {
     try { gone = (await apiFetch('/api/webdav/file?path=' + encodeURIComponent(storePath + '/' + SEALED_NAME))).status === 404; } catch (e) { gone = false; } // a network error or 5xx is not "gone"
     if (gone) {
       dropDeviceCaches(storePath, sealedCache, deltaCache, daysCache, parkingCache, statusCache, markerCache);
+      delete copyState[storePath];
       if (activeStore === storePath) { clearTrace(); sealedSets = null; sealedMeta = null; lastNewsMs = 0; clearDays(); removeOverlay(storePath); renderStatusBox(); }
       setStatus(t('unpair.copyDeleted'), 'err');
       return;
@@ -446,7 +454,9 @@ async function showStore(storePath) {
   try {
     if (!statusCache.has(storePath)) await pollStatus(storePath);
     entry = await busy.run(t('busy_opening'), (task) => openSealed(file, pr.passphrase, storeNode, (done, total) => task.progress(t('busy_opening_n', { done, total }))));
+    copyState[storePath] = 'ok';
   } catch (e) {
+    if (!isNetworkError(e) && e.name !== 'TruncatedSealError') { copyState[storePath] = 'bad'; renderDeviceList(); }
     setStatus(isNetworkError(e)
         ? `Cannot read the trace of ${phoneName(storePath)}: ${e.message}. Retrying at the next refresh.`
         : e.name === 'TruncatedSealError' // CR-B6: not "another pairing"
@@ -532,11 +542,12 @@ async function refreshOverlays() {
     if (!file) { removeOverlay(dir); continue; }
     try {
       const entry = await openSealed(file, pr.passphrase, node);
+      copyState[dir] = 'ok';
       if (appMode !== 'murena' || dir === activeStore) continue; // the user moved on meanwhile
       deviceInfo.set(dir, { env: entry.env, deltas: entry.deltas });
       rememberName(dir, { env: entry.env, deltas: entry.deltas });
       if (!overlays.has(dir) || overlays.get(dir).sets !== entry.sets) drawOverlay(dir, entry.sets);
-    } catch (e) { /* this phone's key no longer opens its copy: it is simply not drawn; selecting it explains why */ }
+    } catch (e) { if (!isNetworkError(e) && e.name !== 'TruncatedSealError') copyState[dir] = 'bad'; /* this phone's key no longer opens its copy: it is simply not drawn; selecting it explains why */ }
   }
   applyVisibility();
 }
@@ -564,12 +575,47 @@ function setDeviceVisible(dir, on) {
   applyVisibility();
 }
 
+/** V-I5: every phone the viewer knows, built from the FOLDERS on the server plus the saved pairings that no longer have one. */
+function phoneEntries() {
+  const scanOk = !!(davConnected && scanData && scanData.tree && scanData.root !== '(not connected)');
+  // the folders that look like a phone, plus any folder that a saved pairing points to and that still exists (an emptied
+  // folder holds no copy and no pos.bin any more, but it is not "gone": the server still has it)
+  const dirsOf = scanOk ? [...new Set([...collectStores(scanData.tree), ...pairings.map((x) => dirOf(x.sealedPath)).filter((d) => { const n = findNode(scanData.tree, d); return n && n.type === 'dir'; })])] : [];
+  const folders = dirsOf.map((dir) => { const n = findNode(scanData.tree, dir); return { dir, hasCopy: !!(n && findFile(n, SEALED_NAME)) }; });
+  return classifyPhones({ folders, pairingDirs: pairings.map((x) => dirOf(x.sealedPath)), copyState, scanOk });
+}
+const hasLivePair = () => phoneEntries().some((e) => e.paired);
+
+/** Advanced > Phones: one plain line per phone, so the owner can paste it instead of a screenshot. */
+function renderPhonesDiag() {
+  const el = $('phonesDiag');
+  if (!el) return;
+  const lines = phoneEntries().map((e) => diagnosticLine(e, nameSource(e.dir, nameSources(e.dir), deviceNames, customNames)));
+  el.textContent = lines.length ? lines.join('\n') : '(no phone folder on the server, no saved pairing)';
+}
+
+const EXTRA_TEXT = {
+  [STATE.NOT_PAIRED]: 'not paired',
+  [STATE.COPY_MISSING]: 'paired before, but the folder holds no viewer copy: not paired',
+  [STATE.KEY_STALE]: 'the saved key no longer opens its copy',
+  [STATE.GONE]: 'No longer on the server',
+};
+
 function renderDeviceList() {
   const sec = $('devicesSection'), host = $('deviceList');
   if (!sec || !host) return;
-  sec.hidden = !pairings.length;
+  const entries = phoneEntries();
+  sec.hidden = !entries.length;
+  renderPhonesDiag();
   const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString(undefined, { hour12: false, dateStyle: 'short', timeStyle: 'short' }); };
-  host.innerHTML = pairings.map((x) => dirOf(x.sealedPath)).sort().map((dir) => {
+  const extra = entries.filter((e) => !e.paired).map((e) => {
+    const label = e.state === STATE.GONE ? phoneName(e.dir) : deviceLabel(e.dir);
+    const action = e.state === STATE.NOT_PAIRED
+      ? '<button class="dev-pair mini" title="Pair this desktop with a phone">🔗 Pair</button>'
+      : '<button class="dev-forget mini" title="Remove the saved key of this phone from this computer">🗑 Forget</button>';
+    return `<li class="dev-extra" data-dir="${escHtml(e.dir)}"><span class="dev-txt"><b>${escHtml(label)}</b><small>${escHtml(EXTRA_TEXT[e.state] || '')}</small></span>${action}<button class="dev-rename" title="Rename this phone (kept on this computer only)" aria-label="Rename ${escHtml(label)}">✎</button></li>`;
+  }).join('');
+  host.innerHTML = entries.filter((e) => e.paired).map((e) => e.dir).sort().map((dir) => {
     const st = deviceStyle(dir);
     const env = deviceInfo.get(dir)?.env;
     const hidden = hiddenDevices.has(dir);
@@ -581,7 +627,7 @@ function renderDeviceList() {
       <button class="dev-rename" title="Rename this phone (kept on this computer only)" aria-label="Rename ${escHtml(label)}">✎</button>
       <button class="dev-pick" title="Select this phone: details, ← → stepping, phases">${frogSvg(st, 30, 27)}<span class="dev-txt"><b>${escHtml(label)}</b><small>${escHtml(sub)}</small></span></button>
     </li>`;
-  }).join('');
+  }).join('') + extra;
 }
 
 /* V-I1b: rename form (one for the Phones list and the folder picker). An empty name goes back to the automatic one. */
@@ -599,10 +645,12 @@ $('renameCancel').onclick = closeRename;
 $('renameFolderBtn').onclick = () => { const s = $('deviceSelect').value || activeStore; if (s) openRename(s); };
 
 $('deviceList').onclick = (e) => {
-  const li = e.target.closest('.dev-row');
+  const li = e.target.closest('.dev-row, .dev-extra');
   if (!li) return;
   const dir = li.dataset.dir;
-  if (e.target.closest('.dev-rename')) openRename(dir);
+  if (e.target.closest('.dev-forget')) forgetPhone(dir, 'Removed the saved key of a phone that is no longer paired.');
+  else if (e.target.closest('.dev-pair')) openPairModal();
+  else if (e.target.closest('.dev-rename')) openRename(dir);
   else if (e.target.closest('.dev-eye')) setDeviceVisible(dir, hiddenDevices.has(dir));
   else if (e.target.closest('.dev-pick')) selectStore(dir);
 };
@@ -2422,12 +2470,12 @@ function updateDeviceButtons() {
 /** "Not paired" warning: without pairing, this desktop cannot locate a lost phone. */
 function updatePairHint() {
   const h = $('pairHint');
-  if (h) h.hidden = !!paired;
+  if (h) h.hidden = !!paired && hasLivePair();
   updateEmptyState();
   updateDeviceButtons();
   renderDeviceList();
   const b = $('pairBtn');
-  if (b) b.textContent = paired ? '🔗 Pair another phone' : '🔗 Pair this desktop with my phone';
+  if (b) b.textContent = paired && hasLivePair() ? '🔗 Pair another phone' : '🔗 Pair this desktop with my phone';
 }
 
 function updateForgetBtn() {

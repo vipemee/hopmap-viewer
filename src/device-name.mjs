@@ -53,6 +53,14 @@ export function displayName(dir, sources, remembered, custom) {
   return text(custom && custom[dir]) || nameFrom(sources) || text(remembered && remembered[dir]) || fallbackLabel(dir);
 }
 
+/** Where the shown name comes from, for the Advanced > Phones diagnostic. */
+export function nameSource(dir, sources, remembered, custom) {
+  if (text(custom && custom[dir])) return 'owner (set in the viewer)';
+  if (nameFrom(sources)) return 'phone';
+  if (text(remembered && remembered[dir])) return 'remembered';
+  return 'none (fallback label)';
+}
+
 /** True when no real name is known for `dir` (the label is the fallback). */
 export function isUnnamed(dir, sources, remembered, custom) {
   return !(text(custom && custom[dir]) || nameFrom(sources) || text(remembered && remembered[dir]));

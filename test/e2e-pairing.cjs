@@ -719,7 +719,7 @@ async function run() {
     await js(`document.getElementById('refreshBtn').click()`);
     await waitFor(`/removed its copy of the trace/.test(document.getElementById('davStatus').textContent)`, 'deleted copy says so');
     await waitFor(`document.querySelectorAll('.frog-icon').length === 1`, 'the deleted phone is no longer drawn (only the other phone)');
-    if (!(await js(`!!document.querySelector('.dev-row[data-dir="HopMap/solo/phone2"]')`))) throw new Error('pairing lost after the copy was deleted');
+    if (!(await js(`!!document.querySelector('[data-dir="HopMap/solo/phone2"]')`))) throw new Error('pairing lost after the copy was deleted');
     putFile(P2, await seal(trace(4), Pair.passphraseOf(second.P)));
     await js(`document.getElementById('refreshBtn').click()`);
     await waitFor(`/Trace 4 pt/.test(document.getElementById('davStatus').textContent)`, 'trace back after a new copy');
@@ -751,6 +751,39 @@ async function run() {
     davStats.sealedDelayMs = 0;
     putFile('HopMap/solo/mydevice/keystore.sealed.viewer', await seal(trace(5), passphrase)); // as before for the next steps
     ok('hiding one phone while another opens: no stale layer of the previous selection, each eye hides its own phone');
+  }
+
+  // V-I5: the phone list is built from the folders on the server. A folder without a pairing is "not paired" with a Pair
+  // action (never a tick); a saved pairing whose folder is gone is shown once as "No longer on the server" and does not
+  // count as paired; the Advanced > Phones diagnostic says so line by line.
+  {
+    const rows = () => js(`document.querySelectorAll('.dev-row').length`);
+    await waitFor(`!!document.querySelector('.dev-extra[data-dir="HopMap/solo/aaaa-other"] .dev-pair')`, 'unpaired folder has a Pair action');
+    const optText = await js(`[...document.querySelectorAll('#deviceSelect option')].find((o) => o.value === 'HopMap/solo/aaaa-other').textContent`);
+    if (/✔/.test(optText) || !/not paired/.test(optText)) throw new Error('unpaired folder shown as paired: ' + optText);
+    if ((await rows()) !== 2) throw new Error('only the two paired phones are .dev-row, got ' + (await rows()));
+    // a folder with no viewer copy (the dev phone) is simply not paired
+    putFile('HopMap/solo/cccc-dev/pos.bin', 'mls');
+    await js(`document.getElementById('refreshBtn').click()`);
+    await waitFor(`/not paired/.test((document.querySelector('.dev-extra[data-dir="HopMap/solo/cccc-dev"]') || {}).textContent || '')`, 'a folder without viewer copy is "not paired"');
+    // phone2's folder is deleted on the server while its key is still saved
+    const kept = new Map([...files].filter(([k]) => k.startsWith('HopMap/solo/phone2/')));
+    for (const k of kept.keys()) files.delete(k);
+    dirs.delete('HopMap/solo/phone2');
+    await js(`document.getElementById('refreshBtn').click()`);
+    await waitFor(`/No longer on the server/.test((document.querySelector('.dev-extra[data-dir="HopMap/solo/phone2"]') || {}).textContent || '')`, 'a pairing without folder says "No longer on the server"');
+    if (!(await js(`!!document.querySelector('.dev-extra[data-dir="HopMap/solo/phone2"] .dev-forget')`))) throw new Error('no Forget button for a gone phone');
+    if ((await rows()) !== 1) throw new Error('the gone phone must not stay a paired row, got ' + (await rows()));
+    if (await js(`[...document.querySelectorAll('#deviceSelect option')].some((o) => o.value === 'HopMap/solo/phone2')`)) throw new Error('the gone phone is still in the folder picker');
+    const diag = await js(`document.getElementById('phonesDiag').textContent`);
+    if (!/phone2\s+state=gone\s+pairing=yes/.test(diag) || !/aaaa-oth\s+state=not_paired\s+pairing=no/.test(diag)) throw new Error('diagnostic lines: ' + diag);
+    // the folder comes back: paired again, nothing was forgotten
+    for (const [k, v] of kept) files.set(k, v);
+    addDirs('HopMap/solo/phone2');
+    await js(`document.getElementById('refreshBtn').click()`);
+    await waitFor(`document.querySelectorAll('.dev-row').length === 2`, 'phone2 paired again when its folder is back');
+    files.delete('HopMap/solo/cccc-dev/pos.bin'); dirs.delete('HopMap/solo/cccc-dev');
+    ok('phones list: unpaired folder = "not paired" + Pair, no copy = not paired, pairing without folder = "No longer on the server" (not paired, not in the picker), diagnostic lines');
   }
 
   // Forget one phone: the other stays paired.
