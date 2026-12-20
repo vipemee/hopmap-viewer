@@ -34,6 +34,8 @@ Per-release novelties, by category. Newest first.
 
 ### Improvements
 
+- The "median accuracy per motion type" table is gone from the Phases tab (V-C6): it was an analysis the viewer made itself over phases it had built itself. The accuracy of each point is still shown in the point details and in a phase's points table.
+
 - An older trace now says what it lacks (V-C5). When a trace was recorded by a phone version without phases, the Phases tab and the right dock show one line, "This trace has no phases from the app (recorded by an older version)", the colour-by-activity button is hidden, and the point popup has no activity line. The viewer no longer works phases out itself for such a trace, also for imported backups and GeoJSON.
 
 - "Colour hops by motion" became "Colour hops by activity" (V-C4). Each hop takes the colour of the activity the phone recorded for it (walk, run, bike, vehicle, rest, parking); nothing is carried over from the previous point and the old movement word (stopped, walking, vehicle) is no longer used. The button and its legend only appear when the trace has labels from the phone.
