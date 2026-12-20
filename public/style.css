@@ -272,13 +272,6 @@ table.pt td:first-child { color: var(--muted); white-space: nowrap; }
 .phase-step { cursor: pointer; }
 .phase-step.active { outline: 2px solid var(--g-600); border-radius: 8px; }
 
-/* motion validation verdicts */
-.pt-check { font-size: 11px; margin: 6px 0 0; padding: 4px 6px; border-radius: 4px; background: var(--g-100); color: var(--muted); }
-.pt-check.confirmed { background: #e1f4e6; color: var(--g-700); }
-.pt-check.suspect { background: var(--amber-bg); color: #8a5a07; }
-.pt-check.contradicted { background: var(--danger-bg); color: var(--danger); }
-.pt-check.unreliable { background: var(--g-100); color: var(--muted); }
-td.pt-check { font-size: 10px; }
 .pair-code { font-size: 24px; font-weight: 700; letter-spacing: 6px; text-align: center; background: var(--g-100); border-radius: 8px; padding: 8px; }
 
 /* ---------- pairing modal ---------- */
@@ -334,9 +327,6 @@ body.right-collapsed .edge-tab.right { display: block; }
 .phase-icon { font-size: 16px; }
 .phase-meta { margin-left: auto; font-size: 11px; color: var(--muted); font-family: ui-monospace, Consolas, monospace; }
 .phase-stats { display: flex; gap: 18px; flex-wrap: wrap; font-size: 12px; color: var(--ink); margin-top: 4px; }
-tr.cat-vehicle td:first-child { color: var(--water-700); font-weight: 600; }
-tr.cat-walking td:first-child { color: var(--green-text); font-weight: 600; }
-tr.cat-stopped td:first-child { color: var(--amber-text); font-weight: 600; }
 
 /* find a moment (right dock) */
 .moment { margin: 0 0 10px; }
