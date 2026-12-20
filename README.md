@@ -70,10 +70,17 @@ viewer shows the trace **as of** that time, not live positions.
 
 **Several phones.** Pair each phone the same way (**Pair another phone**). The **Phones** list in the
 left panel shows them all, each with its own animal and colour (frog, toad, tadpole, tree frog) on the
-map. The eye shows or hides a phone; clicking a phone selects it for details, ← → stepping and phase
-analysis. **⚙ Advanced → Forget this phone** removes the key of the selected phone only.
+map. The eye shows or hides a phone; clicking a phone selects it for details, ← → stepping and phases. **⚙ Advanced → Forget this phone** removes the key of the selected phone only.
 
 ![Two phones on the map, each with its own animal](docs/screenshots/two-phones.png)
+
+**Phases and activities come from the phone.** The app decides what you were doing (walk, run, bike,
+vehicle, rest, parking) and where a phase starts and ends; the viewer only reads it (hopmap `docs/PHASES.md`). The
+**Phases** tab lists the phases the phone sent, with its activity, confidence and "refined" mark; the distance and
+moving time of a phase appear when day summaries are switched on in the app. **Colour hops by activity** uses the phone's
+label of each point. A trace recorded by an older phone version has no such labels: it is drawn plainly, with one line
+saying so, and the viewer does not work phases out by itself. The viewer also does not judge the phone's labels, decide
+what a stay is, or find holes by speed: the line is cut only where the phone flagged a hole.
 
 *Screenshots use made-up demo data. Map © OpenStreetMap contributors.*
 

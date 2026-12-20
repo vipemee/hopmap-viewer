@@ -34,6 +34,8 @@ Per-release novelties, by category. Newest first.
 
 ### Improvements
 
+- Documentation now says the phone supplies phases and activities and the viewer only reads them (V-C9): README, the hint in the left panel, and the developer rules.
+
 - The viewer no longer decides what a stay or a gap is (V-C7). No more "here from .. to .." markers worked out from positions, and no more gaps found by a 10-minute, speed or same-place rule: the line is cut only where the phone flagged a hole (gap_reason), and the hover text gives the phone's reason and movement hint, with no distance or average speed. The GPX export cuts at the same flagged holes. "Find a moment" now says the phone's activity label (walking, running, cycling, in a vehicle, at rest, parked).
 
 - The "median accuracy per motion type" table is gone from the Phases tab (V-C6): it was an analysis the viewer made itself over phases it had built itself. The accuracy of each point is still shown in the point details and in a phase's points table.
