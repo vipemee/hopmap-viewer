@@ -11,6 +11,8 @@
  *   (older files: kind "findme-trace", and v1 with a single "features" list).
  */
 
+import { resolveLabels, fileInfo } from './phases.mjs';
+
 const MAGIC = 'FNDMKEY1';
 const PBKDF2_ITERATIONS = 600000;
 const TRACE_KINDS = ['hopmap-trace', 'findme-trace']; // findme-trace: written by the app before its rename
@@ -72,7 +74,8 @@ export function traceSets(envelope) {
   if (Array.isArray(envelope.filtered)) {
     // New phones (hopmap F9-3) no longer upload raw: raw = [] and noRaw tells the UI why it is empty.
     const hasRaw = Array.isArray(envelope.raw);
-    return { filtered: envelope.filtered, raw: hasRaw ? envelope.raw : [], noRaw: !hasRaw };
+    // PHASES v1: the label group is carried forward inside this file now, before any merge (a file without phases_version stays as it is)
+    return { filtered: resolveLabels(envelope.filtered, fileInfo(envelope)), raw: hasRaw ? envelope.raw : [], noRaw: !hasRaw };
   }
   if (Array.isArray(envelope.features)) {
     return { filtered: envelope.features, raw: envelope.features, noRaw: false };

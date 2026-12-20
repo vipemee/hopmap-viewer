@@ -9,6 +9,8 @@
  *    seq gaps and late deltas are tolerated (the merge is by properties.timestamp, not by seq)
  */
 
+import { resolveLabels, fileInfo, pickLabels } from './phases.mjs';
+
 export const DELTA_DIR = 'viewer-delta';
 export const DELTA_KIND = 'hopmap-trace-delta';
 export const NO_RAW_MESSAGE = 'Raw measurements stay on the phone: this phone no longer uploads them, so there is nothing to show in the raw view.';
@@ -44,7 +46,7 @@ export function deltasIgnoredNote(env, storeNode) {
 export function deltaFeatures(env, baseId) {
   if (!env || env.kind !== DELTA_KIND || !Array.isArray(env.filtered)) return null;
   if (String(env.baseId) !== String(baseId)) return null;
-  return env.filtered;
+  return resolveLabels(env.filtered, fileInfo(env));   // PHASES v1: carry-forward inside this delta only
 }
 
 /** Epoch ms of a GeoJSON feature (properties.timestamp: number or ISO string), NaN when unusable. */
@@ -77,7 +79,7 @@ export function latestFeatureTime(features) {
  * as they come (cannot be deduplicated).
  */
 export function mergeFeatures(...lists) {
-  const seen = new Set();
+  const seen = new Map();   // time -> entry of `dated`
   const dated = [];
   const undated = [];
   for (const list of lists) {
@@ -85,9 +87,11 @@ export function mergeFeatures(...lists) {
       if (!f || typeof f !== 'object') continue;
       const t = featureTime(f);
       if (!Number.isFinite(t)) { undated.push(f); continue; }
-      if (seen.has(t)) continue;
-      seen.add(t);
-      dated.push({ t, f });
+      const prev = seen.get(t);
+      if (prev) { prev.f = pickLabels(prev.f, f); continue; }   // first copy wins; its label group follows PHASES 5.4
+      const e = { t, f };
+      seen.set(t, e);
+      dated.push(e);
     }
   }
   dated.sort((a, b) => a.t - b.t); // stable

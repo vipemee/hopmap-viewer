@@ -21,7 +21,7 @@ import { buildGpx, dayTracks, tripTrack, rangeTrack, pointsBetween, tripFileName
 import { createDaysView, createStatsView } from './days-view.mjs';
 import { deltaFilesFor, deltasIgnoredNote, deltaFeatures, combineSets, freshnessWarning, NO_RAW_MESSAGE, parseDeltaName, latestFeatureTime, isDrawablePoint } from './trace-merge.mjs';
 import { addHopTrace as addHopTraceR } from './trace-render.mjs';
-import { accuracyByCategory } from './phase-accuracy.mjs';
+import { hasLabels, activityOf, phaseCards, phaseRecords, NO_PHASES_NOTE } from './phases.mjs';
 import { t, setLocale, pickLocale } from './i18n/index.mjs';
 import { UNPAIR_MARKER, checkUnpairMarker, dropDeviceCaches, staleDeltaKeys } from './unpair.mjs';
 import { makeApiFetch, fetchBytes, isNetworkError } from './api-fetch.mjs';
@@ -1237,12 +1237,13 @@ function renderPointInfo(p, rejected) {
   if (pointSourceText(p)) rows.unshift(`<tr><td>source</td><td>${escHtml(pointSourceText(p))}</td></tr>`);
   if (p.num) rows.unshift(`<tr><td>number</td><td>#${p.num} (${props.row === p.num ? 'row stored by the phone' : 'by time, 1-based'})</td></tr>`);
   const pts = currentStepPts();
-  // Motion type published by the app on this very point (properties.movement)
+  // The activity the phone put on this very point (PHASES v1): read, never derived; nothing at all on an old trace
   let phaseLine = '';
-  const mv = props.movement;
-  if (mv && PHASE_CAT[mv]) {
-    const meta = PHASE_CAT[mv];
-    phaseLine = `<div class="pt-phase ${meta.cls}">${meta.icon} motion: ${meta.label}</div>`;
+  const act = activityOf(p);
+  if (act) {
+    const meta = actMeta(act);
+    const extra = [Number.isInteger(props.activity_conf) ? props.activity_conf + ' %' : '', props.refined === true ? 'refined' : ''].filter(Boolean).join(', ');
+    phaseLine = `<div class="pt-phase cat-${act}">${meta.icon} activity: ${escHtml(meta.label)}${extra ? ' (' + extra + ')' : ''}</div>`;
   }
   // Delta time to previous / next point (handles first, last, and single point)
   let deltaLine = '';
@@ -1395,7 +1396,7 @@ function drawFeatures(features) {
   renderGeojsonBrowsable(filteredPtsArr, []);
   if (viewMode !== 'filtered') setViewMode('filtered'); // raw mode is impossible without raw points
   if ($('downloadGeojson')) $('downloadGeojson').disabled = !filteredPtsArr.length;
-  analyzePhases();
+  renderPhases();
   const pts = stepPts;
   if (!pts.length) return;
   startReplay(pts);
@@ -1515,7 +1516,7 @@ function drawTraceSets(allSets) {
 stepPts = currentStepPts();
   updateMomentControl();
   renderGeojsonBrowsable(filteredPtsArr, rawPtsArr);
-  analyzePhases();
+  renderPhases();
   const filteredPts = filteredPtsArr;
   const rawPts = rawPtsArr;
   const filteredTs = filteredTsSet;
@@ -1750,7 +1751,7 @@ function setupTabs() {
     } else {
       stopLive(); // import mode: everything displayed concerns the imported file only
       if (lastImported && backups[lastImported]) displayBackup(lastImported, roleOf(lastImported));
-      else { setDevTitle('📥 import backup'); const gs = $('geojsonSection'); if (gs) gs.hidden = true; analyzePhases(); setStatus('Import mode — load a backup JSON to display it', ''); }
+      else { setDevTitle('📥 import backup'); const gs = $('geojsonSection'); if (gs) gs.hidden = true; renderPhases(); setStatus('Import mode — load a backup JSON to display it', ''); }
     }
   };
   ti.onclick = () => show('import');
@@ -1758,7 +1759,11 @@ function setupTabs() {
   show('murena');
 }
 
-/* ---------- phase analysis of the raw trace (right dock) ---------- */
+/* ---------- phases (right dock + Phases page) ----------
+ * PHASES v1 (hopmap docs/PHASES.md): the phone decides the activities and the phases; this viewer only reads them.
+ * Day summaries off: a phase is a run of consecutive points with the same non-zero phase_id (no numbers).
+ * Day summaries on: the phone's phase record of the same phase_id adds distance, moving time, parking.
+ * Nothing is measured, grouped by movement, inherited from a neighbour or judged here (src/phases.mjs). */
 
 function haversineM(lat1, lon1, lat2, lon2) {
   const R = 6371000, rad = Math.PI / 180;
@@ -1767,155 +1772,79 @@ function haversineM(lat1, lon1, lat2, lon2) {
   return 2 * R * Math.asin(Math.sqrt(a));
 }
 
-function statsOf(arr) {
-  const a = arr.filter((v) => typeof v === 'number' && isFinite(v));
-  if (!a.length) return null;
-  const mean = a.reduce((s, v) => s + v, 0) / a.length;
-  const s = [...a].sort((x, y) => x - y);
-  const median = s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
-  const sd = Math.sqrt(a.reduce((s, v) => s + (v - mean) ** 2, 0) / a.length);
-  return { mean, median, sd };
-}
-
 const fmtSec = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`);
-const fmtStat = (st, unit) => (st ? `${st.mean.toFixed(1)} / ${st.median.toFixed(1)} / ${st.sd.toFixed(1)} ${unit}` : '—');
 
-/**
- * Phase analysis of the CURRENT trace (raw = final raw points, filtered = kept points only), using the motion type the app publishes on each
- * point (properties.movement: stopped / walking / vehicle — decided on the phone by
- * MovementStateMachine with hysteresis, so phases are already temporally contiguous).
- * Consecutive points with the same motion type form a phase. Reports per-phase Δt and
- * accuracy stats, and compares phase-level median accuracy across motion types.
- */
-const PHASE_CAT = {
-  vehicle: { icon: '🚗', label: 'vehicle', cls: 'cat-vehicle' },
-  walking: { icon: '🚶', label: 'walking', cls: 'cat-walking' },
-  stopped: { icon: '🛑', label: 'stopped', cls: 'cat-stopped' },
-  unknown: { icon: '❓', label: 'unknown (no movement property, or no usable GPS position)', cls: '' },
+/** Icon and word of each activity of the phone (the word is the phone's, shown as it is). */
+const ACT_META = {
+  walk: { icon: '🚶', label: 'walk' }, run: { icon: '🏃', label: 'run' }, bike: { icon: '🚲', label: 'bike' },
+  vehicle: { icon: '🚗', label: 'vehicle' }, rest: { icon: '🛑', label: 'rest' }, parking: { icon: '🅿️', label: 'parking' },
+  unknown: { icon: '❓', label: 'unknown' },
 };
+const actMeta = (a) => ACT_META[a] || ACT_META.unknown;
 
-let lastPhases = [];   // phases of the raw trace (right-dock timeline + phase isolation)
+let lastPhases = [];   // the phase cards of the shown trace (right-dock timeline + phase isolation)
 let phaseLayer = null; // map layer isolating the points of the clicked phase
 let activePhase = -1;  // index of the isolated phase, -1 = none
 
-function analyzePhases() {
+const phaseTimeText = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour12: false });
+const phasePeriodText = (c) => `${new Date(c.t0).toLocaleString(undefined, { hour12: false })} → ${phaseTimeText(c.t1)}`;
+/** The phone's own numbers of a phase (only when its phase record is there): distance, moving time, parking. */
+function phaseNumbersText(c) {
+  const parts = [];
+  if (c.distance_m != null) parts.push(`distance ${c.distance_m >= 1000 ? (c.distance_m / 1000).toFixed(2) + ' km' : Math.round(c.distance_m) + ' m'}`);
+  if (c.moving_ms != null) parts.push(`moving ${fmtSec(c.moving_ms / 1000)}`);
+  if (c.parking_ref) parts.push('ends in a parking');
+  return parts.join(' · ');
+}
+/** Confidence and refinement as the phone says them. */
+function phaseQualityText(c) {
+  const parts = [];
+  if (c.activity_conf != null) parts.push(`confidence ${c.activity_conf} %`);
+  if (c.refined) parts.push('refined');
+  if (c.user) parts.push('set by you');
+  return parts.join(' · ');
+}
+
+/** Points the phases page lists: raw mode, the final raw points; else the filtered trace. */
+function phasePoints() { return viewMode === 'raw' ? (rawNavPts.length ? rawNavPts : rawPtsArr) : filteredPtsArr; }
+
+/** True when the shown trace carries the labels of the phone (a file with phases_version 1 or more). */
+function traceHasPhases() { return hasLabels(phasePoints()); }
+
+function renderPhases() {
   const host = $('phasesView');
   if (!host) return;
-  // Phase analysis follows the selected trace: raw mode → final raw points (provisional
-  // fixes excluded); filtered mode → the kept (filtered) points only.
-  const pts = viewMode === 'raw' ? (rawNavPts.length ? rawNavPts : rawPtsArr) : filteredPtsArr;
+  const pts = phasePoints();
   const traceLabel = viewMode === 'raw' ? 'raw trace (final points, provisional excluded)' : 'filtered trace (kept points only)';
-  if (!pts || pts.length < 3) {
-    host.innerHTML = `<h2>🧭 Phase analysis — ${traceLabel}</h2><p class="hint">Needs at least 3 points in the ${viewMode} trace — unlock the sealed trace or import a backup containing a trace.</p>`;
+  if (!pts || !pts.length) {
+    lastPhases = [];
+    host.innerHTML = `<h2>🧭 Phases — ${traceLabel}</h2><p class="hint">No points: unlock the sealed trace or import a backup containing a trace.</p>`;
+    renderPhaseTimeline();
     return;
   }
-
-  // Per-point metrics + motion type as published by the app on each point. Points with
-  // no movement property (old traces) inherit the motion of the previous phase.
-  let prevCat = null;
-  const rows = pts.map((p, i) => {
-    let dt = 0, speed = 0;
-    if (i > 0) {
-      const q = pts[i - 1];
-      dt = (p.t - q.t) / 1000;
-      speed = dt > 0 ? haversineM(q.lat, q.lon, p.lat, p.lon) / dt : 0;
-    }
-    const mv = p.f.properties?.movement;
-    const cat = PHASE_CAT[mv] ? mv : (prevCat || 'unknown');
-    prevCat = cat;
-    return { p, i, dt, speed, acc: p.f.properties?.accuracy_m ?? null, cat };
-  });
-
-  // Segment into contiguous phases of equal motion type — no merging heuristics needed:
-  // the app's state machine already keeps phases temporally contiguous.
-  const phases = [];
-  for (const r of rows) {
-    const last = phases[phases.length - 1];
-    if (last && last.cat === r.cat) last.rows.push(r);
-    else phases.push({ cat: r.cat, rows: [r] });
+  if (!hasLabels(pts)) {
+    lastPhases = [];
+    host.innerHTML = `<h2>🧭 Phases — ${traceLabel}</h2><p class="hint" id="noPhasesNote">${escHtml(NO_PHASES_NOTE)}</p>`;
+    renderPhaseTimeline();
+    return;
   }
-
-  // Tag phases with their time range.
-  for (const ph of phases) {
-    ph.t0 = ph.rows[0].p.t;
-    ph.t1 = ph.rows[ph.rows.length - 1].p.t;
-  }
-  lastPhases = phases;
-
-  // Events falling inside each phase (if the backup supplied timestamps).
-  const evBackup = backups[$('backupSelect')?.value];
-  const evTimes = (evBackup?.events || [])
-    .map((e) => Date.parse(e.t || e.timestamp || e.time || e.date || '') || 0)
-    .filter((t) => t > 0);
-
-  // Per-phase medians of accuracy / speed / sampling interval, aggregated per motion type.
-  const catStats = {}; // cat -> { acc: [phase medians], speed: [...], si: [...] }
-  const catPush = (cat, stA, stS, stI) => {
-    const c = (catStats[cat] = catStats[cat] || { acc: [], speed: [], si: [] });
-    if (stA) c.acc.push(stA.median);
-    if (stS) c.speed.push(stS.median);
-    if (stI) c.si.push(stI.median);
-  };
-  const steps = phases.map((ph, n) => {
-    const dts = ph.rows.slice(1).map((r) => r.dt);
-    const accs = ph.rows.map((r) => r.acc);
-    const speeds = ph.rows.slice(1).map((r) => r.speed);
-    const sis = ph.rows.map((r) => r.p.f.properties?.sampling_interval_ms).filter((v) => typeof v === 'number' && v > 0).map((v) => v / 1000);
-    const dur = ph.rows.length > 1 ? (ph.rows[ph.rows.length - 1].p.t - ph.rows[0].p.t) / 1000 : 0;
-    const stD = statsOf(dts), stA = statsOf(accs), stS = statsOf(speeds), stI = statsOf(sis);
-    catPush(ph.cat, stA, stS, stI);
-    const t0 = ph.rows[0].p.t, t1 = ph.rows[ph.rows.length - 1].p.t;
-    const ev = evTimes.filter((t) => t >= t0 && t <= t1).length;
-    const meta = PHASE_CAT[ph.cat] || { icon: '❓', label: escHtml(ph.cat), cls: '' };
-    const period = `${new Date(t0).toLocaleString(undefined, { hour12: false })} → ${new Date(t1).toLocaleTimeString(undefined, { hour12: false })}`;
-    // Total distance + mean speed for moving phases (vehicle / walking).
-    let distTxt = '';
-    if (ph.cat === 'vehicle' || ph.cat === 'walking') {
-      let dist = 0;
-      for (let k = 1; k < ph.rows.length; k++) {
-        const a = ph.rows[k - 1].p, b = ph.rows[k].p;
-        dist += haversineM(a.lat, a.lon, b.lat, b.lon);
-      }
-      const meanSpeed = dur > 0 ? dist / dur : 0;
-      distTxt = `<span>distance: <b>${dist >= 1000 ? (dist / 1000).toFixed(2) + ' km' : Math.round(dist) + ' m'}</b> · mean speed: <b>${(meanSpeed * 3.6).toFixed(1)} km/h</b> (${meanSpeed.toFixed(1)} m/s)</span>`;
-    }
-    return `<div class="phase-step ${meta.cls}">
+  const cards = phaseCards(pts, phaseRecords(daysState.map));
+  lastPhases = cards;
+  const steps = cards.map((c, n) => {
+    const meta = actMeta(c.activity);
+    const q = phaseQualityText(c), nums = phaseNumbersText(c);
+    return `<div class="phase-step cat-${escHtml(c.activity)}">
       <div class="phase-head"><span class="phase-icon">${meta.icon}</span>
-        <b>#${n + 1} ${meta.label}</b>
-        <span class="phase-meta">${ph.rows.length} pts · ${fmtSec(dur)} · ${period}${ev ? ` · ⚡${ev} event(s)` : ''}</span>
+        <b>#${n + 1} ${escHtml(meta.label)}</b>
+        <span class="phase-meta">${c.count} pts · ${escHtml(phasePeriodText(c))}</span>
       </div>
-      <div class="phase-stats">
-        <span>Δt mean/med/sd: <b>${fmtStat(stD, 's')}</b></span>
-        <span>accuracy mean/med/sd: <b>${fmtStat(stA, 'm')}</b></span>
-        ${distTxt}
-      </div>
+      ${q || nums ? `<div class="phase-stats">${q ? `<span>${escHtml(q)}</span>` : ''}${nums ? `<span>${escHtml(nums)}</span>` : ''}</div>` : ''}
     </div>`;
   }).join('');
-
-  const accByCat = accuracyByCategory(phases.map((ph) => ({ cat: ph.cat, accs: ph.rows.map((r) => r.acc) })));
-  const catRows = ['vehicle', 'walking', 'stopped', 'unknown'].filter((cat) => phases.some((ph) => ph.cat === cat)).map((cat) => {
-    const s = catStats[cat] || { acc: [], speed: [], si: [] };
-    const mA = statsOf(s.acc), mS = statsOf(s.speed), mI = statsOf(s.si);
-    const meta = PHASE_CAT[cat];
-    return `<tr class="${meta.cls}"><td>${meta.icon} ${meta.label}</td><td>${s.acc.length}</td>` +
-      `<td>${mA ? mA.median.toFixed(1) + ' m' : '—'}</td>` +
-      `<td>${accByCat[cat] ? accByCat[cat].pooled.toFixed(1) + ' m (phases ' + accByCat[cat].min.toFixed(1) + '–' + accByCat[cat].max.toFixed(1) + ' m)' : '—'}</td>` +
-      `<td>${mS ? (mS.median * 3.6).toFixed(1) + ' km/h' : '—'}</td>` +
-      `<td>${mI ? mI.median.toFixed(0) + ' s' : '—'}</td></tr>`;
-  }).join('');
-  const withAcc = Object.entries(catStats).filter(([, v]) => v.acc.length);
-  const corr = withAcc.length >= 2
-    ? (() => { const s = withAcc.map(([c, v]) => [PHASE_CAT[c].label, statsOf(v.acc).median]).sort((a, b) => a[1] - b[1]); return `Best median accuracy: <b>${s[0][0]}</b> (${s[0][1].toFixed(1)} m) — worst: <b>${s[s.length - 1][0]}</b> (${s[s.length - 1][1].toFixed(1)} m).`; })()
-    : 'Not enough phases to correlate motion type and accuracy.';
-
   host.innerHTML = `
-    <h2>🧭 Phase analysis — ${traceLabel}</h2>
-    <p class="hint">${pts.length} point(s) of the ${viewMode} trace → ${phases.length} phase(s), chronological. Motion type read from each point's <code>movement</code> property published by the app (stopped / walking / vehicle, decided on the phone with hysteresis); points without it inherit the previous phase's motion; consecutive points with the same motion type form a phase.</p>
-    <div class="card"><h3>Medians per motion type (median of phase medians)</h3>
-      <table class="cmp"><tr><th>Motion type</th><th>Phases</th><th>median accuracy (of phases)</th><th>median accuracy (all points; phase range)</th><th>median speed</th><th>median sampling interval (s)</th></tr>${catRows}</table>
-      <p>${corr}</p>
-    </div>
-    <div class="timeline">${steps}</div>`;
+    <h2>🧭 Phases — ${traceLabel}</h2>
+    <p class="hint">${pts.length} point(s) → ${cards.length} phase(s), chronological, as the phone supplies them: a phase is a run of points with the same phase id. The activity, the confidence and the numbers are the phone's; this page measures nothing.${daysState.map.size ? '' : ' Distance and moving time appear when day summaries are on in the app.'}</p>
+    <div class="timeline">${steps || '<p class="hint">The phone put no point into a phase (all points read as "no phase").</p>'}</div>`;
   // Clicking a phase in the full view isolates it on the map (same as the right-dock timeline)
   host.querySelectorAll('.phase-step').forEach((el, n) => {
     el.style.cursor = 'pointer';
@@ -1934,13 +1863,11 @@ function renderPhaseTimeline() {
   const host = $('phaseTimeline');
   if (!host) return;
   if (!lastPhases.length) { host.innerHTML = ''; return; }
-  host.innerHTML = '<h3>🧭 Phases <span class="hint">(click to isolate on map)</span></h3>' + lastPhases.map((ph, n) => {
-    const meta = PHASE_CAT[ph.cat] || { icon: '❓', label: escHtml(ph.cat), cls: '' };
-    const t0 = new Date(ph.t0).toLocaleTimeString(undefined, { hour12: false });
-    const t1 = new Date(ph.t1).toLocaleTimeString(undefined, { hour12: false });
-    return `<div class="phase-mini ${meta.cls}${activePhase === n ? ' active' : ''}" data-phase="${n}">` +
-      `<span class="phase-icon">${meta.icon}</span> <b>#${n + 1} ${meta.label}</b>` +
-      `<span class="phase-meta">${ph.rows.length} pts · ${t0}→${t1}</span></div>`;
+  host.innerHTML = '<h3>🧭 Phases <span class="hint">(click to isolate on map)</span></h3>' + lastPhases.map((c, n) => {
+    const meta = actMeta(c.activity);
+    return `<div class="phase-mini cat-${escHtml(c.activity)}${activePhase === n ? ' active' : ''}" data-phase="${n}">` +
+      `<span class="phase-icon">${meta.icon}</span> <b>#${n + 1} ${escHtml(meta.label)}</b>` +
+      `<span class="phase-meta">${c.count} pts · ${phaseTimeText(c.t0)}→${phaseTimeText(c.t1)}</span></div>`;
   }).join('');
   host.querySelectorAll('.phase-mini').forEach((el) => { el.onclick = () => togglePhase(+el.dataset.phase); makeActionable(el); });
   // Highlight the matching step in the full Phases view as well
@@ -1955,11 +1882,11 @@ function togglePhase(n) {
   activePhase = n;
   if (phaseLayer) { map.removeLayer(phaseLayer); phaseLayer = null; }
   phaseLayer = L.layerGroup();
-  const latlngs = ph.rows.map((r) => [r.p.lat, r.p.lon]);
+  const latlngs = ph.points.map((p) => [p.lat, p.lon]);
   L.polyline(latlngs, { color: '#7c3aed', weight: 5, opacity: 0.85 }).addTo(phaseLayer);
-  ph.rows.forEach((r) => {
-    L.circleMarker([r.p.lat, r.p.lon], { radius: 6, color: '#7c3aed', fillOpacity: 0.9 })
-      .bindTooltip(fmtTs(r.p.dts || r.p.ts), { direction: 'top' })
+  ph.points.forEach((p) => {
+    L.circleMarker([p.lat, p.lon], { radius: 6, color: '#7c3aed', fillOpacity: 0.9 })
+      .bindTooltip(fmtTs(p.dts || p.ts), { direction: 'top' })
       .addTo(phaseLayer);
   });
   // Show ONLY this phase's points: hide the current mode layers while it is active.
@@ -1970,7 +1897,7 @@ function togglePhase(n) {
   map.fitBounds(phaseLayer.getBounds().pad(0.2));
   renderPhaseTimeline();
   renderPhasesView();
-  setStatus(`Phase #${n + 1} — only its ${ph.rows.length} point(s) shown on the map (click again to restore)`, 'ok');
+  setStatus(`Phase #${n + 1} — only its ${ph.count} point(s) shown on the map (click again to restore)`, 'ok');
 }
 
 /** Clears the phase isolation and restores the layers of the current mode. */
@@ -1982,51 +1909,37 @@ function clearPhase() {
   renderPhasesView();
 }
 
-/** Phases page: full analysis, or only the selected phase (stats + its points table). */
+/** Phases page: the list, or only the selected phase (what the phone says + its points table). */
 function renderPhasesView() {
   if (activePhase >= 0 && lastPhases[activePhase]) showPhaseDetail(activePhase);
-  else analyzePhases();
+  else renderPhases();
 }
 
-/** Renders the Phases page for a single phase: its stats + a table of all its points. */
+/** Renders the Phases page for a single phase: what the phone says about it + a table of all its points. */
 function showPhaseDetail(n) {
   const host = $('phasesView');
   if (!host) return;
   const ph = lastPhases[n];
-  if (!ph) { analyzePhases(); return; }
-  const meta = PHASE_CAT[ph.cat] || { icon: '❓', label: escHtml(ph.cat), cls: '' };
-  const dts = ph.rows.slice(1).map((r) => r.dt);
-  const accs = ph.rows.map((r) => r.acc);
-  const speeds = ph.rows.slice(1).map((r) => r.speed);
-  const sis = ph.rows.map((r) => r.p.f.properties?.sampling_interval_ms).filter((v) => typeof v === 'number' && v > 0).map((v) => v / 1000);
-  const dur = ph.rows.length > 1 ? (ph.rows[ph.rows.length - 1].p.t - ph.rows[0].p.t) / 1000 : 0;
-  let dist = 0;
-  for (let k = 1; k < ph.rows.length; k++) dist += haversineM(ph.rows[k - 1].p.lat, ph.rows[k - 1].p.lon, ph.rows[k].p.lat, ph.rows[k].p.lon);
-  const stD = statsOf(dts), stA = statsOf(accs), stS = statsOf(speeds), stI = statsOf(sis);
-  const period = `${new Date(ph.t0).toLocaleString(undefined, { hour12: false })} → ${new Date(ph.t1).toLocaleTimeString(undefined, { hour12: false })}`;
-  const ptRows = ph.rows.map((r) =>
-    `<tr><td style="white-space:nowrap">${escHtml(fmtTs(r.p.dts || r.p.ts))}</td>` +
-    `<td>${r.acc != null ? Math.round(r.acc) + ' m' : '—'}</td>` +
-    `<td>${r.i > 0 ? (r.speed * 3.6).toFixed(1) + ' km/h' : '—'}</td>` +
-    `<td>${r.i > 0 ? r.dt.toFixed(0) + ' s' : '—'}</td>` +
-    `<td>${r.p.f.properties?.sampling_interval_ms != null ? (r.p.f.properties.sampling_interval_ms / 1000) + ' s' : '—'}</td>` +
-    `<td>${r.p.lat.toFixed(5)}, ${r.p.lon.toFixed(5)}</td></tr>`).join('');
+  if (!ph) { renderPhases(); return; }
+  const meta = actMeta(ph.activity);
+  const q = phaseQualityText(ph), nums = phaseNumbersText(ph);
+  const ptRows = ph.points.map((p) =>
+    `<tr><td style="white-space:nowrap">${escHtml(fmtTs(p.dts || p.ts))}</td>` +
+    `<td>${p.f.properties?.accuracy_m != null ? Math.round(p.f.properties.accuracy_m) + ' m' : '—'}</td>` +
+    `<td>${p.f.properties?.sampling_interval_ms != null ? (p.f.properties.sampling_interval_ms / 1000) + ' s' : '—'}</td>` +
+    `<td>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</td></tr>`).join('');
   host.innerHTML = `
-    <h2>🧭 Phase #${n + 1} — <span class="${meta.cls}">${meta.icon} ${meta.label}</span></h2>
+    <h2>🧭 Phase #${n + 1} — <span class="cat-${escHtml(ph.activity)}">${meta.icon} ${escHtml(meta.label)}</span></h2>
     <p><button id="phaseResetBtn" class="mini">↺ Reset — show all phases</button></p>
-    <div class="card"><h3>Phase stats</h3><div class="kv">
-      ${kv('Period', period)}
-      ${kv('Points', String(ph.rows.length))}
-      ${kv('Duration', fmtSec(dur))}
-      ${kv('Distance', dist >= 1000 ? (dist / 1000).toFixed(2) + ' km' : Math.round(dist) + ' m')}
-      ${kv('Δt mean/med/sd', fmtStat(stD, 's'))}
-      ${kv('accuracy mean/med/sd', fmtStat(stA, 'm'))}
-      ${kv('speed median', stS ? (stS.median * 3.6).toFixed(1) + ' km/h' : '—')}
-      ${kv('sampling interval median', stI ? stI.median.toFixed(0) + ' s' : '—')}
+    <div class="card"><h3>What the phone says</h3><div class="kv">
+      ${kv('Period', phasePeriodText(ph))}
+      ${kv('Points', String(ph.count))}
+      ${q ? kv('Label', q) : ''}
+      ${nums ? kv('Phone numbers', nums) : ''}
     </div></div>
-    <div class="card"><h3>Points of this phase (${ph.rows.length})</h3>
+    <div class="card"><h3>Points of this phase (${ph.count})</h3>
       <div class="ev-scroll"><table class="cmp">
-        <tr><th>datetime</th><th>accuracy</th><th>speed</th><th>Δt</th><th>sampling interval</th><th>lat, lon</th></tr>${ptRows}
+        <tr><th>datetime</th><th>accuracy</th><th>sampling interval</th><th>lat, lon</th></tr>${ptRows}
       </table></div>
     </div>`;
   const rb = $('phaseResetBtn');
@@ -2174,7 +2087,7 @@ function renderAnalysis(name) {
     .sort((a, b) => a.t - b.t);
   const assocPts = (t) => rawPts.filter((p) => p.t >= t - 60000 && p.t <= t + 300000); // -1 min … +5 min
   const fmtPt = (p) => `${new Date(p.t).toLocaleTimeString(undefined, { hour12: false })}` +
-    (p.acc != null ? ` ±${Math.round(p.acc)}m` : '') + (p.mv ? ` ${PHASE_CAT[p.mv]?.icon || ''}` : '');
+    (p.acc != null ? ` ±${Math.round(p.acc)}m` : '') + (p.mv ? ` ${escHtml(p.mv)}` : '');
   const evRows = (j.events || [])
     .slice()
     .sort((x, y) => String(x.ts || x.timestamp || '').localeCompare(String(y.ts || y.timestamp || '')))
@@ -2337,7 +2250,7 @@ $('viewRefBtn').onclick = () => displayBackup($('refSelect').value, 'reference')
 $('viewCmpBtn').onclick = () => displayBackup($('backupSelect').value, 'compared');
 setupTabs();
 setupViewTabs();
-$('backupSelect').onchange = () => { renderAnalysis($('backupSelect').value); renderCompare(); analyzePhases(); };
+$('backupSelect').onchange = () => { renderAnalysis($('backupSelect').value); renderCompare(); renderPhases(); };
 $('refSelect').onchange = () => renderCompare();
 $('followBtn').onclick = () => { followPosition = true; updateFollowBtn(); camera.request('follow'); if (sealedSets && appMode === 'murena') drawTraceSets(sealedSets); };
 

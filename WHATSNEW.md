@@ -34,6 +34,8 @@ Per-release novelties, by category. Newest first.
 
 ### Improvements
 
+- The Phases tab shows the phases the phone supplies, nothing more (V-C3). Each card is a run of points with the same phase id, with the phone's activity, confidence and "refined" mark, the first and last time and the number of points; with day summaries on, the phone's distance and moving time are added. The viewer no longer groups points by motion, inherits a type from the previous point, or computes speeds, distances and medians. Clicking a phase still isolates it on the map.
+
 - The viewer no longer judges the phone's motion labels (V-C2). The "motion check" line in the point popup, the verdict counts in the phase cards, the motion-check column of a phase's point table and the use of the backup's speed thresholds are gone: the viewer shows what the phone says and does not second-guess it.
 
 - Lighter refresh (CR-I1): every 30 s the viewer now lists only the folders it reads (the phone folders, `viewer-delta/` and `days/`) instead of the whole `HopMap/` tree; the phone history `hist/` (up to 30 day folders of 288 files), `pos/` and `pairing/` are shown in the folder tree as "not listed". About 30 fewer requests and several MB less XML per refresh with the phone history layout 2

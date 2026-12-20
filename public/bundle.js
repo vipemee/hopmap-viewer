@@ -1,4 +1,146 @@
 (() => {
+  // src/phases.mjs
+  var ACTIVITIES = ["walk", "run", "bike", "vehicle", "rest", "parking", "unknown"];
+  var NO_PHASES_NOTE = "This trace has no phases from the app (recorded by an older version)";
+  var LABEL_KEYS = ["activity", "phase_id", "activity_conf", "refined"];
+  function normActivity(v) {
+    return typeof v === "string" && ACTIVITIES.includes(v) ? v : "unknown";
+  }
+  function fileInfo(env) {
+    const v = env && Number(env.phases_version);
+    const int = (x) => Number.isFinite(Number(x)) && x !== null && x !== "" ? Number(x) : null;
+    return {
+      labelled: Number.isFinite(v) && v >= 1,
+      version: Number.isFinite(v) ? v : 0,
+      refineVersion: int(env && env.refine_version) ?? 0,
+      completeUntilTs: int(env && env.phases_complete_until_ts),
+      tzOffsetMin: int(env && env.tz_offset_min)
+    };
+  }
+  var rankOf = /* @__PURE__ */ new WeakMap();
+  function groupOf(props) {
+    const g = {
+      activity: normActivity(props.activity),
+      phase_id: Number.isInteger(props.phase_id) && props.phase_id > 0 ? props.phase_id : 0,
+      refined: props.refined === true
+    };
+    const c = props.activity_conf;
+    if (Number.isInteger(c) && c >= 0 && c <= 100) g.activity_conf = c;
+    return g;
+  }
+  function withGroup(f, g) {
+    const props = { ...f.properties || {} };
+    delete props.activity_conf;
+    Object.assign(props, g);
+    return { ...f, properties: props };
+  }
+  function resolveLabels(features, info) {
+    if (!Array.isArray(features)) return features;
+    if (!info || !info.labelled) return features;
+    let cur = groupOf({});
+    return features.map((f) => {
+      if (!f || typeof f !== "object" || f.geometry == null) return f;
+      const props = f.properties || {};
+      if (LABEL_KEYS.some((k) => Object.prototype.hasOwnProperty.call(props, k))) cur = groupOf(props);
+      const out = withGroup(f, cur);
+      rankOf.set(out, info.refineVersion || 0);
+      return out;
+    });
+  }
+  function pickLabels(a, b) {
+    const ra = rankOf.get(a), rb = rankOf.get(b);
+    if (rb === void 0) return a;
+    if (ra !== void 0 && rb < ra) return a;
+    const pb = b.properties || {};
+    const g = groupOf(pb);
+    const pa = a.properties || {};
+    const same = LABEL_KEYS.every((k) => k === "activity_conf" ? pa[k] === g[k] : pa[k] === g[k]);
+    if (same && ra !== void 0) return a;
+    const out = withGroup(a, g);
+    rankOf.set(out, rb);
+    return out;
+  }
+  function propsOf(p) {
+    return p && p.f && p.f.properties || p && p.properties || {};
+  }
+  function isLabelled(p) {
+    return typeof propsOf(p).activity === "string";
+  }
+  function hasLabels(points) {
+    for (const p of points || []) if (isLabelled(p)) return true;
+    return false;
+  }
+  function activityOf(p) {
+    const a = propsOf(p).activity;
+    return typeof a === "string" ? normActivity(a) : null;
+  }
+  function phaseIdOf(p) {
+    const id = propsOf(p).phase_id;
+    return Number.isInteger(id) && id > 0 ? id : 0;
+  }
+  function phaseRuns(pts) {
+    const runs = [];
+    let cur = null;
+    for (const p of pts || []) {
+      const id = phaseIdOf(p);
+      if (!id) {
+        cur = null;
+        continue;
+      }
+      if (cur && cur.phase_id === id) {
+        cur.points.push(p);
+        cur.t1 = p.t;
+        continue;
+      }
+      const props = propsOf(p);
+      cur = {
+        phase_id: id,
+        activity: normActivity(props.activity),
+        activity_conf: Number.isInteger(props.activity_conf) ? props.activity_conf : null,
+        refined: props.refined === true,
+        t0: p.t,
+        t1: p.t,
+        points: [p]
+      };
+      runs.push(cur);
+    }
+    return runs.map((r) => ({ ...r, count: r.points.length }));
+  }
+  function recordActivity(rec) {
+    if (!rec) return "unknown";
+    const u = typeof rec.user_activity === "string" ? normActivity(rec.user_activity) : null;
+    return u || normActivity(rec.activity);
+  }
+  function phaseRecords(daysMap) {
+    const out = /* @__PURE__ */ new Map();
+    if (!daysMap) return out;
+    for (const day of daysMap.values()) {
+      for (const r of day && day.phases || []) {
+        if (r && Number.isInteger(r.phase_id) && r.phase_id > 0) out.set(r.phase_id, r);
+      }
+    }
+    return out;
+  }
+  function phaseCards(pts, records) {
+    return phaseRuns(pts).map((r) => {
+      const rec = records && records.get(r.phase_id);
+      return {
+        phase_id: r.phase_id,
+        activity: rec ? recordActivity(rec) : r.activity,
+        activity_conf: r.activity_conf,
+        refined: r.refined,
+        t0: r.t0,
+        t1: r.t1,
+        count: r.count,
+        points: r.points,
+        distance_m: rec && Number.isFinite(rec.distance_m) ? rec.distance_m : null,
+        moving_ms: rec && Number.isFinite(rec.moving_ms) ? rec.moving_ms : null,
+        parking_ref: rec && typeof rec.parking_ref === "string" ? rec.parking_ref : null,
+        user: !!(rec && typeof rec.user_activity === "string")
+      };
+    });
+  }
+
   // src/decrypt.js
   var MAGIC = "FNDMKEY1";
   var PBKDF2_ITERATIONS = 6e5;
@@ -51,7 +193,7 @@
     }
     if (Array.isArray(envelope.filtered)) {
       const hasRaw = Array.isArray(envelope.raw);
-      return { filtered: envelope.filtered, raw: hasRaw ? envelope.raw : [], noRaw: !hasRaw };
+      return { filtered: resolveLabels(envelope.filtered, fileInfo(envelope)), raw: hasRaw ? envelope.raw : [], noRaw: !hasRaw };
     }
     if (Array.isArray(envelope.features)) {
       return { filtered: envelope.features, raw: envelope.features, noRaw: false };
@@ -597,7 +739,7 @@
   // src/pairing.mjs
   var enc2 = new TextEncoder();
   var LABEL = enc2.encode("HopMap-pair-v2");
-  var LABEL_KEYS = enc2.encode("HopMap-pair-v2 keys");
+  var LABEL_KEYS2 = enc2.encode("HopMap-pair-v2 keys");
   var LABEL_SAS = enc2.encode("HopMap-pair-v2 sas");
   var QR_PREFIX = "hopmap-pair:v2?";
   var PAIRING_FOLDER = "pairing";
@@ -685,7 +827,7 @@
   async function deriveKeys(shared, s, th, subtle = globalThis.crypto.subtle) {
     const ikm = await subtle.importKey("raw", shared, "HKDF", false, ["deriveBits"]);
     const okm = new Uint8Array(await subtle.deriveBits(
-      { name: "HKDF", hash: "SHA-256", salt: s, info: concat(LABEL_KEYS, th) },
+      { name: "HKDF", hash: "SHA-256", salt: s, info: concat(LABEL_KEYS2, th) },
       ikm,
       512
     ));
@@ -1868,7 +2010,7 @@
   function deltaFeatures(env, baseId) {
     if (!env || env.kind !== DELTA_KIND || !Array.isArray(env.filtered)) return null;
     if (String(env.baseId) !== String(baseId)) return null;
-    return env.filtered;
+    return resolveLabels(env.filtered, fileInfo(env));
   }
   function featureTime(f) {
     const raw = f && f.properties && f.properties.timestamp;
@@ -1889,7 +2031,7 @@
     return m;
   }
   function mergeFeatures(...lists) {
-    const seen = /* @__PURE__ */ new Set();
+    const seen = /* @__PURE__ */ new Map();
     const dated = [];
     const undated = [];
     for (const list of lists) {
@@ -1900,9 +2042,14 @@
           undated.push(f);
           continue;
         }
-        if (seen.has(t2)) continue;
-        seen.add(t2);
-        dated.push({ t: t2, f });
+        const prev = seen.get(t2);
+        if (prev) {
+          prev.f = pickLabels(prev.f, f);
+          continue;
+        }
+        const e = { t: t2, f };
+        seen.set(t2, e);
+        dated.push(e);
       }
     }
     dated.sort((a, b) => a.t - b.t);
@@ -2105,27 +2252,6 @@
     }
     if (n <= STATIC_MAX_POINTS || map2.hasLayer(layer)) render();
     return { gaps, stills, update: render, stats: () => ({ ...stat, n, gaps: gaps.length, stills: stills.length }) };
-  }
-
-  // src/phase-accuracy.mjs
-  function median(arr) {
-    const a = arr.filter((v) => typeof v === "number" && isFinite(v)).sort((x, y) => x - y);
-    if (!a.length) return null;
-    return a.length % 2 ? a[(a.length - 1) / 2] : (a[a.length / 2 - 1] + a[a.length / 2]) / 2;
-  }
-  function accuracyByCategory(phases) {
-    const out = {};
-    const meds = {}, pool = {};
-    for (const ph of phases) {
-      const m = median(ph.accs);
-      if (m === null) continue;
-      (meds[ph.cat] = meds[ph.cat] || []).push(m);
-      (pool[ph.cat] = pool[ph.cat] || []).push(...ph.accs.filter((v) => typeof v === "number" && isFinite(v)));
-    }
-    for (const cat of Object.keys(meds)) {
-      out[cat] = { phases: meds[cat].length, medianOfMedians: median(meds[cat]), pooled: median(pool[cat]), min: Math.min(...meds[cat]), max: Math.max(...meds[cat]) };
-    }
-    return out;
   }
 
   // src/unpair.mjs
@@ -3788,10 +3914,11 @@ ${rBlocks.join(",\n")}
     if (p.num) rows.unshift(`<tr><td>number</td><td>#${p.num} (${props.row === p.num ? "row stored by the phone" : "by time, 1-based"})</td></tr>`);
     const pts = currentStepPts();
     let phaseLine = "";
-    const mv = props.movement;
-    if (mv && PHASE_CAT[mv]) {
-      const meta = PHASE_CAT[mv];
-      phaseLine = `<div class="pt-phase ${meta.cls}">${meta.icon} motion: ${meta.label}</div>`;
+    const act = activityOf(p);
+    if (act) {
+      const meta = actMeta(act);
+      const extra = [Number.isInteger(props.activity_conf) ? props.activity_conf + " %" : "", props.refined === true ? "refined" : ""].filter(Boolean).join(", ");
+      phaseLine = `<div class="pt-phase cat-${act}">${meta.icon} activity: ${escHtml(meta.label)}${extra ? " (" + extra + ")" : ""}</div>`;
     }
     let deltaLine = "";
     if (pts.length > 1 && p.t) {
@@ -3932,7 +4059,7 @@ ${rBlocks.join(",\n")}
     renderGeojsonBrowsable(filteredPtsArr, []);
     if (viewMode !== "filtered") setViewMode("filtered");
     if ($("downloadGeojson")) $("downloadGeojson").disabled = !filteredPtsArr.length;
-    analyzePhases();
+    renderPhases();
     const pts = stepPts;
     if (!pts.length) return;
     startReplay(pts);
@@ -4049,7 +4176,7 @@ ${rBlocks.join(",\n")}
     stepPts = currentStepPts();
     updateMomentControl();
     renderGeojsonBrowsable(filteredPtsArr, rawPtsArr);
-    analyzePhases();
+    renderPhases();
     const filteredPts = filteredPtsArr;
     const rawPts = rawPtsArr;
     const filteredTs = filteredTsSet;
@@ -4258,7 +4385,7 @@ ${rBlocks.join(",\n")}
           setDevTitle("\u{1F4E5} import backup");
           const gs = $("geojsonSection");
           if (gs) gs.hidden = true;
-          analyzePhases();
+          renderPhases();
           setStatus("Import mode \u2014 load a backup JSON to display it", "");
         }
       }
@@ -4273,122 +4400,73 @@ ${rBlocks.join(",\n")}
     const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad2) * Math.cos(lat2 * rad2) * Math.sin(dLon / 2) ** 2;
     return 2 * R2 * Math.asin(Math.sqrt(a));
   }
-  function statsOf(arr) {
-    const a = arr.filter((v) => typeof v === "number" && isFinite(v));
-    if (!a.length) return null;
-    const mean = a.reduce((s2, v) => s2 + v, 0) / a.length;
-    const s = [...a].sort((x, y) => x - y);
-    const median2 = s.length % 2 ? s[(s.length - 1) / 2] : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
-    const sd = Math.sqrt(a.reduce((s2, v) => s2 + (v - mean) ** 2, 0) / a.length);
-    return { mean, median: median2, sd };
-  }
   var fmtSec = (s) => s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`;
-  var fmtStat = (st, unit) => st ? `${st.mean.toFixed(1)} / ${st.median.toFixed(1)} / ${st.sd.toFixed(1)} ${unit}` : "\u2014";
-  var PHASE_CAT = {
-    vehicle: { icon: "\u{1F697}", label: "vehicle", cls: "cat-vehicle" },
-    walking: { icon: "\u{1F6B6}", label: "walking", cls: "cat-walking" },
-    stopped: { icon: "\u{1F6D1}", label: "stopped", cls: "cat-stopped" },
-    unknown: { icon: "\u2753", label: "unknown (no movement property, or no usable GPS position)", cls: "" }
+  var ACT_META = {
+    walk: { icon: "\u{1F6B6}", label: "walk" },
+    run: { icon: "\u{1F3C3}", label: "run" },
+    bike: { icon: "\u{1F6B2}", label: "bike" },
+    vehicle: { icon: "\u{1F697}", label: "vehicle" },
+    rest: { icon: "\u{1F6D1}", label: "rest" },
+    parking: { icon: "\u{1F17F}\uFE0F", label: "parking" },
+    unknown: { icon: "\u2753", label: "unknown" }
   };
+  var actMeta = (a) => ACT_META[a] || ACT_META.unknown;
   var lastPhases = [];
   var phaseLayer = null;
   var activePhase = -1;
-  function analyzePhases() {
+  var phaseTimeText = (ms) => new Date(ms).toLocaleTimeString(void 0, { hour12: false });
+  var phasePeriodText = (c) => `${new Date(c.t0).toLocaleString(void 0, { hour12: false })} \u2192 ${phaseTimeText(c.t1)}`;
+  function phaseNumbersText(c) {
+    const parts = [];
+    if (c.distance_m != null) parts.push(`distance ${c.distance_m >= 1e3 ? (c.distance_m / 1e3).toFixed(2) + " km" : Math.round(c.distance_m) + " m"}`);
+    if (c.moving_ms != null) parts.push(`moving ${fmtSec(c.moving_ms / 1e3)}`);
+    if (c.parking_ref) parts.push("ends in a parking");
+    return parts.join(" \xB7 ");
+  }
+  function phaseQualityText(c) {
+    const parts = [];
+    if (c.activity_conf != null) parts.push(`confidence ${c.activity_conf} %`);
+    if (c.refined) parts.push("refined");
+    if (c.user) parts.push("set by you");
+    return parts.join(" \xB7 ");
+  }
+  function phasePoints() {
+    return viewMode === "raw" ? rawNavPts.length ? rawNavPts : rawPtsArr : filteredPtsArr;
+  }
+  function renderPhases() {
     const host = $("phasesView");
     if (!host) return;
-    const pts = viewMode === "raw" ? rawNavPts.length ? rawNavPts : rawPtsArr : filteredPtsArr;
+    const pts = phasePoints();
     const traceLabel = viewMode === "raw" ? "raw trace (final points, provisional excluded)" : "filtered trace (kept points only)";
-    if (!pts || pts.length < 3) {
-      host.innerHTML = `<h2>\u{1F9ED} Phase analysis \u2014 ${traceLabel}</h2><p class="hint">Needs at least 3 points in the ${viewMode} trace \u2014 unlock the sealed trace or import a backup containing a trace.</p>`;
+    if (!pts || !pts.length) {
+      lastPhases = [];
+      host.innerHTML = `<h2>\u{1F9ED} Phases \u2014 ${traceLabel}</h2><p class="hint">No points: unlock the sealed trace or import a backup containing a trace.</p>`;
+      renderPhaseTimeline();
       return;
     }
-    let prevCat = null;
-    const rows = pts.map((p, i) => {
-      let dt = 0, speed = 0;
-      if (i > 0) {
-        const q = pts[i - 1];
-        dt = (p.t - q.t) / 1e3;
-        speed = dt > 0 ? haversineM(q.lat, q.lon, p.lat, p.lon) / dt : 0;
-      }
-      const mv = p.f.properties?.movement;
-      const cat = PHASE_CAT[mv] ? mv : prevCat || "unknown";
-      prevCat = cat;
-      return { p, i, dt, speed, acc: p.f.properties?.accuracy_m ?? null, cat };
-    });
-    const phases = [];
-    for (const r of rows) {
-      const last = phases[phases.length - 1];
-      if (last && last.cat === r.cat) last.rows.push(r);
-      else phases.push({ cat: r.cat, rows: [r] });
+    if (!hasLabels(pts)) {
+      lastPhases = [];
+      host.innerHTML = `<h2>\u{1F9ED} Phases \u2014 ${traceLabel}</h2><p class="hint" id="noPhasesNote">${escHtml(NO_PHASES_NOTE)}</p>`;
+      renderPhaseTimeline();
+      return;
     }
-    for (const ph of phases) {
-      ph.t0 = ph.rows[0].p.t;
-      ph.t1 = ph.rows[ph.rows.length - 1].p.t;
-    }
-    lastPhases = phases;
-    const evBackup = backups[$("backupSelect")?.value];
-    const evTimes = (evBackup?.events || []).map((e) => Date.parse(e.t || e.timestamp || e.time || e.date || "") || 0).filter((t2) => t2 > 0);
-    const catStats = {};
-    const catPush = (cat, stA, stS, stI) => {
-      const c = catStats[cat] = catStats[cat] || { acc: [], speed: [], si: [] };
-      if (stA) c.acc.push(stA.median);
-      if (stS) c.speed.push(stS.median);
-      if (stI) c.si.push(stI.median);
-    };
-    const steps = phases.map((ph, n) => {
-      const dts = ph.rows.slice(1).map((r) => r.dt);
-      const accs = ph.rows.map((r) => r.acc);
-      const speeds = ph.rows.slice(1).map((r) => r.speed);
-      const sis = ph.rows.map((r) => r.p.f.properties?.sampling_interval_ms).filter((v) => typeof v === "number" && v > 0).map((v) => v / 1e3);
-      const dur = ph.rows.length > 1 ? (ph.rows[ph.rows.length - 1].p.t - ph.rows[0].p.t) / 1e3 : 0;
-      const stD = statsOf(dts), stA = statsOf(accs), stS = statsOf(speeds), stI = statsOf(sis);
-      catPush(ph.cat, stA, stS, stI);
-      const t0 = ph.rows[0].p.t, t1 = ph.rows[ph.rows.length - 1].p.t;
-      const ev = evTimes.filter((t2) => t2 >= t0 && t2 <= t1).length;
-      const meta = PHASE_CAT[ph.cat] || { icon: "\u2753", label: escHtml(ph.cat), cls: "" };
-      const period = `${new Date(t0).toLocaleString(void 0, { hour12: false })} \u2192 ${new Date(t1).toLocaleTimeString(void 0, { hour12: false })}`;
-      let distTxt = "";
-      if (ph.cat === "vehicle" || ph.cat === "walking") {
-        let dist = 0;
-        for (let k = 1; k < ph.rows.length; k++) {
-          const a = ph.rows[k - 1].p, b = ph.rows[k].p;
-          dist += haversineM(a.lat, a.lon, b.lat, b.lon);
-        }
-        const meanSpeed = dur > 0 ? dist / dur : 0;
-        distTxt = `<span>distance: <b>${dist >= 1e3 ? (dist / 1e3).toFixed(2) + " km" : Math.round(dist) + " m"}</b> \xB7 mean speed: <b>${(meanSpeed * 3.6).toFixed(1)} km/h</b> (${meanSpeed.toFixed(1)} m/s)</span>`;
-      }
-      return `<div class="phase-step ${meta.cls}">
+    const cards = phaseCards(pts, phaseRecords(daysState.map));
+    lastPhases = cards;
+    const steps = cards.map((c, n) => {
+      const meta = actMeta(c.activity);
+      const q = phaseQualityText(c), nums = phaseNumbersText(c);
+      return `<div class="phase-step cat-${escHtml(c.activity)}">
       <div class="phase-head"><span class="phase-icon">${meta.icon}</span>
-        <b>#${n + 1} ${meta.label}</b>
-        <span class="phase-meta">${ph.rows.length} pts \xB7 ${fmtSec(dur)} \xB7 ${period}${ev ? ` \xB7 \u26A1${ev} event(s)` : ""}</span>
+        <b>#${n + 1} ${escHtml(meta.label)}</b>
+        <span class="phase-meta">${c.count} pts \xB7 ${escHtml(phasePeriodText(c))}</span>
       </div>
-      <div class="phase-stats">
-        <span>\u0394t mean/med/sd: <b>${fmtStat(stD, "s")}</b></span>
-        <span>accuracy mean/med/sd: <b>${fmtStat(stA, "m")}</b></span>
-        ${distTxt}
-      </div>
+      ${q || nums ? `<div class="phase-stats">${q ? `<span>${escHtml(q)}</span>` : ""}${nums ? `<span>${escHtml(nums)}</span>` : ""}</div>` : ""}
     </div>`;
     }).join("");
-    const accByCat = accuracyByCategory(phases.map((ph) => ({ cat: ph.cat, accs: ph.rows.map((r) => r.acc) })));
-    const catRows = ["vehicle", "walking", "stopped", "unknown"].filter((cat) => phases.some((ph) => ph.cat === cat)).map((cat) => {
-      const s = catStats[cat] || { acc: [], speed: [], si: [] };
-      const mA = statsOf(s.acc), mS = statsOf(s.speed), mI = statsOf(s.si);
-      const meta = PHASE_CAT[cat];
-      return `<tr class="${meta.cls}"><td>${meta.icon} ${meta.label}</td><td>${s.acc.length}</td><td>${mA ? mA.median.toFixed(1) + " m" : "\u2014"}</td><td>${accByCat[cat] ? accByCat[cat].pooled.toFixed(1) + " m (phases " + accByCat[cat].min.toFixed(1) + "\u2013" + accByCat[cat].max.toFixed(1) + " m)" : "\u2014"}</td><td>${mS ? (mS.median * 3.6).toFixed(1) + " km/h" : "\u2014"}</td><td>${mI ? mI.median.toFixed(0) + " s" : "\u2014"}</td></tr>`;
-    }).join("");
-    const withAcc = Object.entries(catStats).filter(([, v]) => v.acc.length);
-    const corr = withAcc.length >= 2 ? (() => {
-      const s = withAcc.map(([c, v]) => [PHASE_CAT[c].label, statsOf(v.acc).median]).sort((a, b) => a[1] - b[1]);
-      return `Best median accuracy: <b>${s[0][0]}</b> (${s[0][1].toFixed(1)} m) \u2014 worst: <b>${s[s.length - 1][0]}</b> (${s[s.length - 1][1].toFixed(1)} m).`;
-    })() : "Not enough phases to correlate motion type and accuracy.";
     host.innerHTML = `
-    <h2>\u{1F9ED} Phase analysis \u2014 ${traceLabel}</h2>
-    <p class="hint">${pts.length} point(s) of the ${viewMode} trace \u2192 ${phases.length} phase(s), chronological. Motion type read from each point's <code>movement</code> property published by the app (stopped / walking / vehicle, decided on the phone with hysteresis); points without it inherit the previous phase's motion; consecutive points with the same motion type form a phase.</p>
-    <div class="card"><h3>Medians per motion type (median of phase medians)</h3>
-      <table class="cmp"><tr><th>Motion type</th><th>Phases</th><th>median accuracy (of phases)</th><th>median accuracy (all points; phase range)</th><th>median speed</th><th>median sampling interval (s)</th></tr>${catRows}</table>
-      <p>${corr}</p>
-    </div>
-    <div class="timeline">${steps}</div>`;
+    <h2>\u{1F9ED} Phases \u2014 ${traceLabel}</h2>
+    <p class="hint">${pts.length} point(s) \u2192 ${cards.length} phase(s), chronological, as the phone supplies them: a phase is a run of points with the same phase id. The activity, the confidence and the numbers are the phone's; this page measures nothing.${daysState.map.size ? "" : " Distance and moving time appear when day summaries are on in the app."}</p>
+    <div class="timeline">${steps || '<p class="hint">The phone put no point into a phase (all points read as "no phase").</p>'}</div>`;
     host.querySelectorAll(".phase-step").forEach((el, n) => {
       el.style.cursor = "pointer";
       el.title = "Click to isolate this phase on the map";
@@ -4404,11 +4482,9 @@ ${rBlocks.join(",\n")}
       host.innerHTML = "";
       return;
     }
-    host.innerHTML = '<h3>\u{1F9ED} Phases <span class="hint">(click to isolate on map)</span></h3>' + lastPhases.map((ph, n) => {
-      const meta = PHASE_CAT[ph.cat] || { icon: "\u2753", label: escHtml(ph.cat), cls: "" };
-      const t0 = new Date(ph.t0).toLocaleTimeString(void 0, { hour12: false });
-      const t1 = new Date(ph.t1).toLocaleTimeString(void 0, { hour12: false });
-      return `<div class="phase-mini ${meta.cls}${activePhase === n ? " active" : ""}" data-phase="${n}"><span class="phase-icon">${meta.icon}</span> <b>#${n + 1} ${meta.label}</b><span class="phase-meta">${ph.rows.length} pts \xB7 ${t0}\u2192${t1}</span></div>`;
+    host.innerHTML = '<h3>\u{1F9ED} Phases <span class="hint">(click to isolate on map)</span></h3>' + lastPhases.map((c, n) => {
+      const meta = actMeta(c.activity);
+      return `<div class="phase-mini cat-${escHtml(c.activity)}${activePhase === n ? " active" : ""}" data-phase="${n}"><span class="phase-icon">${meta.icon}</span> <b>#${n + 1} ${escHtml(meta.label)}</b><span class="phase-meta">${c.count} pts \xB7 ${phaseTimeText(c.t0)}\u2192${phaseTimeText(c.t1)}</span></div>`;
     }).join("");
     host.querySelectorAll(".phase-mini").forEach((el) => {
       el.onclick = () => togglePhase(+el.dataset.phase);
@@ -4429,10 +4505,10 @@ ${rBlocks.join(",\n")}
       phaseLayer = null;
     }
     phaseLayer = L.layerGroup();
-    const latlngs = ph.rows.map((r) => [r.p.lat, r.p.lon]);
+    const latlngs = ph.points.map((p) => [p.lat, p.lon]);
     L.polyline(latlngs, { color: "#7c3aed", weight: 5, opacity: 0.85 }).addTo(phaseLayer);
-    ph.rows.forEach((r) => {
-      L.circleMarker([r.p.lat, r.p.lon], { radius: 6, color: "#7c3aed", fillOpacity: 0.9 }).bindTooltip(fmtTs(r.p.dts || r.p.ts), { direction: "top" }).addTo(phaseLayer);
+    ph.points.forEach((p) => {
+      L.circleMarker([p.lat, p.lon], { radius: 6, color: "#7c3aed", fillOpacity: 0.9 }).bindTooltip(fmtTs(p.dts || p.ts), { direction: "top" }).addTo(phaseLayer);
     });
     if (traceLayer && map.hasLayer(traceLayer)) map.removeLayer(traceLayer);
     if (rawLayerRef && map.hasLayer(rawLayerRef)) map.removeLayer(rawLayerRef);
@@ -4441,7 +4517,7 @@ ${rBlocks.join(",\n")}
     map.fitBounds(phaseLayer.getBounds().pad(0.2));
     renderPhaseTimeline();
     renderPhasesView();
-    setStatus(`Phase #${n + 1} \u2014 only its ${ph.rows.length} point(s) shown on the map (click again to restore)`, "ok");
+    setStatus(`Phase #${n + 1} \u2014 only its ${ph.count} point(s) shown on the map (click again to restore)`, "ok");
   }
   function clearPhase() {
     activePhase = -1;
@@ -4455,43 +4531,31 @@ ${rBlocks.join(",\n")}
   }
   function renderPhasesView() {
     if (activePhase >= 0 && lastPhases[activePhase]) showPhaseDetail(activePhase);
-    else analyzePhases();
+    else renderPhases();
   }
   function showPhaseDetail(n) {
     const host = $("phasesView");
     if (!host) return;
     const ph = lastPhases[n];
     if (!ph) {
-      analyzePhases();
+      renderPhases();
       return;
     }
-    const meta = PHASE_CAT[ph.cat] || { icon: "\u2753", label: escHtml(ph.cat), cls: "" };
-    const dts = ph.rows.slice(1).map((r) => r.dt);
-    const accs = ph.rows.map((r) => r.acc);
-    const speeds = ph.rows.slice(1).map((r) => r.speed);
-    const sis = ph.rows.map((r) => r.p.f.properties?.sampling_interval_ms).filter((v) => typeof v === "number" && v > 0).map((v) => v / 1e3);
-    const dur = ph.rows.length > 1 ? (ph.rows[ph.rows.length - 1].p.t - ph.rows[0].p.t) / 1e3 : 0;
-    let dist = 0;
-    for (let k = 1; k < ph.rows.length; k++) dist += haversineM(ph.rows[k - 1].p.lat, ph.rows[k - 1].p.lon, ph.rows[k].p.lat, ph.rows[k].p.lon);
-    const stD = statsOf(dts), stA = statsOf(accs), stS = statsOf(speeds), stI = statsOf(sis);
-    const period = `${new Date(ph.t0).toLocaleString(void 0, { hour12: false })} \u2192 ${new Date(ph.t1).toLocaleTimeString(void 0, { hour12: false })}`;
-    const ptRows = ph.rows.map((r) => `<tr><td style="white-space:nowrap">${escHtml(fmtTs(r.p.dts || r.p.ts))}</td><td>${r.acc != null ? Math.round(r.acc) + " m" : "\u2014"}</td><td>${r.i > 0 ? (r.speed * 3.6).toFixed(1) + " km/h" : "\u2014"}</td><td>${r.i > 0 ? r.dt.toFixed(0) + " s" : "\u2014"}</td><td>${r.p.f.properties?.sampling_interval_ms != null ? r.p.f.properties.sampling_interval_ms / 1e3 + " s" : "\u2014"}</td><td>${r.p.lat.toFixed(5)}, ${r.p.lon.toFixed(5)}</td></tr>`).join("");
+    const meta = actMeta(ph.activity);
+    const q = phaseQualityText(ph), nums = phaseNumbersText(ph);
+    const ptRows = ph.points.map((p) => `<tr><td style="white-space:nowrap">${escHtml(fmtTs(p.dts || p.ts))}</td><td>${p.f.properties?.accuracy_m != null ? Math.round(p.f.properties.accuracy_m) + " m" : "\u2014"}</td><td>${p.f.properties?.sampling_interval_ms != null ? p.f.properties.sampling_interval_ms / 1e3 + " s" : "\u2014"}</td><td>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</td></tr>`).join("");
     host.innerHTML = `
-    <h2>\u{1F9ED} Phase #${n + 1} \u2014 <span class="${meta.cls}">${meta.icon} ${meta.label}</span></h2>
+    <h2>\u{1F9ED} Phase #${n + 1} \u2014 <span class="cat-${escHtml(ph.activity)}">${meta.icon} ${escHtml(meta.label)}</span></h2>
     <p><button id="phaseResetBtn" class="mini">\u21BA Reset \u2014 show all phases</button></p>
-    <div class="card"><h3>Phase stats</h3><div class="kv">
-      ${kv("Period", period)}
-      ${kv("Points", String(ph.rows.length))}
-      ${kv("Duration", fmtSec(dur))}
-      ${kv("Distance", dist >= 1e3 ? (dist / 1e3).toFixed(2) + " km" : Math.round(dist) + " m")}
-      ${kv("\u0394t mean/med/sd", fmtStat(stD, "s"))}
-      ${kv("accuracy mean/med/sd", fmtStat(stA, "m"))}
-      ${kv("speed median", stS ? (stS.median * 3.6).toFixed(1) + " km/h" : "\u2014")}
-      ${kv("sampling interval median", stI ? stI.median.toFixed(0) + " s" : "\u2014")}
+    <div class="card"><h3>What the phone says</h3><div class="kv">
+      ${kv("Period", phasePeriodText(ph))}
+      ${kv("Points", String(ph.count))}
+      ${q ? kv("Label", q) : ""}
+      ${nums ? kv("Phone numbers", nums) : ""}
     </div></div>
-    <div class="card"><h3>Points of this phase (${ph.rows.length})</h3>
+    <div class="card"><h3>Points of this phase (${ph.count})</h3>
       <div class="ev-scroll"><table class="cmp">
-        <tr><th>datetime</th><th>accuracy</th><th>speed</th><th>\u0394t</th><th>sampling interval</th><th>lat, lon</th></tr>${ptRows}
+        <tr><th>datetime</th><th>accuracy</th><th>sampling interval</th><th>lat, lon</th></tr>${ptRows}
       </table></div>
     </div>`;
     const rb = $("phaseResetBtn");
@@ -4637,7 +4701,7 @@ ${rBlocks.join(",\n")}
     };
     const rawPts = (j.traceRaw || []).map((f) => ({ t: Date.parse(f.properties?.timestamp || "") || 0, ts: f.properties?.timestamp || "", acc: f.properties?.accuracy_m, mv: f.properties?.movement })).filter((p) => p.t > 0).sort((a2, b) => a2.t - b.t);
     const assocPts = (t2) => rawPts.filter((p) => p.t >= t2 - 6e4 && p.t <= t2 + 3e5);
-    const fmtPt = (p) => `${new Date(p.t).toLocaleTimeString(void 0, { hour12: false })}` + (p.acc != null ? ` \xB1${Math.round(p.acc)}m` : "") + (p.mv ? ` ${PHASE_CAT[p.mv]?.icon || ""}` : "");
+    const fmtPt = (p) => `${new Date(p.t).toLocaleTimeString(void 0, { hour12: false })}` + (p.acc != null ? ` \xB1${Math.round(p.acc)}m` : "") + (p.mv ? ` ${escHtml(p.mv)}` : "");
     const evRows = (j.events || []).slice().sort((x, y) => String(x.ts || x.timestamp || "").localeCompare(String(y.ts || y.timestamp || ""))).map((e) => {
       const t2 = e.type || e.event || "unknown";
       const icon = Object.entries(EV_ICON).find(([k]) => t2.includes(k))?.[1] || "\u2022";
@@ -4787,7 +4851,7 @@ ${rBlocks.join(",\n")}
   $("backupSelect").onchange = () => {
     renderAnalysis($("backupSelect").value);
     renderCompare();
-    analyzePhases();
+    renderPhases();
   };
   $("refSelect").onchange = () => renderCompare();
   $("followBtn").onclick = () => {
