@@ -45,6 +45,24 @@ export function featureTime(f) {
   return typeof raw === 'number' ? raw : Date.parse(raw || '');
 }
 
+/** CR-B9: a Point feature with two finite coordinates in range (lon -180..180, lat -90..90). Anything else would
+ *  make Leaflet throw "Invalid LatLng" and stop a whole import halfway. */
+export function isDrawablePoint(f) {
+  const c = f && f.geometry && f.geometry.type === 'Point' && f.geometry.coordinates;
+  if (!Array.isArray(c)) return false;
+  const lon = c[0], lat = c[1];
+  return typeof lon === 'number' && typeof lat === 'number' && Number.isFinite(lon) && Number.isFinite(lat) &&
+    lon >= -180 && lon <= 180 && lat >= -90 && lat <= 90;
+}
+
+/** CR-B13: the latest featureTime of a list (-Infinity when none is usable), in a loop: Math.max(...array)
+ *  throws a RangeError past about 100,000 points. */
+export function latestFeatureTime(features) {
+  let m = -Infinity;
+  for (const f of features || []) { const t = featureTime(f); if (t > m) m = t; }
+  return m;
+}
+
 /**
  * Union of feature lists keyed by properties.timestamp (a point present twice keeps its FIRST copy:
  * the base wins over a later delta), sorted by time. Features without a usable timestamp are kept

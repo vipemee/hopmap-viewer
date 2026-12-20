@@ -62,16 +62,17 @@ const SECURITY_HEADERS = {
   'Referrer-Policy': 'no-referrer',
 };
 
-/* Local API guard against DNS rebinding and cross-site requests:
+/* Local API guard against DNS rebinding, cross-site requests and other local users:
  *  - the Host header must name the loopback interface (a rebinding attacker's
  *    domain is rejected);
  *  - an Origin header, when sent, must also be loopback;
  *  - /api/* calls must carry X-HopMap-Client, a non-simple header that a
  *    cross-site page cannot add without a CORS preflight (which we never allow);
- *  - and X-HopMap-Token, a random per-launch secret. The Electron shell hands it to its window over
- *    IPC (it is never in the HTML), so another local process cannot call the API even though it can
- *    set headers. The web version (npm start) has no such channel: the token is put in the page
- *    (<meta name="hopmap-token">), which only stops cross-site and stale-tab requests. */
+ *  - and X-HopMap-Token, a random per-launch secret that is NEVER in the served HTML. The Electron
+ *    shell hands it to its window over IPC. The web version (npm start) prints a link with the token
+ *    in the URL fragment (#k=...): the browser never sends a fragment to the server, and only the user
+ *    who started the server sees the link. Another OS user of the computer can reach the port but
+ *    cannot call the API (CR-S1). */
 const LOOPBACK_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
 function tokenOk(req, token) {
   const got = Buffer.from(String(req.headers['x-hopmap-token'] || ''));
@@ -131,8 +132,15 @@ function davRequest(method, urlStr, auth, depth, body, contentType, extraHeaders
       timeout: 20000,
     }, (res) => {
       const chunks = [];
+      let complete = false;
       res.on('data', (c) => chunks.push(c));
-      res.on('end', () => resolve({ code: res.statusCode, body: Buffer.concat(chunks), date: res.headers.date || '', etag: res.headers.etag || '' }));
+      res.on('end', () => { complete = true; resolve({ code: res.statusCode, body: Buffer.concat(chunks), date: res.headers.date || '', etag: res.headers.etag || '' }); });
+      // CR-B2: an answer cut in the middle emits 'aborted' / 'close' (no 'end', no 'error' without a listener):
+      // without these the promise never settles and the local request hangs forever.
+      const cut = () => { if (!complete) reject(new Error('WebDAV answer cut off before its end')); };
+      res.on('aborted', cut);
+      res.on('error', (e) => { if (!complete) reject(e); });
+      res.on('close', cut);
     });
     req.on('timeout', () => req.destroy(new Error('WebDAV request timed out')));
     req.on('error', reject);
@@ -152,6 +160,33 @@ function davJoin(base, rel) {
   const segs = clean.split('/');
   if (segs.some((s) => s === '..' || s === '.' || s === '')) throw new Error('invalid WebDAV path');
   return base.replace(/\/+$/, '') + '/' + segs.map(encodeURIComponent).join('/');
+}
+
+/* ---------- path policy (CR-S1) ----------
+ * The proxy only ever touches the HopMap/ subtree of the account, whatever the page asks:
+ *  - read (scan, GET): HopMap or anything under it;
+ *  - write: PUT/DELETE of HopMap/solo/<device>/watch.req (position request), DELETE of
+ *    HopMap/pairing/<id>.resp.json (pairing response clean-up). Nothing else.
+ * Each segment must be a plain name: no '.' / '..' (nor dots and spaces only), no empty segment, no
+ * leading or trailing space, no backslash, no '%' (no second level of percent-encoding), no control
+ * character. The page's path was percent-decoded once by URLSearchParams; davJoin re-encodes each segment. */
+const DAV_ROOT = 'HopMap';
+const WRITE_RULES = {
+  PUT: [/^HopMap\/solo\/[^/]+\/watch\.req$/],
+  DELETE: [/^HopMap\/solo\/[^/]+\/watch\.req$/, /^HopMap\/pairing\/[^/]+\.resp\.json$/],
+};
+/** Returns the normalized relative path when `op` ('read' | 'PUT' | 'DELETE') is allowed on it, else throws. */
+function davPath(rel, op) {
+  const raw = String(rel == null ? '' : rel);
+  if (/[\u0000-\u001f\u007f\\%]/.test(raw)) throw new Error('invalid WebDAV path');
+  const segs = raw.replace(/^\/+/, '').split('/');
+  for (const sg of segs) {
+    if (!sg || /^[.\s]*$/.test(sg) || sg !== sg.trim()) throw new Error('invalid WebDAV path');
+  }
+  if (segs[0] !== DAV_ROOT) throw new Error('path outside ' + DAV_ROOT + '/');
+  const clean = segs.join('/');
+  if (op !== 'read' && !(WRITE_RULES[op] || []).some((re) => re.test(clean))) throw new Error(op + ' not allowed on this path');
+  return clean;
 }
 
 /** WebDAV status → status of the local API: 404 stays 404, credentials 401, the rest 502. */
@@ -180,8 +215,14 @@ function parsePropfind(xml) {
   return out;
 }
 
-/** Recursive PROPFIND Depth:1 listing -> folder tree for the UI. Sub-folders are listed in
- *  parallel. File contents are never downloaded here (hist/*.bin are MLS-encrypted anyway). */
+/** CR-I1: the folders whose content the viewer reads, so the only ones listed at each refresh: HopMap/,
+ *  HopMap/solo/, each device folder, and its viewer-delta/ and days/. Any other folder (hist/ with up to
+ *  30 day folders of 288 files, pos/, pairing/, ...) is shown in the tree but not opened ("unlisted"). */
+const SCAN_INTO = [/^HopMap$/, /^HopMap\/solo$/, /^HopMap\/solo\/[^/]+$/, /^HopMap\/solo\/[^/]+\/(viewer-delta|days)$/];
+const scanInto = (rel) => SCAN_INTO.some((re) => re.test(rel));
+
+/** PROPFIND Depth:1 listing -> folder tree for the UI, going down only into the folders the viewer reads
+ *  (scanInto). Sub-folders are listed in parallel. File contents are never downloaded here. */
 async function davScan(base, relDir, auth, depth = 0) {
   if (depth > 6) return { name: relDir.split('/').pop(), path: relDir, type: 'dir', children: [] };
   const url = davJoin(base, relDir);
@@ -199,7 +240,8 @@ async function davScan(base, relDir, auth, depth = 0) {
     if (e.href === selfHref) continue; // the folder itself
     const name = e.href.split('/').pop();
     const rel = (relDir === '.' ? '' : relDir + '/') + name;
-    if (e.collection) subdirs.push(davScan(base, rel, auth, depth + 1));
+    if (e.collection && scanInto(rel)) subdirs.push(davScan(base, rel, auth, depth + 1));
+    else if (e.collection) node.children.push({ name, path: rel, type: 'dir', children: [], unlisted: true });
     else node.children.push({ name, path: rel, type: 'file', size: e.size, mtime: e.mtime ? new Date(e.mtime).toISOString() : '' });
   }
   node.children.push(...(await Promise.all(subdirs)));
@@ -209,18 +251,18 @@ async function davScan(base, relDir, auth, depth = 0) {
 
 /**
  * Creates the HTTP server: static UI from public/ + the WebDAV proxy API.
- * opts.token: the API token the embedding app delivers to its page itself (Electron: IPC); the HTML
- * then never contains it. Without it a random token is generated and put in the page.
+ * opts.token: the per-launch API token; the caller delivers it to its page itself (Electron: IPC, web
+ * version: the link printed at start). The served HTML never contains it. Without it a random token is
+ * generated that nobody knows (the API then answers 403 to everyone).
  */
 function createServer(opts = {}) {
-  const injectToken = !opts.token;
   const token = opts.token || crypto.randomBytes(24).toString('hex');
   return http.createServer((req, res) => {
     let u;
     try { u = new URL(req.url, 'http://localhost'); } catch (e) { res.writeHead(400); res.end('bad request'); return; }
 
     if (u.pathname.startsWith('/api/') && !apiRequestAllowed(req, token)) {
-      sendJson(res, 403, { error: 'forbidden: local API requires the viewer client header and token on a loopback host' });
+      sendJson(res, 403, { error: 'forbidden: the local API needs the key of this launch (desktop app, or the link printed by npm start) on a loopback host' });
       return;
     }
 
@@ -268,7 +310,8 @@ function createServer(opts = {}) {
 
     if (u.pathname === '/api/webdav/scan') {
       if (!davSession) { sendJson(res, 401, { error: 'not connected — POST /api/webdav/login first' }); return; }
-      const rel = u.searchParams.get('path') || '';
+      let rel;
+      try { rel = davPath(u.searchParams.get('path'), 'read'); } catch (e) { sendJson(res, 403, { error: String(e.message || e) }); return; }
       const sess = davSession; // a logout during the scan must not break it
       davScan(sess.base, rel, sess.auth)
         .then((tree) => sendJson(res, 200, { root: sess.base + rel, tree }))
@@ -278,12 +321,11 @@ function createServer(opts = {}) {
 
     if (u.pathname === '/api/webdav/file' && (req.method === 'PUT' || req.method === 'DELETE')) {
       // Write/delete on the user's own WebDAV account (pairing: the viewer deletes the phone's
-      // response file after reading it). Path confinement to the account base via davJoin.
+      // response file after reading it; the position request watch.req). Only those paths (davPath).
       if (!davSession) { sendJson(res, 401, { error: 'not connected — POST /api/webdav/login first' }); return; }
       const sess = davSession; // captured: a logout while the body uploads must not crash
-      const rel = u.searchParams.get('path') || '';
-      let url;
-      try { url = davJoin(sess.base, rel); } catch (e) { sendJson(res, 403, { error: String(e.message || e) }); return; }
+      let rel, url;
+      try { rel = davPath(u.searchParams.get('path'), req.method); url = davJoin(sess.base, rel); } catch (e) { sendJson(res, 403, { error: String(e.message || e) }); return; }
       const send = (method, body, ctype) => davRequest(method, url, sess.auth, null, body, ctype)
         .then((r) => {
           if (r.code >= 200 && r.code < 300) sendJson(res, 200, { ok: true });
@@ -325,9 +367,8 @@ function createServer(opts = {}) {
 
     if (u.pathname === '/api/webdav/file') {
       if (!davSession) { sendJson(res, 401, { error: 'not connected — POST /api/webdav/login first' }); return; }
-      const rel = u.searchParams.get('path') || '';
       let url;
-      try { url = davJoin(davSession.base, rel); } catch (e) { sendJson(res, 403, { error: String(e.message || e) }); return; }
+      try { url = davJoin(davSession.base, davPath(u.searchParams.get('path'), 'read')); } catch (e) { sendJson(res, 403, { error: String(e.message || e) }); return; }
       // Conditional GET (status.sealed polling): If-None-Match goes to the server, the ETag and a 304 come back.
       const inm = String(req.headers['if-none-match'] || '');
       const condHeaders = inm && inm.length < 200 && !/[\r\n]/.test(inm) ? { 'If-None-Match': inm } : undefined;
@@ -359,9 +400,6 @@ function createServer(opts = {}) {
       if (err) {
         res.writeHead(404); res.end('not found'); return;
       }
-      if (injectToken && path.basename(abs) === 'index.html' && LOOPBACK_HOST.test(req.headers.host || '')) {
-        data = Buffer.from(data.toString('utf8').replace('<meta name="hopmap-token" content="">', '<meta name="hopmap-token" content="' + token + '">'));
-      }
       res.writeHead(200, {
         'Content-Type': MIME[path.extname(abs)] || 'application/octet-stream',
         'Cache-Control': 'no-cache', // always serve the latest bundle.js after `npm run build`
@@ -386,10 +424,14 @@ function startServer({ port, host, token } = {}) {
 }
 
 if (require.main === module) {
-  startServer().then((server) => {
-    console.log(`HopMap Viewer — http://127.0.0.1:${server.address().port}`);
+  // Web version: the token travels only in the fragment of the link printed here (never sent to the
+  // server, never in the HTML), so another OS user who reaches the port cannot use the API.
+  const token = crypto.randomBytes(24).toString('hex');
+  startServer({ token }).then((server) => {
+    console.log('HopMap Viewer — open this link (it holds the private key of this launch, do not share it):');
+    console.log(`  http://127.0.0.1:${server.address().port}/#k=${token}`);
     console.log('Data source: remote Murena workspace via WebDAV (connect in the UI)');
   });
 }
 
-module.exports = { createServer, startServer, PORT: DEFAULT_PORT };
+module.exports = { createServer, startServer, davPath, scanInto, PORT: DEFAULT_PORT };

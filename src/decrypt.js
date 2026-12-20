@@ -22,6 +22,13 @@ function toU8(x) {
 /** Decrypts a sealed trace with the passphrase → parsed JSON envelope. */
 export async function unsealKeystore(sealedBytes, passphrase) {
   const buf = toU8(sealedBytes);
+  // CR-B6: an empty or truncated file is not "sealed for another pairing": say what it is.
+  // Smallest sealed file: magic 8 + salt 16 + iv 12 + AES-GCM tag 16 bytes.
+  if (buf.length < 8 + 16 + 12 + 16) {
+    const e = new Error(`The sealed file is empty or incomplete (${buf.length} bytes): the phone may still be uploading it.`);
+    e.name = 'TruncatedSealError';
+    throw e;
+  }
   const magic = new TextDecoder().decode(buf.slice(0, 8));
   if (magic !== MAGIC) throw new Error('Unknown sealed file format');
   const salt = buf.slice(8, 24);

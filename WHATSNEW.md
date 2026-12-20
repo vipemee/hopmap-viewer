@@ -2,6 +2,33 @@
 
 Per-release novelties, by category. Newest first.
 
+## Unreleased
+
+### Fixes
+
+- Security (CR-S1): the local proxy now reaches only the `HopMap/` folder of the Murena account (reads under `HopMap/`; writes only the position request `watch.req` and the deletion of a pairing response), with traversal and encoded paths refused. The web version (`npm start`) no longer writes its access key into the page: it prints a link `http://127.0.0.1:8787/#k=...` to open, so another user of the same computer cannot use your Murena session. The desktop app is unchanged for the user. `test/http.test.js` starts its own servers and runs with the unit tests
+- Days and Stats no longer go empty after switching to another phone and back (CR-B1): months still in memory are listed again instead of being skipped until a month file changed on the server
+- A Murena answer cut in the middle no longer freezes the viewer (CR-B2): the local server ends such a request with an error at once, and every call of the page to the local server gives up after 60 s. The pairing QR step can now say "expired" and the status box recovers instead of staying stuck
+- Unpair and "Delete all my trace" are no longer confused (CR-X1, owner decision 3A, phone contract UPLOAD-LAYOUT 5.1): the viewer forgets a phone only when the phone left an unpair marker (viewer-unpaired.sealed) that opens with this desktop's key; a marker from an earlier pairing is ignored. A missing viewer copy no longer removes the key (it says the copy is missing and keeps the last trace); an empty copy (the phone deleted its trace but stays paired) shows an empty trace. Phones up to 0.1.0-beta36 unpair without a marker: use Advanced > Forget this phone
+- Forget this phone and Forget saved account now remove every decrypted piece of that phone from memory (CR-B4): deltas, day summaries, parking and the last status answer, not only the main copy; nothing is reused after a new pairing
+- Disconnect and Forget saved account end an open position request before logging out (CR-B5): the phone no longer keeps its frequent updates for up to 10 minutes
+- "Show non-GPS / coarse points" now applies to every phone on the map at once, not only the selected one (CR-B7)
+- The replay bar no longer stays on screen with a dead Play button after leaving a GeoJSON import (CR-B8)
+- The To field of the date range keeps the whole chosen minute: To = 14:30 now includes a point at 14:30:20 (CR-B10)
+- Cancel while the pairing QR code is being prepared no longer leaves a hidden poller running behind the closed window (CR-B11)
+- Very large traces (above about 100,000 points) no longer break the 1 h / 24 h range buttons and the fresh-position marker, and the 5 s status check no longer re-reads every point time (CR-B13)
+- Network trouble is no longer mistaken for a broken file (CR-B6): a failed download (also "Failed to fetch" after the web server restarted) is retried at the next refresh instead of being reported as "the saved key no longer opens this phone's trace" until the file changes; an empty or incomplete copy on the server gets its own message; a damaged delta file is read again when the phone replaces it
+- No more duplicate work when opening a big trace (CR-B3): the 30 s refresh no longer starts a second download and key derivation of the same files while the first one is still running (the first open after a new base takes about 30 s)
+- One malformed point no longer breaks a whole GeoJSON import (CR-B9): points without two valid coordinates are skipped and the status line says how many
+- Long hops no longer vanish when zoomed in on a big trace (CR-B12): a hop that crosses the screen with both ends outside (a train, a long interval) is drawn
+
+### Improvements
+
+- Lighter refresh (CR-I1): every 30 s the viewer now lists only the folders it reads (the phone folders, `viewer-delta/` and `days/`) instead of the whole `HopMap/` tree; the phone history `hist/` (up to 30 day folders of 288 files), `pos/` and `pairing/` are shown in the folder tree as "not listed". About 30 fewer requests and several MB less XML per refresh with the phone history layout 2
+- The Windows launcher `hopmap-viewer.bat` only starts the desktop app (owner decision C, 2026-12-18): it no longer falls back to the web version on `http://127.0.0.1:8787/`, which cannot connect without the link printed by `npm start` since CR-S1; when the desktop app is missing or does not start it says so. The web version stays for developers (`npm start`, then the printed `#k=` link)
+
+### New features
+
 ## 0.1.0-beta6 (works with phone app 0.1.0-beta35)
 
 ### Fixes

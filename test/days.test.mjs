@@ -7,7 +7,7 @@ import { unsealKeystore } from '../src/decrypt.js';
 import {
   parseMonthName, dayFilesFor, parkingFileFor, readMonth, keepNewer, validDay, mergeDays, dayRows, dayTimeline, tripCard, dayName,
   clockTz, dateTz, dayRange, mergeHists, percentile, statsFor, statsNote, statsRowText, statsDetail, stepsText, isGapOnly,
-  readParking, parkingDistanceM, parkingPopup, gapReasonText, modeLabel, fmtDist, fmtSecs, noDaysLine, tripTitle, partsOf, dayActivities,
+  syncMonthReads, readParking, parkingDistanceM, parkingPopup, gapReasonText, modeLabel, fmtDist, fmtSecs, noDaysLine, tripTitle, partsOf, dayActivities,
 } from '../src/days.mjs';
 
 // ---- the seal, mirrored from the documented format (the phone's SealedKey, same as viewer-delta files)
@@ -328,5 +328,43 @@ const day = (date, extra = {}) => ({
   const st = statsFor(new Map([[d.date, d]]), 'week', '2026-12-15');
   assert.ok(st.atLeast);
   console.log('D-SPLIT: split trips and a gap-only trip: OK');
+}
+// CR-B1: switch phone and back. The reads are cleared on a phone change; a month still cached must come back
+// without a new download, a changed month is downloaded again, a purged month leaves, a network error is retried.
+{
+  const cache = {};
+  const reads = new Map();
+  let downloads = [];
+  const readOf = (path, seq) => ({ month: '2026-12', seq, days: [{ path }] });
+  const load = async (f) => { downloads.push(f.path); if (f.fail) throw new Error(f.fail); return readOf(f.path, f.seq || 1); };
+  const isFinal = (e) => !/HTTP|fetch|network/i.test(e.message);
+  const A = [{ path: 'A/days/2026-11.sealed', mtime: 't1' }, { path: 'A/days/2026-12.sealed', mtime: 't1' }];
+  const B = [{ path: 'B/days/2026-12.sealed', mtime: 't1' }];
+  await syncMonthReads({ files: A, reads, cache, passphrase: 'pA', load, isFinal });
+  assert.deepStrictEqual(downloads, A.map((f) => f.path));
+  assert.strictEqual(reads.size, 2);
+  reads.clear(); downloads = [];                                       // switch to phone B
+  await syncMonthReads({ files: B, reads, cache, passphrase: 'pB', load, isFinal });
+  assert.deepStrictEqual([...reads.keys()], [B[0].path]);
+  reads.clear(); downloads = [];                                       // back to phone A: nothing changed on the server
+  await syncMonthReads({ files: A, reads, cache, passphrase: 'pA', load, isFinal });
+  assert.deepStrictEqual(downloads, [], 'cached months are not downloaded again');
+  assert.deepStrictEqual([...reads.keys()].sort(), A.map((f) => f.path), 'cached months are listed again (the bug: Days said "no day")');
+  // A changed month is downloaded again; a purged one leaves reads and cache.
+  downloads = [];
+  await syncMonthReads({ files: [{ ...A[1], mtime: 't2', seq: 2 }], reads, cache, passphrase: 'pA', load, isFinal });
+  assert.deepStrictEqual(downloads, [A[1].path]);
+  assert.deepStrictEqual([...reads.keys()], [A[1].path]);
+  assert.strictEqual(reads.get(A[1].path).seq, 2);
+  assert.ok(!cache[A[0].path], 'purged month dropped from the cache');
+  // Network error: not cached, retried next time. Format error: cached as unreadable, not retried.
+  const N = [{ path: 'C/days/2026-12.sealed', mtime: 't1', fail: 'C → HTTP 502' }, { path: 'C/days/2026-11.sealed', mtime: 't1', fail: 'bad seal' }];
+  reads.clear(); downloads = [];
+  await syncMonthReads({ files: N, reads, cache, passphrase: 'pC', load, isFinal });
+  assert.strictEqual(reads.size, 0);
+  downloads = [];
+  await syncMonthReads({ files: N, reads, cache, passphrase: 'pC', load, isFinal });
+  assert.deepStrictEqual(downloads, [N[0].path], 'only the network failure is retried');
+  console.log('CR-B1: switch phone and back keeps the cached months listed: OK');
 }
 console.log('days.test: all OK');
