@@ -1119,6 +1119,7 @@
     return BY_ID.get(id) || OTHER;
   }
   var colorOfFamily = (family, theme = "light") => theme === "dark" ? family.dark : family.light;
+  var colorOf = (mode, theme = "light") => colorOfFamily(familyOf(mode), theme);
   function cssVars(theme = "light") {
     return Object.fromEntries(FAMILIES.map((f) => ["--act-" + f.id, colorOfFamily(f, theme)]));
   }
@@ -2102,13 +2103,8 @@
     return out;
   }
   var BUCKETS2 = 6;
-  function motionsOf(pts) {
-    let prev = "unknown";
-    return pts.map((p) => {
-      const m = p.f.properties?.movement;
-      if (m) prev = m;
-      return prev;
-    });
+  function activitiesOf(pts) {
+    return pts.map((p) => activityOf(p) || "");
   }
   function visibleParts(use, inView, segInView) {
     const vis = use.map(inView);
@@ -2129,7 +2125,7 @@
   function addHopTrace(L2, map2, layer, pts, o) {
     const n = pts.length;
     const style = o.style;
-    const motions = o.byMotion ? motionsOf(pts) : null;
+    const motions = o.byActivity ? activitiesOf(pts) : null;
     const idxOf = new Map(pts.map((p, i) => [p, i]));
     const gaps = findGaps(pts);
     const stills = o.still === false ? [] : findStillPeriods(pts);
@@ -2170,7 +2166,7 @@
     });
     function lineStyle(motion, b) {
       return {
-        color: motions && o.motionColors && o.motionColors[motion] || style.arc,
+        color: motions && o.activityColors && o.activityColors[motion] || style.arc,
         weight: 3,
         dashArray: "2 7",
         lineCap: "round",
@@ -3489,19 +3485,35 @@
     const el = marker && marker.getElement && marker.getElement();
     if (el) el.classList.toggle("hop", !!on);
   }
-  var MOTION_COLORS = { stopped: "#c98a0b", walking: "#2e8b57", vehicle: "#2b6a96" };
+  var ACTIVITY_COLORS = {
+    walk: colorOf("walk"),
+    run: colorOf("run"),
+    bike: colorOf("bike"),
+    vehicle: colorOf("vehicle"),
+    rest: "#7a8794",
+    parking: "#6a4c93"
+  };
   var colorByMotion = false;
+  function syncActivityToggle() {
+    const has = traceHasPhases();
+    const btn = $("motionColorToggle"), lg = $("motionLegend");
+    if (btn) btn.hidden = !has;
+    if (lg) {
+      lg.hidden = !(has && colorByMotion);
+      lg.innerHTML = Object.keys(ACTIVITY_COLORS).map((a) => `<span><i style="background:${ACTIVITY_COLORS[a]}"></i>${escHtml(actMeta(a).label)}</span>`).join("");
+    }
+  }
   var showAllPts = false;
   function padLabel(p) {
     const props = p.f.properties || {};
     const c = pointClass(p);
     return "#" + p.num + (p.ts ? " " + fmtTs(p.dts || p.ts) : "") + (props.accuracy_m ? ` \xB1${Math.round(props.accuracy_m)} m` : "") + (c.nonGps ? ` (${props.provider}, not GPS)` : "") + (c.coarse ? " (coarse)" : "") + (pointSourceText(p) ? " - " + pointSourceText(p) : "");
   }
-  function addHopTrace2(layer, pts, onPadClick, style = DEVICE_STYLES[0], byMotion = false) {
+  function addHopTrace2(layer, pts, onPadClick, style = DEVICE_STYLES[0], byActivity = false) {
     return addHopTrace(L, map, layer, drawnPoints(pts, showAllPts), {
       style,
-      byMotion,
-      motionColors: MOTION_COLORS,
+      byActivity,
+      activityColors: ACTIVITY_COLORS,
       onPadClick,
       label: padLabel
     });
@@ -4433,6 +4445,9 @@ ${rBlocks.join(",\n")}
   function phasePoints() {
     return viewMode === "raw" ? rawNavPts.length ? rawNavPts : rawPtsArr : filteredPtsArr;
   }
+  function traceHasPhases() {
+    return hasLabels(phasePoints());
+  }
   function renderPhases() {
     const host = $("phasesView");
     if (!host) return;
@@ -4476,6 +4491,7 @@ ${rBlocks.join(",\n")}
     renderPhaseTimeline();
   }
   function renderPhaseTimeline() {
+    syncActivityToggle();
     const host = $("phaseTimeline");
     if (!host) return;
     if (!lastPhases.length) {
@@ -5313,7 +5329,7 @@ ${rBlocks.join(",\n")}
     colorByMotion = !colorByMotion;
     $("motionColorToggle").classList.toggle("on", colorByMotion);
     $("motionColorToggle").setAttribute("aria-pressed", String(colorByMotion));
-    $("motionLegend").hidden = !colorByMotion;
+    syncActivityToggle();
     redrawInPlace();
   };
   function redrawInPlace() {

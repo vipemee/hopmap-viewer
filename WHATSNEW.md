@@ -34,6 +34,8 @@ Per-release novelties, by category. Newest first.
 
 ### Improvements
 
+- "Colour hops by motion" became "Colour hops by activity" (V-C4). Each hop takes the colour of the activity the phone recorded for it (walk, run, bike, vehicle, rest, parking); nothing is carried over from the previous point and the old movement word (stopped, walking, vehicle) is no longer used. The button and its legend only appear when the trace has labels from the phone.
+
 - The Phases tab shows the phases the phone supplies, nothing more (V-C3). Each card is a run of points with the same phase id, with the phone's activity, confidence and "refined" mark, the first and last time and the number of points; with day summaries on, the phone's distance and moving time are added. The viewer no longer groups points by motion, inherits a type from the previous point, or computes speeds, distances and medians. Clicking a phase still isolates it on the map.
 
 - The viewer no longer judges the phone's motion labels (V-C2). The "motion check" line in the point popup, the verdict counts in the phase cards, the motion-check column of a phase's point table and the use of the backup's speed thresholds are gone: the viewer shows what the phone says and does not second-guess it.

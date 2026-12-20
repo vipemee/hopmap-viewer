@@ -89,7 +89,7 @@ window.runBench = async function (sizeLabel, days) {
   map = L.map(mapDiv, { zoomAnimation: false, fadeAnimation: false }).setView(center, 11);
   layer = L.layerGroup();
   let h;
-  timed('AFTER build ms', () => { h = addHopTrace(L, map, layer, drawn, { style: STYLE, label: (p) => '#' + p.num, motionColors: null }); }, out);
+  timed('AFTER build ms', () => { h = addHopTrace(L, map, layer, drawn, { style: STYLE, label: (p) => '#' + p.num, activityColors: null }); }, out);
   timed('AFTER add to map zoom 11 ms', () => { layer.addTo(map); }, out);
   await new Promise((r) => setTimeout(r, 200)); // the debounced render
   settle();

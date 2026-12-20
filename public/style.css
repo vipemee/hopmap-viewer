@@ -241,8 +241,8 @@ td.diff { background: var(--amber-bg); font-weight: bold; }
 .pt-head .mini.ok { background: var(--g-200); color: var(--g-700); cursor: default; }
 .pt-phase { margin: 0 0 6px; font-size: 12px; font-weight: 600; }
 .pt-phase.cat-vehicle { color: var(--water-700); }
-.pt-phase.cat-walking { color: var(--green-text); }
-.pt-phase.cat-stopped { color: var(--amber-text); }
+.pt-phase.cat-walk, .pt-phase.cat-run, .pt-phase.cat-bike { color: var(--green-text); }
+.pt-phase.cat-rest, .pt-phase.cat-parking { color: var(--amber-text); }
 table.pt { width: 100%; border-collapse: collapse; font-size: 11px; }
 table.pt td { border-top: 1px solid var(--line); padding: 3px 6px; vertical-align: top; word-break: break-all; }
 table.pt td:first-child { color: var(--muted); white-space: nowrap; }
@@ -328,8 +328,8 @@ body.right-collapsed .edge-tab.right { display: block; }
 .phase-step { position: relative; background: #fff; border: 1px solid var(--line); border-left: 5px solid #94a89b; border-radius: var(--radius); padding: 8px 12px; margin: 0 0 10px; }
 .phase-step::before { content: ''; position: absolute; left: -25px; top: 14px; width: 11px; height: 11px; border-radius: 50%; background: #94a89b; border: 2px solid var(--bg); }
 .phase-step.cat-vehicle { border-left-color: var(--water-700); } .phase-step.cat-vehicle::before { background: var(--water-700); }
-.phase-step.cat-walking { border-left-color: var(--g-600); } .phase-step.cat-walking::before { background: var(--g-600); }
-.phase-step.cat-stopped { border-left-color: var(--amber); } .phase-step.cat-stopped::before { background: var(--amber); }
+.phase-step.cat-walk, .phase-step.cat-run, .phase-step.cat-bike { border-left-color: var(--g-600); } .phase-step.cat-walk::before, .phase-step.cat-run::before, .phase-step.cat-bike::before { background: var(--g-600); }
+.phase-step.cat-rest, .phase-step.cat-parking { border-left-color: var(--amber); } .phase-step.cat-rest::before, .phase-step.cat-parking::before { background: var(--amber); }
 .phase-head { display: flex; align-items: baseline; gap: 8px; font-size: 14px; }
 .phase-icon { font-size: 16px; }
 .phase-meta { margin-left: auto; font-size: 11px; color: var(--muted); font-family: ui-monospace, Consolas, monospace; }

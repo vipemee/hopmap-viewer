@@ -32,7 +32,7 @@ import { parkingFlags, groupFlags, groupPopupText } from './parking-flags.mjs';
 import { parsePrefs, modeOf, withMode, withParkingMerge, VIEW_LIVE, VIEW_TRACE } from './view-prefs.mjs';
 import { createBusy, nextFrame } from './busy.mjs';
 import { cameraAction, createCameraState } from './camera.mjs';
-import { applyPalette } from './activity-style.mjs';
+import { applyPalette, colorOf } from './activity-style.mjs';
 import { momentIndex, findInIndex, fromInputValue, momentBounds, outsideText, momentLines } from './moment.mjs';
 
 setLocale(pickLocale(typeof navigator !== 'undefined' ? navigator.languages : []));
@@ -807,9 +807,24 @@ function setFrogHop(marker, on) {
   if (el) el.classList.toggle('hop', !!on);
 }
 
-/** Arc colours when "Colour hops by motion" is on (text-safe colours are not needed here: these are lines). */
-const MOTION_COLORS = { stopped: '#c98a0b', walking: '#2e8b57', vehicle: '#2b6a96' };
+/** Arc colours when "Colour hops by activity" is on: one per activity word of the phone (PHASES v1). `unknown` and a point without a
+ *  label keep the neutral arc colour. walk, run, bike and vehicle use the shared activity palette (activity-style.mjs). */
+const ACTIVITY_COLORS = {
+  walk: colorOf('walk'), run: colorOf('run'), bike: colorOf('bike'), vehicle: colorOf('vehicle'),
+  rest: '#7a8794', parking: '#6a4c93',
+};
 let colorByMotion = false;
+
+/** The toggle and its legend exist only while the shown trace carries labels from the phone (V-C4 / V-C5). */
+function syncActivityToggle() {
+  const has = traceHasPhases();
+  const btn = $('motionColorToggle'), lg = $('motionLegend');
+  if (btn) btn.hidden = !has;
+  if (lg) {
+    lg.hidden = !(has && colorByMotion);
+    lg.innerHTML = Object.keys(ACTIVITY_COLORS).map((a) => `<span><i style="background:${ACTIVITY_COLORS[a]}"></i>${escHtml(actMeta(a).label)}</span>`).join('');
+  }
+}
 
 /** V-F3: show the non-GPS (network, fused) and coarse (accuracy above 100 m) points too; hidden by default. */
 let showAllPts = false;
@@ -823,9 +838,9 @@ function padLabel(p) {
 }
 
 /** Draws pts (sorted, numbered) on a layer: hidden points are left out, gaps are not joined, big traces are simplified. */
-function addHopTrace(layer, pts, onPadClick, style = DEVICE_STYLES[0], byMotion = false) {
+function addHopTrace(layer, pts, onPadClick, style = DEVICE_STYLES[0], byActivity = false) {
   return addHopTraceR(L, map, layer, drawnPoints(pts, showAllPts), {
-    style, byMotion, motionColors: MOTION_COLORS, onPadClick, label: padLabel,
+    style, byActivity, activityColors: ACTIVITY_COLORS, onPadClick, label: padLabel,
   });
 }
 
@@ -1860,6 +1875,7 @@ function renderPhases() {
  * isolates its points on the map (togglePhase); clicking it again restores the trace.
  */
 function renderPhaseTimeline() {
+  syncActivityToggle();   // the colour toggle follows whether the shown trace has labels
   const host = $('phaseTimeline');
   if (!host) return;
   if (!lastPhases.length) { host.innerHTML = ''; return; }
@@ -2718,7 +2734,7 @@ $('motionColorToggle').onclick = () => {
   colorByMotion = !colorByMotion;
   $('motionColorToggle').classList.toggle('on', colorByMotion);
   $('motionColorToggle').setAttribute('aria-pressed', String(colorByMotion));
-  $('motionLegend').hidden = !colorByMotion;
+  syncActivityToggle();
   redrawInPlace();
 };
 function redrawInPlace() {

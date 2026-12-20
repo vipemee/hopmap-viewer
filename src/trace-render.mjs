@@ -4,6 +4,7 @@
  * scripts/bench-trace.cjs. Points are { lat, lon, ts, dts, num, f } already sorted by time and
  * already filtered for display (see trace-display.mjs).
  */
+import { activityOf } from './phases.mjs';
 import { findGaps, findStillPeriods, gapLabel, stillLabel, simplifyIndices, pointClass, SIMPLIFY_TOLERANCE_M } from './trace-display.mjs';
 
 export const STATIC_MAX_POINTS = 1500;  // up to this many points: draw everything once (no zoom logic)
@@ -30,14 +31,14 @@ export function hopArc(a, b, n) {
 
 const BUCKETS = 6;
 
-/** Motion of each point: its own movement stamp, else the previous point's. */
-export function motionsOf(pts) {
-  let prev = 'unknown';
-  return pts.map((p) => { const m = p.f.properties?.movement; if (m) prev = m; return prev; });
+/** PHASES v1: the activity the phone put on each point (its resolved label). A point without a label is '' (neutral colour):
+ *  nothing is carried over from a previous point and nothing is derived from `movement`. */
+export function activitiesOf(pts) {
+  return pts.map((p) => activityOf(p) || '');
 }
 
 /**
- * o: { style, byMotion, motionColors, onPadClick(p), label(p) -> tooltip text, fmtTime(ms, withDate) (still periods), still:false disables them }
+ * o: { style, byActivity, activityColors, onPadClick(p), label(p) -> tooltip text, fmtTime(ms, withDate) (still periods), still:false disables them }
  * Returns { gaps, update() , stats() }.
  */
 /**
@@ -62,7 +63,7 @@ export function visibleParts(use, inView, segInView) {
 export function addHopTrace(L, map, layer, pts, o) {
   const n = pts.length;
   const style = o.style;
-  const motions = o.byMotion ? motionsOf(pts) : null;
+  const motions = o.byActivity ? activitiesOf(pts) : null;
   const idxOf = new Map(pts.map((p, i) => [p, i]));
   const gaps = findGaps(pts);
   // V-F5: still-here periods (a long stay is ONE marker, no pile of pads, no scribble inside)
@@ -109,7 +110,7 @@ export function addHopTrace(L, map, layer, pts, o) {
 
   function lineStyle(motion, b) {
     return {
-      color: (motions && o.motionColors && o.motionColors[motion]) || style.arc, weight: 3, dashArray: '2 7', lineCap: 'round',
+      color: (motions && o.activityColors && o.activityColors[motion]) || style.arc, weight: 3, dashArray: '2 7', lineCap: 'round',
       opacity: 0.3 + 0.7 * (b / (BUCKETS - 1)), interactive: false,
     };
   }
