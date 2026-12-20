@@ -5,7 +5,7 @@
  * already filtered for display (see trace-display.mjs).
  */
 import { activityOf } from './phases.mjs';
-import { findGaps, findStillPeriods, gapLabel, stillLabel, simplifyIndices, pointClass, SIMPLIFY_TOLERANCE_M } from './trace-display.mjs';
+import { findGaps, gapLabel, simplifyIndices, pointClass, SIMPLIFY_TOLERANCE_M } from './trace-display.mjs';
 
 export const STATIC_MAX_POINTS = 1500;  // up to this many points: draw everything once (no zoom logic)
 export const DETAIL_ZOOM = 16;          // from this zoom on: every point of the view, no simplification
@@ -38,7 +38,7 @@ export function activitiesOf(pts) {
 }
 
 /**
- * o: { style, byActivity, activityColors, onPadClick(p), label(p) -> tooltip text, fmtTime(ms, withDate) (still periods), still:false disables them }
+ * o: { style, byActivity, activityColors, onPadClick(p), label(p) -> tooltip text, gapReasonText(code) -> words for the phone's gap_reason }
  * Returns { gaps, update() , stats() }.
  */
 /**
@@ -66,21 +66,12 @@ export function addHopTrace(L, map, layer, pts, o) {
   const motions = o.byActivity ? activitiesOf(pts) : null;
   const idxOf = new Map(pts.map((p, i) => [p, i]));
   const gaps = findGaps(pts);
-  // V-F5: still-here periods (a long stay is ONE marker, no pile of pads, no scribble inside)
-  const stills = o.still === false ? [] : findStillPeriods(pts);
-  const hidePad = new Set();   // points that get no pad (inside or at the ends of a still period)
+  // V-C7: no line into a point the phone flagged (gap_reason); no stay is worked out here (a stay is a phase of the phone)
   const cutBefore = new Set(gaps.map((g) => g.i));
-  const skipInside = new Set();
-  stills.forEach((s) => {
-    for (let k = s.from; k <= s.to; k++) hidePad.add(pts[k]);
-    for (let k = s.from + 1; k < s.to; k++) skipInside.add(pts[k]);
-    cutBefore.add(s.to);   // the line stops at the first point of the stay and resumes at its last point
-  });
   const runs = [];
   {
     let cur = [];
     for (let i = 0; i < n; i++) {
-      if (skipInside.has(pts[i])) continue;
       if (cutBefore.has(i) && cur.length) { runs.push(cur); cur = []; }
       cur.push(pts[i]);
     }
@@ -90,22 +81,13 @@ export function addHopTrace(L, map, layer, pts, o) {
   const stat = { vertices: 0, pads: 0, lines: 0 };
 
   // V-F1: no hop between two points of a gap, a faint long-dash line with its duration on hover
-  // (V-F10: and the movement the phone stored after it, with the average speed)
+  // (the phone's movement hint and reason are in the text; no distance, no speed)
   gaps.forEach((g) => {
     const a = pts[g.i - 1], b = pts[g.i];
     const ll = [[a.lat, a.lon], [b.lat, b.lon]];
-    const text = gapLabel(g, a, b);
+    const text = gapLabel(g, a, b, o.gapReasonText);
     L.polyline(ll, { color: '#6b7280', weight: 2, opacity: 0.6, dashArray: '10 8', interactive: false }).addTo(layer);
     L.polyline(ll, { color: '#6b7280', weight: 14, opacity: 0 }).bindTooltip(text, { sticky: true }).addTo(layer);
-  });
-
-  stills.forEach((s) => {
-    const label = stillLabel(s, o.fmtTime);
-    const detail = `${s.count} points` + (s.numFrom ? ` (#${s.numFrom} to #${s.numTo})` : '');
-    L.circleMarker([s.lat, s.lon], { radius: 10, color: style.stroke, weight: 3, fillColor: style.pad, fillOpacity: 0.9, opacity: 1 })
-      .bindTooltip(`${label}<br>${detail}`, { direction: 'top', offset: [0, -8] })
-      .bindPopup(`<b>${label}</b><br>${detail}`)
-      .addTo(layer);
   });
 
   function lineStyle(motion, b) {
@@ -153,7 +135,7 @@ export function addHopTrace(L, map, layer, pts, o) {
     stat.vertices = 0; stat.pads = 0; stat.lines = 0;
     if (n <= STATIC_MAX_POINTS) {
       runs.forEach((r) => drawLines(r, 10));
-      pts.forEach((p) => { if (!hidePad.has(p)) drawPad(p); });
+      pts.forEach((p) => drawPad(p));
       return;
     }
     const detail = map.getZoom() >= DETAIL_ZOOM;
@@ -167,7 +149,7 @@ export function addHopTrace(L, map, layer, pts, o) {
       // keep the segments touching the view: an end inside, or the segment crossing it (CR-B12)
       const { parts, vis } = visibleParts(use, inView, segInView);
       parts.forEach((part) => drawLines(part, detail ? 6 : 4));
-      use.forEach((p, k) => { if (vis[k] && !hidePad.has(p)) shown.push(p); });
+      use.forEach((p, k) => { if (vis[k]) shown.push(p); });
     });
     const step = shown.length > MAX_PADS_IN_VIEW ? shown.length / MAX_PADS_IN_VIEW : 1;
     for (let k = 0; k < shown.length; k += step) drawPad(shown[Math.floor(k)]);
@@ -180,5 +162,5 @@ export function addHopTrace(L, map, layer, pts, o) {
     layer.on('remove', () => { clearTimeout(timer); map.off('moveend zoomend', schedule); });
   }
   if (n <= STATIC_MAX_POINTS || map.hasLayer(layer)) render();
-  return { gaps, stills, update: render, stats: () => ({ ...stat, n, gaps: gaps.length, stills: stills.length }) };
+  return { gaps, update: render, stats: () => ({ ...stat, n, gaps: gaps.length }) };
 }

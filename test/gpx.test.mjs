@@ -41,22 +41,23 @@ const count = (s, re) => (s.match(re) || []).length;
   console.log('continuous trace: one segment: OK');
 }
 
-// ---- 2. a gap starts a new segment (viewer rule: 25 min hole with a displacement)
+// ---- 2. only a gap the phone flagged starts a new segment (PHASES v1: no time or speed rule of the viewer)
 {
-  const pts = [...walk(0, 4), ...walk(30, 34, 48.01)];   // 1.1 km apart after 26 minutes
-  const segs = segmentsOf(pts);
+  const pts = [...walk(0, 4), ...walk(30, 34, 48.01)];   // 1.1 km apart after 26 minutes, no flag: one segment
+  assert.strictEqual(segmentsOf(pts).length, 1);
+  const f = [...walk(0, 4), ...walk(30, 34, 48.01)];
+  f[5].f.properties.gap_reason = 'location_off';          // the phone's flag on the point after the hole
+  const segs = segmentsOf(f);
   assert.strictEqual(segs.length, 2);
   assert.strictEqual(segs[0].length, 5); assert.strictEqual(segs[1].length, 5);
-  // no point is joined across the gap: last of the first and first of the second are in different segments
   assert.ok(segs[0][4].t < segs[1][0].t);
-  // a same-place hole is NOT a gap (the phone records every 15 to 30 minutes while stopped)
   const still = [pt(0), pt(25), pt(50)];
   assert.strictEqual(segmentsOf(still).length, 1);
-  // a gap flagged by the phone splits even when the viewer's own rule would not
+  // a gap flagged by the phone splits (a day record's gap)
   const flagged = segmentsOf(walk(0, 9), [{ start: T0 + 4.2 * MIN, end: T0 + 4.8 * MIN }]);
   assert.strictEqual(flagged.length, 2); assert.strictEqual(flagged[0].length, 5); assert.strictEqual(flagged[1].length, 5);
   assert.strictEqual(segmentsOf(walk(0, 9), [{ start: T0 + 20 * MIN, end: T0 + 30 * MIN }]).length, 1);   // outside: no split
-  console.log('gap rule, same-place hole, flagged gap: OK');
+  console.log('flagged gap, no viewer rule: OK');
 }
 
 // ---- 3. GPX text: valid, UTC, ele only when present, 6 decimals, escaping
@@ -116,7 +117,7 @@ const count = (s, re) => (s.match(re) || []).length;
 
   // no day summary at all: the range of the map is one track, one segment per continuous part
   const r = rangeTrack(pts, null, null, 60);
-  assert.strictEqual(r.name, 'Trace 2026-12-11 08:00'); assert.strictEqual(r.segments.length, 2);   // 51 minutes apart, displaced
+  assert.strictEqual(r.name, 'Trace 2026-12-11 08:00'); assert.strictEqual(r.segments.length, 1);   // 51 minutes apart but not flagged by the phone: no cut
   assert.strictEqual(rangeTrack(pts, T0 + 2 * MIN, T0 + 5 * MIN, 60).segments[0].length, 4);
   assert.strictEqual(rangeTrack(pts, T0 + 1000 * MIN, null, 60), null);
   assert.strictEqual(pointsBetween(pts, T0, T0 + 9 * MIN).length, 10);

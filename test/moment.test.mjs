@@ -51,7 +51,7 @@ console.log('moment: search rules, ties, gap, still period, big trace: OK');
 // ---- the index from the viewer's points
 const P = (tms, props = {}, num) => ({ t: tms, num, f: { properties: props } });
 {
-  const pts = [P(0, {}, 1), P(1000, {}, 2), P(2000, { replaced_timestamp: new Date(9000).toISOString(), movement: 'stopped' }, 3), P(NaN, {}, 4), P(6000, { gap_reason: 'location_off', movement: 'walking' }, 5)];
+  const pts = [P(0, {}, 1), P(1000, {}, 2), P(2000, { replaced_timestamp: new Date(9000).toISOString(), activity: 'rest' }, 3), P(NaN, {}, 4), P(6000, { gap_reason: 'location_off', activity: 'walk' }, 5)];
   const idx = momentIndex(pts);
   assert.deepStrictEqual(idx.times, [1000, 2000, 6000], 'a point with no readable time (or 0) is skipped');
   assert.deepStrictEqual(idx.until, [1000, 9000, 6000]);
@@ -125,8 +125,8 @@ const PARIS = zoneOffset('Europe/Paris');
   const at = (s) => fromInputValue(s, PARIS);
   const pt = (s, num, props = {}) => P(at(s), props, num);
   const idx = momentIndex([
-    pt('2026-12-10T08:00', 1, { movement: 'walking' }), pt('2026-12-10T08:10', 2, { movement: 'walking' }),
-    pt('2026-12-10T12:00', 3, { gap_reason: 'location_off', movement: 'vehicle' }), pt('2026-12-10T12:05', 4, { movement: 'stopped' }),
+    pt('2026-12-10T08:00', 1, { activity: 'walk' }), pt('2026-12-10T08:10', 2, { activity: 'walk' }),
+    pt('2026-12-10T12:00', 3, { gap_reason: 'location_off', activity: 'vehicle' }), pt('2026-12-10T12:05', 4, { activity: 'rest' }),
     pt('2026-12-12T09:00', 5, { gap_reason: 'weird_new_code' }),
   ]);
   const find = (s) => { const q = at(s); const r = findInIndex(idx, q); return { r, out: momentLines(r, idx, q, PARIS) }; };
@@ -147,10 +147,10 @@ const PARIS = zoneOffset('Europe/Paris');
   assert.ok(!x.out.lines.some((l) => /Before this point/.test(l)), 'an unknown reason code prints nothing');
   assert.ok(x.out.lines.some((l) => /Nothing was recorded between 12:05 \(point 4\) and 09:00 \(point 5\)\./.test(l)));
   // a still period: the stay line replaces the distance line
-  const still = momentIndex([pt('2026-12-10T08:00', 1), { t: at('2026-12-10T09:00'), num: 2, f: { properties: { replaced_timestamp: new Date(at('2026-12-10T11:00')).toISOString(), movement: 'stopped' } } }, pt('2026-12-10T15:00', 3)]);
+  const still = momentIndex([pt('2026-12-10T08:00', 1), { t: at('2026-12-10T09:00'), num: 2, f: { properties: { replaced_timestamp: new Date(at('2026-12-10T11:00')).toISOString(), activity: 'rest' } } }, pt('2026-12-10T15:00', 3)]);
   const q = at('2026-12-10T10:00'); const r = findInIndex(still, q);
   assert.ok(r.inStay && !r.inGap);
-  assert.deepStrictEqual(momentLines(r, still, q, PARIS).lines, ['Activity then: still', 'The phone stayed here from 09:00 to 11:00, so nothing is missing.']);
+  assert.deepStrictEqual(momentLines(r, still, q, PARIS).lines, ['Activity then: at rest', 'The phone stayed here from 09:00 to 11:00, so nothing is missing.']);
   console.log('moment: lines with the phone wording (exact, before, after, gap with reason, other side, no day, still): OK');
 }
 
@@ -159,8 +159,8 @@ const PARIS = zoneOffset('Europe/Paris');
   const at = (s) => fromInputValue(s, PARIS);
   const pt = (s, num, props = {}) => P(at(s), props, num);
   const idx = momentIndex([
-    pt('2026-12-10T08:00', 1, { movement: 'walking' }),
-    pt('2026-12-10T08:40', 2, { gap_reason: 'no_gps_fix', movement: 'unknown' }), pt('2026-12-10T08:45', 3, { movement: 'unknown' }),
+    pt('2026-12-10T08:00', 1, { activity: 'walk' }),
+    pt('2026-12-10T08:40', 2, { gap_reason: 'no_gps_fix', activity: 'unknown' }), pt('2026-12-10T08:45', 3, { activity: 'unknown' }),
   ]);
   const q = at('2026-12-10T08:20'); const r = findInIndex(idx, q);
   const lines = momentLines(r, idx, q, PARIS).lines;

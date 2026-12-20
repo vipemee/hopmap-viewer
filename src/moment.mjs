@@ -13,8 +13,9 @@
  * that needs the zone takes `offsetAt(ms)` (offset in minutes east of UTC at that instant) so that the tests can use any zone.
  */
 import { t as tx } from './i18n/index.mjs';
+import { activityOf } from './phases.mjs';
 
-/** The phone's default "stay minimum" (setting trace_stay_min_ms, 10 min), also the viewer's own gap length (GAP_MAX_MS). */
+/** The phone's default "stay minimum" (setting trace_stay_min_ms, 10 min); used only by the moment finder, a port of the phone. */
 export const STAY_MIN_MS = 10 * 60 * 1000;
 
 /**
@@ -53,7 +54,7 @@ export function findMoment(times, requested, gapMs = STAY_MIN_MS, flaggedGapBefo
  * with no readable time is skipped (an event, not a position). Returns parallel arrays plus the index of each point in `pts`.
  */
 export function momentIndex(pts) {
-  const out = { src: [], times: [], until: [], nums: [], movement: [], gapReason: [] };
+  const out = { src: [], times: [], until: [], nums: [], activity: [], gapReason: [] };
   (pts || []).forEach((p, i) => {
     if (!p || !Number.isFinite(p.t) || p.t <= 0) return;
     const props = (p.f && p.f.properties) || {};
@@ -63,7 +64,7 @@ export function momentIndex(pts) {
     out.times.push(p.t);
     out.until.push(Number.isFinite(ru) ? Math.max(p.t, ru) : p.t);
     out.nums.push(p.num);
-    out.movement.push(typeof props.movement === 'string' ? props.movement : '');
+    out.activity.push(activityOf(p) || '');   // PHASES v1: the phone's label, never the raw movement word
     out.gapReason.push(typeof props.gap_reason === 'string' ? props.gap_reason : '');
   });
   return out;
@@ -140,7 +141,12 @@ export function momentDuration(seconds) {
 }
 
 const REASONS = ['process_restarted', 'alarm_late', 'service_overdue', 'timer_late', 'location_off', 'permission_missing', 'recording_off', 'no_fix', 'no_gps_fix', 'unknown'];
-const ACTIVITY = { walking: 'find_moment_act_walking', vehicle: 'find_moment_act_vehicle', stopped: 'find_moment_act_stopped' };
+/** The phone's words for a gap_reason code (an unknown code reads as "reason unknown"). */
+export function gapReasonWords(code) {
+  return tx('trace_gap_reason_' + (REASONS.includes(code) ? code : 'unknown'));
+}
+
+const ACTIVITY = { walk: 'find_moment_act_walk', run: 'find_moment_act_run', bike: 'find_moment_act_bike', vehicle: 'find_moment_act_vehicle', rest: 'find_moment_act_rest', parking: 'find_moment_act_parking' };
 
 /**
  * The refusal text when the typed moment is outside the displayed period; empty when it is inside. On a day that has points the
@@ -169,7 +175,7 @@ export function momentLines(r, idx, requestedMs, offsetAt = localOffsetAt) {
     else if (r.offsetMs < 0) lines.push(tx('find_moment_before', { time: momentDuration(-r.offsetMs / 1000) }));
     else lines.push(tx('find_moment_after', { time: momentDuration(r.offsetMs / 1000) }));
   }
-  const act = ACTIVITY[idx.movement[r.index]];
+  const act = ACTIVITY[idx.activity[r.index]];
   if (act) lines.push(tx('find_moment_activity', { activity: tx(act) }));
   if (r.inStay) lines.push(tx('find_moment_still', { from: clock(idx.times[r.index]), to: clock(idx.until[r.index]) }));
   let other = null;

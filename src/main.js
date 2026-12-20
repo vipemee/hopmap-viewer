@@ -33,7 +33,7 @@ import { parsePrefs, modeOf, withMode, withParkingMerge, VIEW_LIVE, VIEW_TRACE }
 import { createBusy, nextFrame } from './busy.mjs';
 import { cameraAction, createCameraState } from './camera.mjs';
 import { applyPalette, colorOf } from './activity-style.mjs';
-import { momentIndex, findInIndex, fromInputValue, momentBounds, outsideText, momentLines } from './moment.mjs';
+import { momentIndex, findInIndex, fromInputValue, momentBounds, outsideText, momentLines, gapReasonWords } from './moment.mjs';
 
 setLocale(pickLocale(typeof navigator !== 'undefined' ? navigator.languages : []));
 
@@ -840,7 +840,7 @@ function padLabel(p) {
 /** Draws pts (sorted, numbered) on a layer: hidden points are left out, gaps are not joined, big traces are simplified. */
 function addHopTrace(layer, pts, onPadClick, style = DEVICE_STYLES[0], byActivity = false) {
   return addHopTraceR(L, map, layer, drawnPoints(pts, showAllPts), {
-    style, byActivity, activityColors: ACTIVITY_COLORS, onPadClick, label: padLabel,
+    style, byActivity, activityColors: ACTIVITY_COLORS, onPadClick, label: padLabel, gapReasonText: gapReasonWords,
   });
 }
 

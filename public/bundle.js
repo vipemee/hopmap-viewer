@@ -539,9 +539,13 @@
     "find_moment_no_day": "No point was recorded on that day.",
     "find_moment_still": "The phone stayed here from {from} to {to}, so nothing is missing.",
     "find_moment_activity": "Activity then: {activity}",
-    "find_moment_act_walking": "walking",
+    // PHASES v1: the words for the phone's activity label (walk, run, bike, vehicle, rest, parking); unknown shows no line
+    "find_moment_act_walk": "walking",
+    "find_moment_act_run": "running",
+    "find_moment_act_bike": "cycling",
     "find_moment_act_vehicle": "in a vehicle",
-    "find_moment_act_stopped": "still",
+    "find_moment_act_rest": "at rest",
+    "find_moment_act_parking": "parked",
     "find_moment_popup": "Point {n}, {at}",
     "find_moment_accuracy": "accuracy about {m} m",
     "trace_gap_reason": "Before this point: {reason}",
@@ -883,12 +887,6 @@
   }
 
   // src/trace-display.mjs
-  var GAP_MAX_MS = 10 * 60 * 1e3;
-  var GAP_SAME_PLACE_MIN_M = 100;
-  var GAP_SAME_PLACE_MAX_MS = 12 * 3600 * 1e3;
-  var STILL_MAX_HOLE_MS = 3 * 3600 * 1e3;
-  var GAP_MAX_SPEED_MPS = 55;
-  var GAP_MIN_DIST_M = 200;
   var COARSE_ACCURACY_M = 100;
   var SIMPLIFY_TOLERANCE_M = 10;
   var R = 6371e3;
@@ -933,17 +931,11 @@
   function drawnPoints(pts, showAll) {
     return showAll ? pts : pts.filter(isDefinitive);
   }
-  function findGaps(pts, opts = {}) {
-    const maxMs = opts.maxMs ?? GAP_MAX_MS, maxSpeed = opts.maxSpeedMps ?? GAP_MAX_SPEED_MPS, minDist = opts.minDistM ?? GAP_MIN_DIST_M;
-    const sp = opts.samePlaceM ?? GAP_SAME_PLACE_MIN_M, longMs = opts.samePlaceMaxMs ?? GAP_SAME_PLACE_MAX_MS;
+  function findGaps(pts) {
     const gaps = [];
     for (let i = 1; i < pts.length; i++) {
-      const dt = pts[i].t - pts[i - 1].t;
-      const d = distM(pts[i - 1], pts[i]);
-      if (dt > maxMs) {
-        const same = d <= Math.max(accOf(pts[i - 1]), accOf(pts[i]), sp);
-        if (!same || dt > longMs) gaps.push({ i, dtMs: dt, distM: d, reason: "time" });
-      } else if (d > minDist && d / Math.max(dt, 1e3) * 1e3 > maxSpeed) gaps.push({ i, dtMs: dt, distM: d, reason: "speed" });
+      const r = pts[i] && pts[i].f && pts[i].f.properties && pts[i].f.properties.gap_reason;
+      if (typeof r === "string" && r !== "") gaps.push({ i, dtMs: pts[i].t - pts[i - 1].t, code: r });
     }
     return gaps;
   }
@@ -952,69 +944,11 @@
     const s = typeof m === "string" ? m.toLowerCase() : "";
     return s === "vehicle" || s === "walking" ? s : "";
   }
-  function gapLabel(g, a, b) {
-    const km = g.distM >= 1e3 ? (g.distM / 1e3).toFixed(1) + " km" : Math.round(g.distM) + " m";
+  function gapLabel(g, a, b, reasonText) {
     const mv = gapMovement(b);
-    let avg = "";
-    if (mv && g.dtMs > 0 && g.distM > 0) {
-      const kmh = Math.round(g.distM / g.dtMs * 3600);
-      avg = `, about ${kmh} km/h average`;
-    }
-    return `No data for ${fmtDuration(g.dtMs)}${mv ? ", " + mv : ""}${avg} (${km} between #${a.num} and #${b.num})` + (g.reason === "speed" ? ", implausible speed" : "");
-  }
-  var STILL_MIN_MS = 20 * 60 * 1e3;
-  var STILL_MIN_RADIUS_M = 30;
-  var STILL_MAX_RADIUS_M = COARSE_ACCURACY_M;
-  function accOf(p) {
-    const a = p && p.f && p.f.properties && p.f.properties.accuracy_m;
-    return typeof a === "number" && a > 0 ? a : 0;
-  }
-  function findStillPeriods(pts, opts = {}) {
-    const minMs = opts.minMs ?? STILL_MIN_MS, minR = opts.minRadiusM ?? STILL_MIN_RADIUS_M, maxR = opts.maxRadiusM ?? STILL_MAX_RADIUS_M;
-    const gapMs = opts.gapMs ?? STILL_MAX_HOLE_MS;
-    const n = pts.length, out = [];
-    let i = 0;
-    while (i < n) {
-      const a = pts[i];
-      const ka = Math.cos(a.lat * rad) * R * rad, ky = R * rad, accA = accOf(a);
-      let j = i;
-      while (j + 1 < n) {
-        const q = pts[j + 1];
-        if (q.t - pts[j].t > gapMs) break;
-        const dx = (q.lon - a.lon) * ka, dy = (q.lat - a.lat) * ky;
-        const r = Math.min(maxR, Math.max(minR, accA, accOf(q)));
-        if (dx * dx + dy * dy > r * r) break;
-        j++;
-      }
-      if (j > i && pts[j].t - a.t >= minMs) {
-        let sl = 0, so = 0;
-        for (let k = i; k <= j; k++) {
-          sl += pts[k].lat;
-          so += pts[k].lon;
-        }
-        const c = j - i + 1;
-        let lo = Infinity, hi = -Infinity;
-        for (let k = i; k <= j; k++) {
-          const v = pts[k].num;
-          if (typeof v === "number") {
-            if (v < lo) lo = v;
-            if (v > hi) hi = v;
-          }
-        }
-        out.push({ from: i, to: j, count: c, t0: a.t, t1: pts[j].t, lat: sl / c, lon: so / c, numFrom: lo === Infinity ? 0 : lo, numTo: hi === -Infinity ? 0 : hi });
-        i = j + 1;
-      } else i++;
-    }
-    return out;
-  }
-  function stillLabel(s, fmt) {
-    const f = fmt || ((ms, withDate) => {
-      const d = new Date(ms), p2 = (x) => String(x).padStart(2, "0");
-      return (withDate ? `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())} ` : "") + `${p2(d.getHours())}:${p2(d.getMinutes())}`;
-    });
-    const d0 = new Date(s.t0), d1 = new Date(s.t1);
-    const multi = d0.toDateString() !== d1.toDateString();
-    return `here from ${f(s.t0, multi)} to ${f(s.t1, multi)} (${fmtDuration(s.t1 - s.t0)})`;
+    const why = reasonText ? reasonText(g.code) : "";
+    const dur = g.dtMs > 0 ? ` for ${fmtDuration(g.dtMs)}` : "";
+    return `No data${dur}${mv ? ", " + mv : ""}${why ? " (" + why + ")" : ""} between #${a.num} and #${b.num}`;
   }
   function splitAtGaps(pts, gaps) {
     const cuts = new Set(gaps.map((g) => g.i));
@@ -2131,20 +2065,11 @@
     const motions = o.byActivity ? activitiesOf(pts) : null;
     const idxOf = new Map(pts.map((p, i) => [p, i]));
     const gaps = findGaps(pts);
-    const stills = o.still === false ? [] : findStillPeriods(pts);
-    const hidePad = /* @__PURE__ */ new Set();
     const cutBefore = new Set(gaps.map((g) => g.i));
-    const skipInside = /* @__PURE__ */ new Set();
-    stills.forEach((s) => {
-      for (let k = s.from; k <= s.to; k++) hidePad.add(pts[k]);
-      for (let k = s.from + 1; k < s.to; k++) skipInside.add(pts[k]);
-      cutBefore.add(s.to);
-    });
     const runs = [];
     {
       let cur = [];
       for (let i = 0; i < n; i++) {
-        if (skipInside.has(pts[i])) continue;
         if (cutBefore.has(i) && cur.length) {
           runs.push(cur);
           cur = [];
@@ -2158,14 +2083,9 @@
     gaps.forEach((g) => {
       const a = pts[g.i - 1], b = pts[g.i];
       const ll = [[a.lat, a.lon], [b.lat, b.lon]];
-      const text2 = gapLabel(g, a, b);
+      const text2 = gapLabel(g, a, b, o.gapReasonText);
       L2.polyline(ll, { color: "#6b7280", weight: 2, opacity: 0.6, dashArray: "10 8", interactive: false }).addTo(layer);
       L2.polyline(ll, { color: "#6b7280", weight: 14, opacity: 0 }).bindTooltip(text2, { sticky: true }).addTo(layer);
-    });
-    stills.forEach((s) => {
-      const label = stillLabel(s, o.fmtTime);
-      const detail = `${s.count} points` + (s.numFrom ? ` (#${s.numFrom} to #${s.numTo})` : "");
-      L2.circleMarker([s.lat, s.lon], { radius: 10, color: style.stroke, weight: 3, fillColor: style.pad, fillOpacity: 0.9, opacity: 1 }).bindTooltip(`${label}<br>${detail}`, { direction: "top", offset: [0, -8] }).bindPopup(`<b>${label}</b><br>${detail}`).addTo(layer);
     });
     function lineStyle(motion, b) {
       return {
@@ -2212,9 +2132,7 @@
       stat.lines = 0;
       if (n <= STATIC_MAX_POINTS) {
         runs.forEach((r) => drawLines(r, 10));
-        pts.forEach((p) => {
-          if (!hidePad.has(p)) drawPad(p);
-        });
+        pts.forEach((p) => drawPad(p));
         return;
       }
       const detail = map2.getZoom() >= DETAIL_ZOOM;
@@ -2228,7 +2146,7 @@
         const { parts, vis } = visibleParts(use, inView, segInView);
         parts.forEach((part) => drawLines(part, detail ? 6 : 4));
         use.forEach((p, k) => {
-          if (vis[k] && !hidePad.has(p)) shown.push(p);
+          if (vis[k]) shown.push(p);
         });
       });
       const step = shown.length > MAX_PADS_IN_VIEW ? shown.length / MAX_PADS_IN_VIEW : 1;
@@ -2250,7 +2168,7 @@
       });
     }
     if (n <= STATIC_MAX_POINTS || map2.hasLayer(layer)) render();
-    return { gaps, stills, update: render, stats: () => ({ ...stat, n, gaps: gaps.length, stills: stills.length }) };
+    return { gaps, update: render, stats: () => ({ ...stat, n, gaps: gaps.length }) };
   }
 
   // src/unpair.mjs
@@ -2662,7 +2580,7 @@
     return { index: closest, before, after, offsetMs: times[closest] - requested, exact: false, inGap, inStay: false };
   }
   function momentIndex(pts) {
-    const out = { src: [], times: [], until: [], nums: [], movement: [], gapReason: [] };
+    const out = { src: [], times: [], until: [], nums: [], activity: [], gapReason: [] };
     (pts || []).forEach((p, i) => {
       if (!p || !Number.isFinite(p.t) || p.t <= 0) return;
       const props = p.f && p.f.properties || {};
@@ -2672,7 +2590,7 @@
       out.times.push(p.t);
       out.until.push(Number.isFinite(ru) ? Math.max(p.t, ru) : p.t);
       out.nums.push(p.num);
-      out.movement.push(typeof props.movement === "string" ? props.movement : "");
+      out.activity.push(activityOf(p) || "");
       out.gapReason.push(typeof props.gap_reason === "string" ? props.gap_reason : "");
     });
     return out;
@@ -2723,7 +2641,10 @@
     return r === 0 ? h2 + " h" : h2 + " h " + r;
   }
   var REASONS = ["process_restarted", "alarm_late", "service_overdue", "timer_late", "location_off", "permission_missing", "recording_off", "no_fix", "no_gps_fix", "unknown"];
-  var ACTIVITY = { walking: "find_moment_act_walking", vehicle: "find_moment_act_vehicle", stopped: "find_moment_act_stopped" };
+  function gapReasonWords(code) {
+    return t("trace_gap_reason_" + (REASONS.includes(code) ? code : "unknown"));
+  }
+  var ACTIVITY = { walk: "find_moment_act_walk", run: "find_moment_act_run", bike: "find_moment_act_bike", vehicle: "find_moment_act_vehicle", rest: "find_moment_act_rest", parking: "find_moment_act_parking" };
   function outsideText(requestedMs, bounds, offsetAt = localOffsetAt) {
     if (bounds.containsMinute(requestedMs)) return "";
     const date = toInputValue(requestedMs, offsetAt).slice(0, 10);
@@ -2740,7 +2661,7 @@
       else if (r.offsetMs < 0) lines.push(t("find_moment_before", { time: momentDuration(-r.offsetMs / 1e3) }));
       else lines.push(t("find_moment_after", { time: momentDuration(r.offsetMs / 1e3) }));
     }
-    const act = ACTIVITY[idx.movement[r.index]];
+    const act = ACTIVITY[idx.activity[r.index]];
     if (act) lines.push(t("find_moment_activity", { activity: t(act) }));
     if (r.inStay) lines.push(t("find_moment_still", { from: clock(idx.times[r.index]), to: clock(idx.until[r.index]) }));
     let other = null;
@@ -3518,7 +3439,8 @@
       byActivity,
       activityColors: ACTIVITY_COLORS,
       onPadClick,
-      label: padLabel
+      label: padLabel,
+      gapReasonText: gapReasonWords
     });
   }
   function currentMarkerHtml(cur, title) {
