@@ -55,7 +55,11 @@ export function evaluateStatus(status, { nowMs, lastNewsMs } = {}) {
   const state = typeof status.state === 'string' ? status.state : null;
 
   // 1. A reported reason, announced after the last news.
-  if (statusNewer && typeof status.reason === 'string' && !CALM.has(status.reason)) {
+  //    CR-X4: a last_gasp that never ended (phone bug CR-B4) is stale once a fix newer than the reason start
+  //    exists: the phone obviously kept running, so the normal sentence follows.
+  const staleGasp = status.reason === 'last_gasp' && num(status.lastFixAt) !== null
+    && status.lastFixAt > (num(status.reasonSince) ?? status.at);
+  if (statusNewer && !staleGasp && typeof status.reason === 'string' && !CALM.has(status.reason)) {
     const since = at(num(status.reasonSince) ?? status.at);
     if (status.reason === 'last_gasp' && GASPS.has(status.gasp)) {
       const pct = status.battery ? num(status.battery.pct) : null;

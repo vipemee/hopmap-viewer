@@ -7,6 +7,14 @@ and the shared TODO file (`C:\share-murena\Notes\perso\informatique\FindMe TODO.
 
 Legend: `[ ]` open · `[~]` partly done · `[x]` done · **(user)** needs the owner, not the agent.
 
+> **ORDER OF WORK (owner decision, 2026-12-20, via the manager):** 1. CR-X4 (stale `last_gasp` sentence), then CR-X1 and CR-X2 (delta diagnostics, drop delta cache on unpair). 2. Then wait for the phases contract (hopmap PH-1 to PH-4, written after the app's BF1-BF3); V-C1 to V-C10 start only after it exists. Nothing else is scheduled.
+
+> **Plan (branch feat/viewer-cr-x, 2026-12-20, viewer agent; one commit per item, in this order):**
+> - [x] CR-X4 (viewer, DONE branch feat/viewer-cr-x, unit-tested): in `src/status-report.mjs` a `last_gasp` whose `lastFixAt` is later than `reasonSince` (or than `at` when `reasonSince` is absent) is stale: the reported-reason branch is skipped and the normal sentence (still / moving / overdue) is shown. Unit tests in `test/status-report.test.mjs`.
+> - [ ] CR-X1 (viewer): pure `deltasIgnoredNote(env, storeNode)` in `src/trace-merge.mjs`; the snapshot line says "N delta file(s) ignored: this copy has no baseId, so it is updated daily only" when the base has no `baseId` while `viewer-delta/` holds delta files. Unit tests in `test/trace-merge.test.mjs`.
+> - [ ] CR-X2 (viewer): pure `dropCacheForDevice(cache, dir)` in `src/unpair.mjs`, called by `forgetPhone` (manual forget and unpair auto-forget) on the delta cache. Unit tests in `test/unpair.test.mjs`. The phone deleting `viewer-delta/` (app CR-B16) is not viewer work.
+> - Then STOP: wait for the phases contract (PH-1 to PH-4). V-C1 to V-C10 are not started.
+
 ## Priority 0 — Field feedback, viewer side (2026-12-11)
 
 Mirror of the HopMap app plan, section "PRIORITY 0 — Field feedback" (items F1 to F6, see hopmap/WORKPLAN.md). **These come BEFORE everything below.** The phone side fixes the data; the viewer must show the rest honestly.
@@ -313,7 +321,7 @@ Read-only review of the whole viewer (electron/, server.js, src/, public/index.h
 - [ ] **CR-X1** Viewer copy deltas (phone fixes CR-B6, CR-B7, CR-B8): no viewer change is required, but the viewer must keep tolerating gaps in `seq` (CR-B8 skips numbers) and deltas whose points are older than the previous delta (CR-B6 fix sends late points). Viewer check to add: a base without `baseId` while `viewer-delta/` holds files means "deltas ignored, copy updated daily": say so in the diagnostics instead of silently showing an old trace.
 - [ ] **CR-X2** Unpair (CR-B16): the phone will delete `viewer-delta/` on unpair; the viewer's unpaired detection (`src/unpair.mjs`) should also drop its delta cache for that device. If the owner decides that unpair must NOT delete `hist/`, `docs/UPLOAD-LAYOUT.md` section 5 changes and the viewer reads the new text.
 - [ ] **CR-X3** New seal version for files sealed with the viewer passphrase (CR-I2, CR-S3): for example magic `FNDMKEY2`, HKDF-SHA256 instead of PBKDF2 600k, AAD = kind, file name and device id. The viewer must read both versions BEFORE the phone writes v2 (same rollout rule as F9-3); the contract goes in `docs/PAIRING-V2.md` / `docs/UPLOAD-LAYOUT.md` with test vectors.
-- [ ] **CR-X4** `last_gasp` that never ends (CR-B4): until phones with the fix are installed, the viewer should treat a `last_gasp` status as stale when the same status (or a newer one) shows a `lastFixAt` later than `reasonSince`, and show the normal sentence instead of "the phone was shutting down".
+- [x] **CR-X4** (done, branch feat/viewer-cr-x) `last_gasp` that never ends (CR-B4): until phones with the fix are installed, the viewer should treat a `last_gasp` status as stale when the same status (or a newer one) shows a `lastFixAt` later than `reasonSince`, and show the normal sentence instead of "the phone was shutting down".
 
 ### CR owner decisions (2026-12-17)
 - **Order (2A):** the data-loss and privacy bugs come first: viewer CR-S1, CR-B1, CR-B2 (app side in parallel: CR-B1, CR-B2, CR-B3, CR-S1). Then CR-I1 and the rest of CR-B, then Priority 2.

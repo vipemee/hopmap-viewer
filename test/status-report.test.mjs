@@ -84,6 +84,27 @@ for (const k of ['status_still', 'status_night_quiet', 'status_moving', 'status_
   assert.strictEqual(evaluateStatus(status({ reason: 'last_gasp', gasp: 'zzz' }), { nowMs: NOW, lastNewsMs: at(9, 0) }).kind, 'quiet');
 }
 
+// ---- CR-X4: a last_gasp that never ended (a later lastFixAt) is stale: the normal sentence, not "shutting down"
+{
+  const run = (extra) => evaluateStatus(status({ reason: 'last_gasp', gasp: 'shutdown', reasonSince: at(9, 30), ...extra }), { nowMs: NOW, lastNewsMs: at(9, 0) });
+  const stale = run({ lastFixAt: at(9, 38) });
+  assert.notStrictEqual(stale.kind, 'reported');
+  assert.strictEqual(stale.notCurrent, false);
+  assert.ok(!/shutting down/.test(say(stale)), say(stale));
+  assert.strictEqual(stale.kind, 'quiet'); // same sentence as a still phone with no reason
+  assert.strictEqual(stale.key, evaluateStatus(status(), { nowMs: NOW, lastNewsMs: at(9, 0) }).key);
+  // no reasonSince: the status time stands in for it
+  assert.strictEqual(run({ reasonSince: undefined, lastFixAt: at(9, 41) }).kind, 'quiet');
+  assert.strictEqual(run({ reasonSince: undefined, lastFixAt: at(9, 39) }).kind, 'reported');
+  // a fix BEFORE or AT the reason start does not clear it; no lastFixAt does not either
+  assert.strictEqual(run({ lastFixAt: at(9, 30) }).kind, 'reported');
+  assert.strictEqual(run({ lastFixAt: at(9, 10) }).kind, 'reported');
+  assert.strictEqual(run({}).kind, 'reported');
+  assert.strictEqual(run({ lastFixAt: 'x' }).kind, 'reported');
+  // other reasons are untouched by lastFixAt
+  assert.strictEqual(evaluateStatus(status({ reason: 'location_off', reasonSince: at(9, 30), lastFixAt: at(9, 38) }), { nowMs: NOW, lastNewsMs: at(9, 0) }).kind, 'reported');
+}
+
 // ---- upload_failing (STATUS-REPORT.md: after no_network in the priority order; detail corrupt | refused)
 {
   const run = (extra, over = {}) => evaluateStatus(status(extra), { nowMs: NOW, lastNewsMs: at(9, 0), ...over });
