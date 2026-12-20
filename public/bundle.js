@@ -2407,6 +2407,34 @@
     return { run, start, active: () => tasks.size, visible: lines };
   }
 
+  // src/camera.mjs
+  function cameraAction({ live, reason }) {
+    if (live) return "follow";
+    if (reason === "follow") return "follow";
+    if (reason === "open" || reason === "range" || reason === "fit") return "fit";
+    return "none";
+  }
+  function createCameraState() {
+    let pending = null, fittedKey = null;
+    return {
+      request(reason) {
+        pending = reason;
+      },
+      reset() {
+        pending = null;
+        fittedKey = null;
+      },
+      take(key) {
+        const reason = pending || (key !== fittedKey ? "open" : "refresh");
+        pending = null;
+        return reason;
+      },
+      moved(key) {
+        fittedKey = key;
+      }
+    };
+  }
+
   // src/moment.mjs
   var STAY_MIN_MS = 10 * 60 * 1e3;
   function findMoment(times, requested, gapMs = STAY_MIN_MS, flaggedGapBefore = () => false, stayUntil = (i) => times[i]) {
@@ -2568,6 +2596,7 @@
     } catch (e) {
     }
   }
+  var camera = createCameraState();
   var followPosition = true;
   var scanData = null;
   var activeStore = null;
@@ -3727,12 +3756,10 @@ ${rBlocks.join(",\n")}
     if (acc) L.circle([last.lat, last.lon], { radius: acc, color: "#2e8b57", opacity: 0.35, fillOpacity: 0.06 }).addTo(traceLayer);
     traceLayer.addTo(map);
     updateEmptyState();
-    if (followPosition) {
-      const zoom = Math.max(map.getZoom(), 14);
-      map.setView([last.lat, last.lon], zoom);
-    } else {
-      map.fitBounds(L.polyline(latlngs).getBounds().pad(0.2));
-    }
+    const act = cameraAction({ live: false, reason: camera.take("geojson") });
+    if (act === "follow") map.setView([last.lat, last.lon], Math.max(map.getZoom(), 14));
+    else if (act === "fit") map.fitBounds(L.polyline(latlngs).getBounds().pad(0.2));
+    camera.moved("geojson");
   }
   var rangeFrom = null;
   var rangeTo = null;
@@ -3774,6 +3801,7 @@ ${rBlocks.join(",\n")}
     if (lastSets) {
       followPosition = false;
       updateFollowBtn();
+      camera.request("range");
       drawTraceSets(lastSets);
     }
     redrawOverlays();
@@ -3863,13 +3891,16 @@ ${rBlocks.join(",\n")}
       marker.bindPopup(currentMarkerHtml(cur, "Current position"));
       currentFrog = marker;
       if (acc) L.circle([last.lat, last.lon], { radius: acc, color: st.arc, opacity: 0.35, fillOpacity: 0.06 }).addTo(filteredLayer);
-      if (followPosition || live) {
+      const camKey = appMode + "|" + (activeStore || "");
+      const act = cameraAction({ live, reason: camera.take(camKey) });
+      if (act === "follow") {
         const zoom = Math.max(map.getZoom(), 14);
         map.setView([last.lat, last.lon], zoom);
-      } else {
+      } else if (act === "fit") {
         const all = [...latlngs, ...rawPts.map((p) => [p.lat, p.lon])];
         map.fitBounds(L.polyline(all).getBounds().pad(0.2));
       }
+      camera.moved(camKey);
     }
     traceLayer = filteredLayer;
     rawLayerRef = rawLayer;
@@ -3892,6 +3923,7 @@ ${rBlocks.join(",\n")}
     const all = j && j.type === "FeatureCollection" && Array.isArray(j.features) ? j.features : j && j.type === "Feature" ? [j] : [];
     const features = all.filter(isDrawablePoint);
     const dropped = all.length - features.length;
+    camera.request("open");
     drawFeatures(features);
     setStatus(`${features.length} point(s) imported from ${name}` + (dropped ? ` (${dropped} skipped: not a point with valid coordinates)` : ""), features.length ? "ok" : "err");
   }
@@ -3922,6 +3954,7 @@ ${rBlocks.join(",\n")}
     const filtered = j.traceFiltered || [];
     const raw = j.traceRaw || [];
     if (filtered.length || raw.length) {
+      camera.request("open");
       await drawTraceSetsBusy({ filtered, raw });
       setStatus(`Backup imported: ${name} \u2014 trace displayed (${filtered.length} filtered / ${raw.length} raw pts), ${events.length} events`, "ok");
     } else {
@@ -4530,7 +4563,7 @@ ${rBlocks.join(",\n")}
     renderAnalysis(name);
     const j = backups[name];
     const filtered = j.traceFiltered || [], raw = j.traceRaw || [];
-    if (filtered.length || raw.length) drawTraceSets({ filtered, raw });
+    if (filtered.length || raw.length) camera.request("open"), drawTraceSets({ filtered, raw });
     else clearTrace();
     const badge = $("roleBadge");
     if (badge) badge.textContent = `displaying: ${role || roleOf(name)} \u2014 ${name}`;
@@ -4620,6 +4653,7 @@ ${rBlocks.join(",\n")}
   $("followBtn").onclick = () => {
     followPosition = true;
     updateFollowBtn();
+    camera.request("follow");
     if (sealedSets && appMode === "murena") drawTraceSets(sealedSets);
   };
   $("modeFiltered").onclick = () => setViewMode("filtered");
@@ -5060,6 +5094,7 @@ ${rBlocks.join(",\n")}
     syncParking();
     if (isLive(activeStore) && viewMode !== "filtered") setViewMode("filtered");
     followPosition = false;
+    camera.request("open");
     if (lastSets) drawTraceSets(lastSets);
     redrawOverlays();
   };
@@ -5129,6 +5164,7 @@ ${rBlocks.join(",\n")}
     await busy.run(t("busy_forget"), () => forgetPhoneNow(dir, doneMessage, opts), { errorText: (e) => t("err_forget", { error: e.message }), swallow: true });
   }
   async function forgetPhoneNow(dir, doneMessage, { refresh = true } = {}) {
+    camera.reset();
     if (watch.dir === dir && watch.lease.active) await watchStopNow("stopped");
     pairings = pairings.filter((x) => dirOf(x.sealedPath) !== dir);
     removeOverlay(dir);

@@ -30,6 +30,7 @@ import { displayName, remember, idOf } from './device-name.mjs';
 import { parkingFlags, groupFlags, groupPopupText } from './parking-flags.mjs';
 import { parsePrefs, modeOf, withMode, withParkingMerge, VIEW_LIVE, VIEW_TRACE } from './view-prefs.mjs';
 import { createBusy, nextFrame } from './busy.mjs';
+import { cameraAction, createCameraState } from './camera.mjs';
 import { applyPalette } from './activity-style.mjs';
 import { momentIndex, findInIndex, fromInputValue, momentBounds, outsideText, momentLines } from './moment.mjs';
 
@@ -80,6 +81,7 @@ async function savePairings() {
   if (!window.electronSecret) return;
   try { await window.electronSecret.set(JSON.stringify({ v: 3, pairings })); } catch (e) { /* keychain unavailable: memory only */ }
 }
+const camera = createCameraState(); // U9-5: fit the map once, never on a refresh
 let followPosition = true; // auto-recenter on the latest position (disabled if the user moves the map)
 let scanData = null;
 let activeStore = null;  // folder of the selected device (HopMap/solo/<deviceId>)
@@ -1315,14 +1317,10 @@ function drawFeatures(features) {
   if (acc) L.circle([last.lat, last.lon], { radius: acc, color: '#2e8b57', opacity: 0.35, fillOpacity: 0.06 }).addTo(traceLayer);
   traceLayer.addTo(map);
   updateEmptyState();
-  if (followPosition) {
-    // Recenter on the current position at each new display, without changing the zoom
-    // if the user is already zoomed in enough.
-    const zoom = Math.max(map.getZoom(), 14);
-    map.setView([last.lat, last.lon], zoom);
-  } else {
-    map.fitBounds(L.polyline(latlngs).getBounds().pad(0.2));
-  }
+  const act = cameraAction({ live: false, reason: camera.take('geojson') });
+  if (act === 'follow') map.setView([last.lat, last.lon], Math.max(map.getZoom(), 14));
+  else if (act === 'fit') map.fitBounds(L.polyline(latlngs).getBounds().pad(0.2));
+  camera.moved('geojson');
 }
 
 /**
@@ -1378,6 +1376,7 @@ function setRange(from, to) {
   $('rangeAll').classList.toggle('on', from == null && to == null);
   if (lastSets) {
     followPosition = false; updateFollowBtn(); // show the whole selected range, not the last point
+    camera.request('range');
     drawTraceSets(lastSets);
   }
   redrawOverlays();
@@ -1462,13 +1461,16 @@ stepPts = currentStepPts();
     marker.bindPopup(currentMarkerHtml(cur, 'Current position'));
     currentFrog = marker;
     if (acc) L.circle([last.lat, last.lon], { radius: acc, color: st.arc, opacity: 0.35, fillOpacity: 0.06 }).addTo(filteredLayer);
-    if (followPosition || live) {
+    const camKey = appMode + '|' + (activeStore || '');
+    const act = cameraAction({ live, reason: camera.take(camKey) });
+    if (act === 'follow') {
       const zoom = Math.max(map.getZoom(), 14);
       map.setView([last.lat, last.lon], zoom);
-    } else {
+    } else if (act === 'fit') {
       const all = [...latlngs, ...rawPts.map((p) => [p.lat, p.lon])];
       map.fitBounds(L.polyline(all).getBounds().pad(0.2));
     }
+    camera.moved(camKey);
   }
 
   traceLayer = filteredLayer;
@@ -1500,7 +1502,7 @@ async function importGeojsonText(name, j) {
   // CR-B9: keep only points with two valid coordinates, and say how many were left out.
   const features = all.filter(isDrawablePoint);
   const dropped = all.length - features.length;
-  drawFeatures(features);
+  camera.request("open"); drawFeatures(features);
   setStatus(`${features.length} point(s) imported from ${name}` + (dropped ? ` (${dropped} skipped: not a point with valid coordinates)` : ''), features.length ? 'ok' : 'err');
 }
 
@@ -1538,7 +1540,7 @@ async function importBackupText(name, j) {
   const filtered = j.traceFiltered || [];
   const raw = j.traceRaw || [];
   if (filtered.length || raw.length) {
-    await drawTraceSetsBusy({ filtered, raw });
+    camera.request("open"); await drawTraceSetsBusy({ filtered, raw });
     setStatus(`Backup imported: ${name} — trace displayed (${filtered.length} filtered / ${raw.length} raw pts), ${events.length} events`, 'ok');
   } else {
     setStatus(`Backup imported: ${name} (${j.app.version}, ${events.length} events) — no trace in this export`, 'ok');
@@ -2213,7 +2215,7 @@ function displayBackup(name, role) {
   renderAnalysis(name); // switches to the analysis page
   const j = backups[name];
   const filtered = j.traceFiltered || [], raw = j.traceRaw || [];
-  if (filtered.length || raw.length) drawTraceSets({ filtered, raw });
+  if (filtered.length || raw.length) camera.request("open"), drawTraceSets({ filtered, raw });
   else clearTrace(); // no trace in this export: map simply stays empty, no crash
   const badge = $('roleBadge');
   if (badge) badge.textContent = `displaying: ${role || roleOf(name)} — ${name}`;
@@ -2297,7 +2299,7 @@ setupTabs();
 setupViewTabs();
 $('backupSelect').onchange = () => { renderAnalysis($('backupSelect').value); renderCompare(); analyzePhases(); };
 $('refSelect').onchange = () => renderCompare();
-$('followBtn').onclick = () => { followPosition = true; updateFollowBtn(); if (sealedSets && appMode === 'murena') drawTraceSets(sealedSets); };
+$('followBtn').onclick = () => { followPosition = true; updateFollowBtn(); camera.request('follow'); if (sealedSets && appMode === 'murena') drawTraceSets(sealedSets); };
 
 /* ---------- right dock: trace mode + rejected toggle ---------- */
 
@@ -2748,6 +2750,7 @@ $('liveBtn').onclick = () => {
   syncParking();
   if (isLive(activeStore) && viewMode !== 'filtered') setViewMode('filtered'); // raw points belong to the trace view
   followPosition = false;
+  camera.request('open'); // switching between the live and the trace view
   if (lastSets) drawTraceSets(lastSets);
   redrawOverlays();
 };
@@ -2820,6 +2823,7 @@ async function forgetPhone(dir, doneMessage, opts) {
   await busy.run(t('busy_forget'), () => forgetPhoneNow(dir, doneMessage, opts), { errorText: (e) => t('err_forget', { error: e.message }), swallow: true });
 }
 async function forgetPhoneNow(dir, doneMessage, { refresh = true } = {}) {
+  camera.reset();
   if (watch.dir === dir && watch.lease.active) await watchStopNow('stopped'); // end an open position request first
   pairings = pairings.filter((x) => dirOf(x.sealedPath) !== dir);
   removeOverlay(dir); hiddenDevices.delete(dir); deviceInfo.delete(dir);

@@ -6,6 +6,7 @@ Per-release novelties, by category. Newest first.
 
 ### Fixes
 
+- The map no longer jumps when the trace refreshes (V-U4 / U9-5): it is fitted to the trace once, when you open it, change the date range or press fit; a new point or a refresh never refits or recentres it, whether or not you moved the map. The live view still follows the latest position, and the follow button recentres on request
 - A phone whose last message was "shutting down" or "battery low" but that kept recording is no longer shown as shut down (CR-X4, branch feat/viewer-cr-x): when the status carries a fix (`lastFixAt`) newer than the start of the last-gasp reason, the viewer treats that message as stale and shows the normal sentence (still / moving / no news since)
 - When a phone's copy has no `baseId` while a `viewer-delta/` folder holds delta files, the status line says "N delta file(s) ignored: this copy has no baseId, so it is updated daily only" instead of silently showing an older trace (CR-X1 diagnostic line)
 - Security (CR-S1): the local proxy now reaches only the `HopMap/` folder of the Murena account (reads under `HopMap/`; writes only the position request `watch.req` and the deletion of a pairing response), with traversal and encoded paths refused. The web version (`npm start`) no longer writes its access key into the page: it prints a link `http://127.0.0.1:8787/#k=...` to open, so another user of the same computer cannot use your Murena session. The desktop app is unchanged for the user. `test/http.test.js` starts its own servers and runs with the unit tests
