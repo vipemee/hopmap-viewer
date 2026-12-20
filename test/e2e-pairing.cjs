@@ -135,10 +135,21 @@ async function seal(text, passphrase) { // SealedKey.seal: FNDMKEY1 || salt || i
   return Buffer.concat([Buffer.from('FNDMKEY1'), salt, iv, ct]);
 }
 
+// PHASES v1 fixture (hopmap docs/PHASES.md): phases_version 1; the label group is written where it changes and carried forward
+// inside the file: points 0-1 are a walk phase (phase_id = the start time of its first point), the others a vehicle phase.
+const T7 = (i) => Date.UTC(2026, 11, 7, 10, i);
 function trace(n) {
-  const pt = (i) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [2.35 + i / 1000, 48.85] }, properties: { timestamp: new Date(Date.UTC(2026, 11, 7, 10, i)).toISOString(), accuracy_m: 8, movement: i < 2 ? 'walking' : 'vehicle' } });
+  const pt = (i) => {
+    const labels = i === 0 ? { activity: 'walk', phase_id: T7(0), activity_conf: 80, refined: false } : i === 2 ? { activity: 'vehicle', phase_id: T7(2), activity_conf: 90, refined: true } : {};
+    return { type: 'Feature', geometry: { type: 'Point', coordinates: [2.35 + i / 1000, 48.85] }, properties: { timestamp: new Date(T7(i)).toISOString(), accuracy_m: 8, movement: i < 2 ? 'walking' : 'vehicle', ...labels } };
+  };
   const filtered = Array.from({ length: n }, (_, i) => pt(i));
-  return JSON.stringify({ v: 2, kind: 'hopmap-trace', exportedAt: new Date().toISOString(), filtered, raw: [...filtered, pt(n)] });
+  return JSON.stringify({ v: 2, kind: 'hopmap-trace', exportedAt: new Date().toISOString(), phases_version: 1, refine_version: 1, filtered, raw: [...filtered, pt(n)] });
+}
+// the same trace as a phone without phases wrote it: movement words only, no phases_version
+function traceOld(n) {
+  const filtered = Array.from({ length: n }, (_, i) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [2.35 + i / 1000, 48.85] }, properties: { timestamp: new Date(T7(i)).toISOString(), accuracy_m: 8, movement: i < 2 ? 'walking' : 'vehicle' } }));
+  return JSON.stringify({ v: 2, kind: 'hopmap-trace', exportedAt: new Date().toISOString(), filtered });
 }
 
 /* ---------- helpers ---------- */
@@ -579,7 +590,7 @@ async function run() {
     files.delete(SEALED_STATUS);
   }
 
-  // Colour hops by motion: one colour per phone by default, one per movement when switched on.
+  // Colour hops by activity: one colour per phone by default, one per activity label of the phone when switched on.
   const hopColours = () => js(`[...new Set([...document.querySelectorAll('.leaflet-overlay-pane path[stroke-dasharray]')].map((e) => e.getAttribute('stroke')))].sort()`);
   const before = await hopColours();
   await js(`document.getElementById('motionColorToggle').click()`);
@@ -588,7 +599,33 @@ async function run() {
   if (before.length !== 1 || during.length < 2) throw new Error('hop colours: ' + JSON.stringify({ before, during }));
   await js(`document.getElementById('motionColorToggle').click()`);
   await waitFor(`document.getElementById('motionLegend').hidden`, 'motion legend hidden');
-  ok('colour hops by motion: ' + before.length + ' colour by default, ' + during.length + ' when on');
+  ok('colour hops by activity: ' + before.length + ' colour by default, ' + during.length + ' when on');
+
+  // PHASES v1 (V-C3, V-C5): the Phases tab lists the phone's phases (runs of phase_id), with no numbers computed here;
+  // an older trace says so in one line, hides the colour toggle and shows no activity line.
+  {
+    await js(`document.getElementById('viewPhases').click()`);
+    await waitFor(`/2 phase\\(s\\)/.test(document.getElementById('phasesView').textContent)`, 'two phases from the phone');
+    const txt = await js(`document.getElementById('phasesView').textContent`);
+    if (!/walk/.test(txt) || !/vehicle/.test(txt) || !/confidence 80 %/.test(txt) || !/refined/.test(txt)) throw new Error('phase cards: ' + txt);
+    if (/km\/h|Medians|motion check|distance/.test(txt)) throw new Error('the Phases tab shows a number the viewer computed: ' + txt);
+    if (await js(`document.getElementById('motionColorToggle').hidden`)) throw new Error('colour toggle hidden on a labelled trace');
+    await js(`document.getElementById('viewMap').click()`);
+    ok('Phases tab: the 2 phases of the phone (walk, vehicle), no computed numbers');
+
+    putFile('HopMap/solo/mydevice/keystore.sealed.viewer', await seal(traceOld(5), passphrase));
+    await js(`document.getElementById('refreshBtn').click()`);
+    await waitFor(`/Trace 5 pt\\(s\\)/.test(document.getElementById('davStatus').textContent) && document.getElementById('motionColorToggle').hidden`, 'old trace: colour toggle hidden');
+    await js(`document.getElementById('viewPhases').click()`);
+    await waitFor(`/no phases from the app \\(recorded by an older version\\)/.test(document.getElementById('phasesView').textContent)`, 'one-line note on the Phases tab');
+    if (await js(`document.querySelectorAll('#phasesView .phase-step').length`)) throw new Error('phases built from an old trace');
+    if (!(await js(`!!document.getElementById('noPhasesDock')`))) throw new Error('no note in the dock');
+    await js(`document.getElementById('viewMap').click()`);
+    putFile('HopMap/solo/mydevice/keystore.sealed.viewer', await seal(trace(5), passphrase));
+    await js(`document.getElementById('refreshBtn').click()`);
+    await waitFor(`/Trace 5 pt\\(s\\)/.test(document.getElementById('davStatus').textContent) && !document.getElementById('motionColorToggle').hidden`, 'labelled trace again');
+    ok('old trace: one-line note, no phases, colour toggle hidden; labelled trace restored');
+  }
 
   // V-U3: find a moment. The 5 filtered points are one minute apart from 10:00 to 10:04 UTC (the control works in the local zone).
   {
