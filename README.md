@@ -34,8 +34,13 @@ npm run electron   # builds the bundle, then opens the desktop window
 ```bash
 npm install
 npm run build      # browser bundle (public/bundle.js)
-npm start          # http://127.0.0.1:8787   (HOPMAP_PORT=8080 to change the port)
+npm start          # prints http://127.0.0.1:8787/#k=<key>   (HOPMAP_PORT=8080 to change the port)
 ```
+
+The web version is meant for developers (the local Windows launcher only starts the desktop app).
+Open the link that `npm start` prints: the part after `#k=` is a random key of this launch, required by the
+local API and never written into the page, so another user of the same computer cannot use your Murena session.
+A new key is made at every start; the plain `http://127.0.0.1:8787/` opens the page but cannot connect.
 
 The web version keeps everything in memory: reloading the page means pairing again.
 
@@ -104,8 +109,7 @@ Files written by the old FindMe app (`kind: "findme-trace"`) are still accepted.
 ## Tests
 
 ```bash
-npm run test:unit   # sealed format + pairing v2 (PAIRING-V2.md §13 vectors, RFC 7748); Node >= 20
-npm start & npm test   # the same + the local HTTP API (needs the server running)
+npm run test:unit   # all unit tests, including the local HTTP API against a fake WebDAV server (starts its own servers); Node >= 20
 npm run test:e2e    # whole pairing + relaunch in the real Electron app, against a fake WebDAV server
 ```
 
@@ -113,7 +117,7 @@ Supported way to run them: **Node 22.12 or newer** (what CI uses; Electron 45's 
 If your system Node is older, run a test with Electron's own Node, which needs no separate install:
 `ELECTRON_RUN_AS_NODE=1 node_modules/electron/dist/electron test/pairing-v2.test.mjs`
 (Windows: `electron.exe`). CI (`.github/workflows/ci.yml`) builds the bundle and fails if the committed
-`public/bundle.js` differs, runs `test:unit`, `npm audit --omit=dev`, and `test:e2e` on Windows.
+`public/bundle.js` differs (so every commit that changes `src/` or the public page carries the rebuilt bundle: run `npm run build` before committing), runs `test:unit`, `npm audit --omit=dev`, and `test:e2e` on Windows.
 
 ## Release builds
 

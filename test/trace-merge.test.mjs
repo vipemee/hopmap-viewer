@@ -141,4 +141,24 @@ const ts = (list) => list.map((f) => Date.parse(f.properties.timestamp) - T0).ma
   assert.strictEqual(deltasIgnoredNote(null, store), ''); assert.strictEqual(deltasIgnoredNote({ v: 2 }, null), '');
   console.log('CR-X1 note OK');
 }
+// CR-B13: latest time over a very large trace, no RangeError; unusable times ignored.
+{
+  const { latestFeatureTime } = await import('../src/trace-merge.mjs');
+  const big = Array.from({ length: 300000 }, (_, i) => ({ properties: { timestamp: 1700000000000 + i * 1000 } }));
+  assert.strictEqual(latestFeatureTime(big), 1700000000000 + 299999 * 1000);
+  assert.strictEqual(latestFeatureTime([{ properties: { timestamp: '2026-12-18T10:00:00Z' } }, { properties: { timestamp: 'bad' } }, {}, null]), Date.parse('2026-12-18T10:00:00Z'));
+  assert.strictEqual(latestFeatureTime([]), -Infinity);
+  console.log('latestFeatureTime: 300,000 points, mixed and bad times: OK');
+}
+// CR-B9: only points with two valid coordinates are drawn.
+{
+  const { isDrawablePoint } = await import('../src/trace-merge.mjs');
+  const P = (c, type = 'Point') => ({ type: 'Feature', geometry: { type, coordinates: c }, properties: {} });
+  assert.ok(isDrawablePoint(P([2.35, 48.85])));
+  assert.ok(isDrawablePoint(P([-180, -90])) && isDrawablePoint(P([180, 90, 35])));
+  for (const bad of [P([]), P([2.35]), P(['2.35', '48.85']), P([NaN, 1]), P([1, Infinity]), P([200, 10]), P([10, 95]), P(null), P([1, 2], 'LineString'), { type: 'Feature' }, null, {}]) {
+    assert.ok(!isDrawablePoint(bad), JSON.stringify(bad));
+  }
+  console.log('isDrawablePoint: valid points kept, missing / text / NaN / out-of-range coordinates and non-points left out: OK');
+}
 console.log('trace-merge tests: ALL OK');

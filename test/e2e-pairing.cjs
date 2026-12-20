@@ -37,7 +37,7 @@ const BASE = '/remote.php/webdav/';
 
 /* ---------- fake WebDAV ---------- */
 
-const davStats = { statusGets: 0, status304: 0 };
+const davStats = { statusGets: 0, status304: 0, sealedDelayMs: 0, sealedFail: false };
 const files = new Map(); // 'HopMap/solo/x/pos.bin' -> { body, mtime }
 const dirs = new Set(['']);
 function addDirs(rel) {
@@ -87,6 +87,8 @@ function davServer() {
         const etag = '"' + require('crypto').createHash('md5').update(f.body).digest('hex') + '"';
         if (rel.endsWith('/status.sealed')) davStats.statusGets++;
         if (req.headers['if-none-match'] === etag) { if (rel.endsWith('/status.sealed')) davStats.status304++; res.writeHead(304, { ETag: etag }); res.end(); return; }
+        if (rel.endsWith('/keystore.sealed.viewer') && davStats.sealedFail) { res.writeHead(500); res.end(); return; }
+        if (rel.endsWith('/keystore.sealed.viewer') && davStats.sealedDelayMs) { setTimeout(() => { res.writeHead(200, { ETag: etag }); res.end(f.body); }, davStats.sealedDelayMs); return; }
         res.writeHead(200, { ETag: etag }); res.end(f.body);
       } else if (m === 'PUT') {
         if (!dirs.has(rel.split('/').slice(0, -1).join('/'))) { res.writeHead(409); res.end(); return; }
@@ -160,7 +162,10 @@ async function waitFor(code, what, ms = 60000) {
     if (v) return v;
     if (Date.now() - t0 > ms) {
       const st = await js(`(document.getElementById('davStatus')||{}).textContent + ' | ' + (document.getElementById('pairModalBody')||{}).textContent`).catch(() => '');
-      throw new Error('timeout waiting for ' + what + ' — page: ' + st.replace(/\s+/g, ' ').slice(0, 400));
+      // what the status popup shows right now (useful permanently: a sentence that never appears is otherwise a blank)
+      const diag = await js(`(() => { const q = (s) => document.querySelectorAll(s).length; const sent = window.__sentence ? window.__sentence() : '(no __sentence)'; const badge = window.__badge ? window.__badge() : null;
+        const pop = document.querySelector('.leaflet-popup-content'); return JSON.stringify({ sentence: sent, badge, frogIcons: q('.frog-icon'), notCurrent: q('.frog-icon.not-current'), markers: q('.leaflet-marker-icon'), popupOpen: !!pop, popupText: pop ? pop.textContent.slice(0, 300) : '', statusSentenceBox: (document.getElementById('statusSentence') || {}).textContent || '', watchLine: (document.getElementById('watchLine') || {}).textContent || '', status: (document.getElementById('status') || {}).textContent || '' }); })()`).catch((e) => 'diag failed: ' + e.message);
+      throw new Error('timeout waiting for ' + what + ' - page: ' + st.replace(/\s+/g, ' ').slice(0, 400) + ' | state: ' + String(diag).slice(0, 900));
     }
     await new Promise((r) => setTimeout(r, 200));
   }
@@ -241,9 +246,9 @@ async function run() {
     const html = await (await fetch('/')).text();
     const noToken = await fetch('/api/webdav/scan?path=HopMap', { headers: { 'X-HopMap-Client': '1' } });
     const withToken = await fetch('/api/webdav/scan?path=HopMap', { headers: { 'X-HopMap-Client': '1', 'X-HopMap-Token': window.hopmapApiToken } });
-    return { len: (window.hopmapApiToken || '').length, inHtml: html.includes(window.hopmapApiToken), emptyMeta: html.includes('name="hopmap-token" content=""'), noToken: noToken.status, withToken: withToken.status };
+    return { len: (window.hopmapApiToken || '').length, inHtml: html.includes(window.hopmapApiToken), noTokenMeta: !html.includes('hopmap-token'), noToken: noToken.status, withToken: withToken.status };
   })()`);
-  if (tokenCheck.len < 32 || tokenCheck.inHtml || !tokenCheck.emptyMeta) throw new Error('API token delivery wrong: ' + JSON.stringify(tokenCheck));
+  if (tokenCheck.len < 32 || tokenCheck.inHtml || !tokenCheck.noTokenMeta) throw new Error('API token delivery wrong: ' + JSON.stringify(tokenCheck));
   if (tokenCheck.noToken !== 403 || tokenCheck.withToken !== 401) throw new Error('API token enforcement wrong: ' + JSON.stringify(tokenCheck));
   ok('API token: delivered over IPC (not in the HTML), required by the API (403 without, 401 not-logged-in with)');
 
@@ -295,6 +300,30 @@ async function run() {
   await js(`document.getElementById('refreshBtn').click()`);
   await waitFor(`/Trace 5 pt\\(s\\)/.test(document.getElementById('davStatus').textContent)`, 're-sealed trace');
   ok('re-sealed trace picked up on refresh');
+
+  // V-D7: a slow download shows ONE plain text line (no animation) after about 0.4 s and removes it when done; a failure leaves an error line and no busy line.
+  {
+    const seeBusy = `(() => { const b = document.getElementById('busyLine'); return b && !b.hidden ? b.textContent : ''; })()`;
+    if (await js(seeBusy)) throw new Error('busy line shown while idle');
+    davStats.sealedDelayMs = 1500;
+    putFile('HopMap/solo/mydevice/keystore.sealed.viewer', await seal(trace(6), passphrase));
+    await js(`document.getElementById('refreshBtn').click()`);
+    await waitFor(`/Opening the phone copy/.test(${seeBusy})`, 'busy line while the phone copy opens', 8000);
+    const shape = await js(`(() => { const b = document.getElementById('busyLine'); return { kids: b.children.length, anim: getComputedStyle(b).animationName, role: b.getAttribute('role') }; })()`);
+    if (shape.kids !== 0 || shape.anim !== 'none' || shape.role !== 'status') throw new Error('busy line must be plain text: ' + JSON.stringify(shape));
+    await waitFor(`/Trace 6 pt\\(s\\)/.test(document.getElementById('davStatus').textContent) && !${seeBusy}`, 'trace 6 and the busy line gone', 20000);
+    davStats.sealedDelayMs = 0;
+    ok('slow download: plain text busy line "Opening the phone copy..." after 0.4 s, gone when done');
+
+    davStats.sealedFail = true;
+    putFile('HopMap/solo/mydevice/keystore.sealed.viewer', await seal(trace(5), passphrase));
+    await js(`document.getElementById('refreshBtn').click()`);
+    await waitFor(`/Cannot read the trace/.test(document.getElementById('davStatus').textContent) && /err/.test(document.getElementById('davStatus').className) && !${seeBusy}`, 'error line on a failed download, busy line gone', 20000);
+    davStats.sealedFail = false;
+    await js(`document.getElementById('refreshBtn').click()`);
+    await waitFor(`/Trace 5 pt\\(s\\)/.test(document.getElementById('davStatus').textContent)`, 'trace 5 again after the failure', 20000);
+    ok('failed download: plain error line, no busy line left, recovered at the next refresh');
+  }
 
   // V-F8: new phone build: base without raw + baseId, small deltas (one of an older base is ignored).
   {
@@ -361,17 +390,60 @@ async function run() {
     await waitFor(`/Parked at (\\d\\d\\.\\d\\d )?\\d\\d:\\d\\d - 29\\d m from the phone position/.test((document.querySelector('.leaflet-popup-content') || {}).textContent || '')`, 'parking popup with the distance');
     ok('parking sign on the map, popup "Parked at HH:MM - N m from the phone position"');
     await js(`document.getElementById('viewDays').click()`);
+    await waitFor(`!!document.querySelector('#daysView table.cal-grid')`, 'the Days tab opens on the calendar (V-OD a)');
+    if ((await js(`[...document.querySelectorAll('#daysView .chip.on')].map((b) => b.textContent).join()`)) !== 'Calendar') throw new Error('Calendar chip not on by default');
+    await js(`[...document.querySelectorAll('#daysView .chip')].find((b) => b.textContent === 'List').click()`);
     await waitFor(`document.querySelectorAll('#daysView .day-list .day-row').length === 2`, 'two day rows (the version-2 day and month file are ignored)');
     const rows = await js(`[...document.querySelectorAll('#daysView .day-list .day-row')].map((r) => r.textContent)`);
     if (!/at least 1\.2 km - 10 min in transit - 8,412 steps/.test(rows[0]) || !/No trip/.test(rows[1]) || /steps/.test(rows[1])) throw new Error('day rows: ' + JSON.stringify(rows));
     ok('Days list: newest first, "at least", steps only when present, v2 day and v2 file ignored');
+    // V-U0: the activity colour is the shared palette (walk = #008662 on the light pages) and its text label is next to it
+    const chip = await js(`(() => { const a = document.querySelector('#daysView .day-list .day-row .day-act'); return a ? { text: a.textContent, bg: getComputedStyle(a.querySelector('.act-chip')).backgroundColor } : null; })()`);
+    if (!chip || !/^Walk /.test(chip.text) || chip.bg !== 'rgb(0, 134, 98)') throw new Error('day activity chip: ' + JSON.stringify(chip));
+    ok('Days list: activity dot in the shared palette with its text label (Walk, #008662)');
+    // V-U1: calendar of the Days tab (Dec 2026: 7 = a day with a walk, 6 = a recorded day without trip, 5 = the version-2 day, ignored so before the period)
+    await js(`[...document.querySelectorAll('#daysView .chip')].find((b) => b.textContent === 'Calendar').click()`);
+    await waitFor(`!!document.querySelector('#daysView table.cal-grid')`, 'calendar grid');
+    const cal = await js(`(() => {
+      const c = (d) => document.querySelector('#daysView [data-date="' + d + '"]');
+      const off = [...document.querySelectorAll('#daysView .cal-cell')].find((x) => /^Sat 5 Dec/.test(x.getAttribute('aria-label') || ''));
+      const dot = c('2026-12-07') && c('2026-12-07').querySelector('.cal-dot');
+      return { title: document.querySelector('#daysView .days-date').textContent, label7: c('2026-12-07') && c('2026-12-07').getAttribute('aria-label'),
+        dotColour: dot && getComputedStyle(dot).backgroundColor, dotSize: dot && dot.style.width, ring6: !!(c('2026-12-06') && c('2026-12-06').querySelector('.cal-ring')),
+        label6: c('2026-12-06') && c('2026-12-06').getAttribute('aria-label'), off5: off ? { tag: off.tagName, dots: off.querySelectorAll('.cal-dot,.cal-ring').length, label: off.getAttribute('aria-label') } : null,
+        legend: [...document.querySelectorAll('#daysView .cal-legend .day-act')].map((x) => x.textContent).slice(0, 6), tabStops: document.querySelectorAll('#daysView button.cal-cell[tabindex="0"]').length };
+    })()`);
+    if (cal.title !== 'December 2026' || !/Walk 10 min/.test(cal.label7 || '') || cal.dotColour !== 'rgb(0, 134, 98)' || cal.dotSize !== '8px') throw new Error('calendar day 7: ' + JSON.stringify(cal));
+    if (!cal.ring6 || !/no trip/.test(cal.label6 || '')) throw new Error('calendar day 6 (recorded, no trip): ' + JSON.stringify(cal));
+    if (!cal.off5 || cal.off5.tag === 'BUTTON' || cal.off5.dots !== 0 || !/outside the recorded period/.test(cal.off5.label)) throw new Error('calendar day 5 (not recorded): ' + JSON.stringify(cal.off5));
+    if (cal.legend.join('|') !== 'Walk|Run|Bike|Car|Public transport|Other' || cal.tabStops !== 1) throw new Error('calendar legend / tab stops: ' + JSON.stringify(cal));
+    ok('calendar: December 2026, walk dot in the palette (8 px bucket for 10 min, label "Walk 10 min"), hollow ring for a recorded day without a trip, no mark for the day before the first summary (greyed), legend in slot order, one tab stop');
+    // keyboard: arrows move over recorded days only; a click selects (day card), a second click opens the timeline
+    await js(`document.querySelector('#daysView [data-date="2026-12-06"]').focus()`);
+    await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }))`);
+    if ((await js(`document.activeElement.dataset.date`)) !== '2026-12-07') throw new Error('ArrowRight did not move to the next recorded day');
+    await js(`document.activeElement.click()`);
+    await waitFor(`!!document.querySelector('#daysView .cal-card') && /at least 1\\.2 km/.test(document.querySelector('#daysView .cal-card').textContent) && document.activeElement.dataset.date === '2026-12-07'`, 'day card under the grid, focus kept');
+    if (process.env.E2E_CAL_SHOT) {
+      win.showInactive(); await new Promise((r) => setTimeout(r, 1500));
+      fs.writeFileSync(process.env.E2E_CAL_SHOT, (await win.webContents.capturePage()).toPNG());
+    }
+    const badC = await js(AUDIT);
+    if (badC.length) throw new Error('contrast (Calendar): ' + JSON.stringify(badC.slice(0, 5)));
+    await js(`document.activeElement.click()`);
+    await waitFor(`/Place 1/.test(document.getElementById('daysView').textContent) && !!document.querySelector('#daysView .days-nav')`, 'timeline after the second click');
+    await js(`[...document.querySelectorAll('#daysView .days-nav .mini')].find((b) => /Days$/.test(b.textContent)).click()`);
+    await waitFor(`!!document.querySelector('#daysView table.cal-grid')`, 'back on the calendar');
+    await js(`[...document.querySelectorAll('#daysView .chip')].find((b) => b.textContent === 'List').click()`);
+    await waitFor(`document.querySelectorAll('#daysView .day-list .day-row').length === 2`, 'back on the list');
+    ok('calendar: arrows skip unrecorded days, click = day card (focus kept), second click = timeline, contrast audit passes');
     await js(`document.querySelector('#daysView .day-list .day-row').click()`);
     await waitFor(`/Place 1/.test(document.getElementById('daysView').textContent) && /Place 2/.test(document.getElementById('daysView').textContent)`, 'day timeline');
     await js(`document.querySelector('#daysView .day-row.trip').click()`);
     await waitFor(`!!document.querySelector('#daysView .trip-card')`, 'trip card');
     const card = await text('#daysView .trip-card');
     if (!/Walk\? 10:00 - 10:04/.test(card) || !/Guessed by the phone/.test(card) || /confidence|max/i.test(card)) throw new Error('trip card: ' + card);
-    if (!/Not recorded 05:00-06:00 - location was switched off/.test(await text('#daysView'))) throw new Error('gap row missing');
+    if (/Not recorded/.test(await text('#daysView')) || (await js(`document.querySelectorAll('#daysView .day-row.gap').length`)) !== 0) throw new Error('a gap row is drawn (V-OD b)');
     await new Promise((r) => setTimeout(r, 500)); // let the tab colour transition end
     const badD = await js(AUDIT);
     if (badD.length) throw new Error('contrast (Days): ' + JSON.stringify(badD.slice(0, 5)));
@@ -388,7 +460,9 @@ async function run() {
     await new Promise((r) => setTimeout(r, 500));
     const badS = await js(AUDIT);
     if (badS.length) throw new Error('contrast (Stats): ' + JSON.stringify(badS.slice(0, 5)));
-    ok('Stats: period label, "at least", typical / fast / slow, steps, no maximum');
+    const bar = await js(`getComputedStyle(document.querySelector('#statsView .stats-bar')).backgroundColor`);
+    if (bar !== 'rgb(0, 134, 98)') throw new Error('stats bar colour: ' + bar);
+    ok('Stats: period label, "at least", typical / fast / slow, steps, no maximum; the walk bar uses the palette');
     await js(`document.getElementById('viewMap').click()`);
 
     // absent again: the phone switched both off (files deleted): the line comes back and the sign goes away
@@ -405,11 +479,14 @@ async function run() {
   {
     const DEV = 'mydevice', WREQ = 'HopMap/solo/mydevice/watch.req', SEALED_STATUS = 'HopMap/solo/mydevice/status.sealed';
     await waitFor(`!document.getElementById('phoneStatus').hidden`, 'status box');
+    // V-ST1: no permanent status line; the sentence is read from the popup of the touched marker (a click opens it, a second click closes it again)
+    if (await js(`!!document.getElementById('statusSentence')`)) throw new Error('a permanent status line is still there');
+    await js(`window.__sentence = () => { for (const el of document.querySelectorAll('.frog-icon')) { el.click(); const p = document.querySelector('.leaflet-popup-content .popup-status'); const txt = p ? p.textContent : ''; el.click(); if (txt) return txt; } return ''; }; window.__badge = () => { const b = document.querySelector('.frog-badge'); return b ? { text: b.getAttribute('aria-label'), title: b.title } : null; }; true`);
     if (files.has(WREQ)) throw new Error('watch.req written before any request');
     // V-F9: a phone without status.sealed: "Last seen", nothing else, no warning colour
-    await waitFor(`/Last seen .*does not announce its status/.test(document.getElementById('statusSentence').textContent)`, 'old-phone sentence');
-    if (await js(`document.getElementById('phoneStatus').className`) !== 'phone-status') throw new Error('old phone shown with a warning tone');
-    ok('old phone (no status.sealed): "Last seen", no "phone dead", no warning');
+    await waitFor(`/Last seen .*does not announce its status/.test(window.__sentence())`, 'old-phone sentence');
+    if (await js(`!!window.__badge()`)) throw new Error('old phone shown with a warning badge');
+    ok('old phone (no status.sealed): "Last seen" in the popup only, no "phone dead", no badge');
     const markers0 = await js(`document.querySelectorAll('.leaflet-marker-icon').length`);
     await js(`document.getElementById('watchBtn').click()`);
     await waitFor(`/Request sent at/.test(document.getElementById('watchLine').textContent)`, 'request sent line');
@@ -439,9 +516,9 @@ async function run() {
     ok('status.sealed read with a conditional GET (304 seen)');
 
     // V-F9: the sentence under the position, announced quiet period, then a reported problem (warning, marker dimmed), then back to normal
-    await waitFor(`/^Probably here: still since \\d\\d:\\d\\d\\. Checked \\d\\d:\\d\\d, next news expected by/.test(document.getElementById('statusSentence').textContent)`, 'still sentence');
-    if (await js(`document.getElementById('phoneStatus').className`) !== 'phone-status') throw new Error('announced quiet period shown with a warning tone');
-    ok('announced quiet period: "Probably here: still since ..." (no warning)');
+    await waitFor(`/^Here, still since \\d\\d:\\d\\d \\(status sent \\d\\d:\\d\\d\\)\\.$/.test(window.__sentence())`, 'still sentence');
+    if (await js(`!!window.__badge()`)) throw new Error('announced quiet period shown with a warning badge');
+    ok('announced quiet period: "Here, still since ... (status sent ...)" in the popup, no badge');
     const sendStatus = async (extra) => {
       const t0 = Date.now();
       seq += 1;
@@ -451,23 +528,37 @@ async function run() {
     };
     let seq = 1;
     await sendStatus({ reason: 'location_off', reasonSince: Date.now() - 300000 });
-    await waitFor(`/^Location is switched off on this phone since/.test(document.getElementById('statusSentence').textContent)`, 'location off sentence');
-    if (!/warn/.test(await js(`document.getElementById('phoneStatus').className`))) throw new Error('reported problem without warning tone');
+    await waitFor(`/^Location is switched off on this phone since/.test(window.__sentence())`, 'location off sentence');
+    if (!(await js(`!!window.__badge()`))) throw new Error('reported problem without the warning badge');
     await waitFor(`!!document.querySelector('.frog-icon.not-current')`, 'dimmed marker');
     ok('reported problem (location off): own sentence, warning tone, the last position is dimmed as not current');
     await sendStatus({ reason: 'last_gasp', gasp: 'battery_low', battery: { pct: 14, charging: false } });
-    await waitFor(`/battery low \\(about 14 %\\)/.test(document.getElementById('statusSentence').textContent)`, 'last gasp sentence');
+    await waitFor(`/battery low \\(about 14 %\\)/.test(window.__sentence())`, 'last gasp sentence');
     ok('last gasp (battery low) sentence');
     // upload_failing (phone STATUS-REPORT.md): warning tone, own sentence per detail, never "no network", position dimmed
     await sendStatus({ reason: 'upload_failing', detail: 'corrupt', reasonSince: Date.now() - 300000 });
-    await waitFor(`/^Uploads have been failing since .*a history file on the server is damaged/.test(document.getElementById('statusSentence').textContent)`, 'upload failing (corrupt) sentence');
-    if (!/warn/.test(await js(`document.getElementById('phoneStatus').className`))) throw new Error('upload_failing without warning tone');
+    await waitFor(`/^Uploads have been failing since .*a history file on the server is damaged/.test(window.__sentence())`, 'upload failing (corrupt) sentence');
+    if (!(await js(`!!window.__badge()`))) throw new Error('upload_failing without the warning badge');
     await waitFor(`!!document.querySelector('.frog-icon.not-current')`, 'dimmed marker (upload failing)');
     await sendStatus({ reason: 'upload_failing', detail: 'future-value', reasonSince: Date.now() - 300000 });
-    await waitFor(`/^Uploads have been failing since \\d\\d:\\d\\d; positions are kept on the phone/.test(document.getElementById('statusSentence').textContent)`, 'upload failing plain sentence');
+    await waitFor(`/^Uploads have been failing since \\d\\d:\\d\\d; positions are kept on the phone/.test(window.__sentence())`, 'upload failing plain sentence');
     ok('upload_failing: own sentence (corrupt, then an unknown detail gives the plain one), warning tone, position dimmed');
+    // MV4 no_gps_fix: state unknown, warning tone, position not necessarily current
+    await sendStatus({ state: 'unknown', reason: 'no_gps_fix', reasonSince: Date.now() - 300000 });
+    await waitFor(`/^No GPS signal since \\d\\d:\\d\\d: the phone only gets coarse positions, so the movement is unknown/.test(window.__sentence())`, 'no GPS signal sentence');
+    if (!(await js(`!!window.__badge()`))) throw new Error('no_gps_fix without the warning badge');
+    await waitFor(`!!document.querySelector('.frog-icon.not-current')`, 'dimmed marker (no GPS signal)');
+    ok('no_gps_fix: own sentence, warning tone, position dimmed as not current');
+    // ST1: a late status (past nextNewsBy): "Probably here, ...", the badge says so, the position is dimmed
+    await sendStatus({ nextNewsBy: Date.now() - 600000, lastFixSrc: 'gps' });
+    await waitFor(`/^Probably here, still since \\d\\d:\\d\\d; last check \\d\\d:\\d\\d\\.$/.test(window.__sentence()) && !!document.querySelector('.frog-icon.not-current')`, 'late sentence');
+    if (!/^Warning: Probably here/.test((await js(`window.__badge()`) || {}).text || '')) throw new Error('late status: the badge has no accessible text');
+    ok('late status: "Probably here ... last check ...", warning badge with its text, position dimmed');
+    await sendStatus({ lastFixSrc: 'gps' });
+    await waitFor(`/^Here, still since \\d\\d:\\d\\d \\(status sent \\d\\d:\\d\\d, last fix GPS\\)\\.$/.test(window.__sentence())`, 'fresh sentence with the source');
+    ok('fresh status with lastFixSrc: the source is named');
     await sendStatus({});
-    await waitFor(`/^Probably here: still since/.test(document.getElementById('statusSentence').textContent) && !document.querySelector('.frog-icon.not-current')`, 'back to normal');
+    await waitFor(`/^Here, still since/.test(window.__sentence()) && !document.querySelector('.frog-icon.not-current') && !window.__badge()`, 'back to normal');
     ok('problem over: normal sentence, marker back to normal');
     // an old, replayed status (lower seq) is ignored
     const keep = files.get(SEALED_STATUS);
@@ -475,7 +566,7 @@ async function run() {
     await new Promise((r) => setTimeout(r, 4500));
     await js(`document.getElementById('refreshBtn').click()`);
     await new Promise((r) => setTimeout(r, 1500));
-    if (!/^Probably here: still since/.test(await js(`document.getElementById('statusSentence').textContent`))) throw new Error('a replayed lower seq was shown');
+    if (!/^Here, still since/.test(await js(`window.__sentence()`))) throw new Error('a replayed lower seq was shown');
     files.set(SEALED_STATUS, keep);
     ok('replayed status with a lower seq ignored');
 
@@ -499,6 +590,32 @@ async function run() {
   await waitFor(`document.getElementById('motionLegend').hidden`, 'motion legend hidden');
   ok('colour hops by motion: ' + before.length + ' colour by default, ' + during.length + ' when on');
 
+  // V-U3: find a moment. The 5 filtered points are one minute apart from 10:00 to 10:04 UTC (the control works in the local zone).
+  {
+    const loc = `(ms) => { const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000); return d.toISOString().slice(0, 19); }`;
+    const utc = (h, m, sec = 0) => 'Date.UTC(2026, 11, 7, ' + h + ', ' + m + ', ' + sec + ')';
+    const ask = async (ms, withSeconds) => {
+      await js(`(() => { const loc = ${loc}; const i = document.getElementById('momentInput'); const v = loc(${ms}); i.value = ${withSeconds ? 'v' : 'v.slice(0, 16)'}; })()`);
+      await js(`document.getElementById('momentBtn').click()`);
+    };
+    const info = () => js(`document.getElementById('momentInfo').textContent`);
+    const bounds = await js(`(() => { const loc = ${loc}; const i = document.getElementById('momentInput'); return { min: i.min, max: i.max, off: i.disabled, minOk: i.min === loc(${utc(10, 0)}).slice(0, 16), maxOk: i.max === loc(${utc(10, 4)}).slice(0, 16) }; })()`);
+    if (bounds.off || !bounds.minOk || !bounds.maxOk) throw new Error('find a moment: min and max must be the displayed period: ' + JSON.stringify(bounds));
+    await ask(utc(10, 2), false);
+    await waitFor(`/A point was recorded exactly then\\./.test(document.getElementById('momentInfo').textContent) && [...document.querySelectorAll('.leaflet-popup-content')].some((e) => /^Point #3, /.test(e.textContent))`, 'exact moment answered with a popup');
+    const pop = await js(`[...document.querySelectorAll('.leaflet-popup-content')].map((e) => e.textContent).find((x) => /^Point #3, /.test(x)) || ''`);
+    if (!/^Point #3, /.test(pop) || !/exactly then/.test(pop)) throw new Error('moment popup: ' + pop);
+    if (!/Filtered point 3\/5/.test(await js(`document.getElementById('pointInfo').textContent`))) throw new Error('the point panel must show point 3 of 5');
+    await ask(utc(10, 2, 20), true);
+    await waitFor(`/The closest point is under 1 min after what you asked\\./.test(document.getElementById('momentInfo').textContent) || /The closest point is under 1 min before what you asked\\./.test(document.getElementById('momentInfo').textContent)`, 'closest point with the time difference');
+    await ask(utc(10, 20), false);
+    await waitFor(`/outside the period shown/.test(document.getElementById('momentInfo').textContent)`, 'refusal outside the period');
+    await js(`document.getElementById('momentInput').value = ''`);
+    await js(`document.getElementById('momentBtn').click()`);
+    if ((await info()) !== 'Enter a day and a time.') throw new Error('empty input: ' + (await info()));
+    ok('find a moment: min and max = the displayed period, exact point with popup and point panel, time difference, refusal outside the period, empty input');
+  }
+
   // Date range filter: from 10:03 UTC keeps 2 of the 5 trace points (1 min apart); "All" restores them.
   await js(`(() => {
     const d = new Date(Date.UTC(2026, 11, 7, 10, 3));
@@ -510,6 +627,18 @@ async function run() {
   await js(`document.getElementById('rangeAll').click()`);
   await waitFor(`document.getElementById('rangeInfo').hidden`, 'date range reset');
   ok('date range filter: 2 of 5 points, then All');
+
+  // V-U3: an empty displayed period disables the control and says why
+  await js(`(() => {
+    const d = new Date(Date.UTC(2026, 11, 7, 12, 0));
+    const i = document.getElementById('rangeFrom');
+    i.value = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+    i.dispatchEvent(new Event('change'));
+  })()`);
+  await waitFor(`document.getElementById('momentInput').disabled && document.getElementById('momentBtn').disabled && document.getElementById('momentInfo').textContent === 'No point recorded in this period'`, 'find a moment disabled on an empty period');
+  await js(`document.getElementById('rangeAll').click()`);
+  await waitFor(`!document.getElementById('momentInput').disabled`, 'find a moment enabled again');
+  ok('find a moment: empty period disables the control with "No point recorded in this period", enabled again with All');
 
   // Second phone on the same account: its own key, both stay paired.
   const selectDevice = (v) => js(`(() => { const e = document.getElementById('deviceSelect'); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event('change')); })()`);
@@ -580,13 +709,28 @@ async function run() {
   await waitFor(`/no longer opens/.test(document.getElementById('davStatus').textContent)`, 'wrong-key message');
   ok('unhappy path: key no longer opens the file → clear message');
 
-  // Phone unpaired this desktop: the viewer copy is deleted.
+  // UPLOAD-LAYOUT 5.1 rule 3: a missing viewer copy is NOT an unpair (delete-all keeps the pairing): key kept.
   files.delete('HopMap/solo/mydevice/keystore.sealed.viewer');
+  await js(`document.getElementById('refreshBtn').click()`);
+  await waitFor(`/copy of this phone is missing/.test(document.getElementById('davStatus').textContent)`, 'missing-copy message');
+  if (!fs.existsSync(path.join(tmp, 'account.sealed'))) throw new Error('key dropped on a missing copy');
+  ok('missing viewer copy → "copy is missing", the key is kept (no auto-forget on a 404)');
+
+  // Rule 2: a marker left by an earlier pairing (sealed with another P) is ignored.
+  putFile('HopMap/solo/mydevice/viewer-unpaired.sealed', await seal(JSON.stringify({ v: 1, kind: 'hopmap-viewer-unpaired', unpairedAt: new Date().toISOString() }), 'an-earlier-pairing-key'));
+  await js(`document.getElementById('refreshBtn').click()`);
+  await waitFor(`/copy of this phone is missing/.test(document.getElementById('davStatus').textContent)`, 'leftover marker ignored');
+  await new Promise((r) => setTimeout(r, 1500));
+  if (!fs.existsSync(path.join(tmp, 'account.sealed'))) throw new Error('key dropped on a leftover marker');
+  ok('unpair marker of an earlier pairing → ignored, key kept');
+
+  // Rule 1: the phone unpaired this desktop: viewer-unpaired.sealed sealed with the current P.
+  putFile('HopMap/solo/mydevice/viewer-unpaired.sealed', await seal(JSON.stringify({ v: 1, kind: 'hopmap-viewer-unpaired', unpairedAt: new Date(Date.now() + 1000).toISOString() }), passphrase));
   await js(`document.getElementById('refreshBtn').click()`);
   await waitFor(`/its data was removed/.test(document.getElementById('davStatus').textContent)`, 'unpaired message');
   await waitFor(`!document.getElementById('pairHint').hidden`, 'pairing offered again');
   if (fs.existsSync(path.join(tmp, 'account.sealed'))) throw new Error('key left after the phone unpaired');
-  ok('unhappy path: viewer copy deleted → viewer forgets that phone by itself and offers pairing');
+  ok('unpair marker sealed with the current key → viewer forgets that phone by itself and offers pairing');
 
   // Forget saved account → keychain files removed, warning back.
   await js(`document.getElementById('forgetSecretBtn').click()`);
@@ -658,4 +802,5 @@ app.whenReady().then(() => run().then(
   () => { console.log('e2e pairing: ALL OK'); app.exit(0); },
   (e) => { console.error('FAIL:', e.message); app.exit(1); },
 ));
-setTimeout(() => { console.error('FAIL: global timeout'); app.exit(1); }, 240000);
+// E2E_TIMEOUT_MS: a slow machine needs more than the 4 min default (the whole run took about 10 min on the owner's PC).
+setTimeout(() => { console.error('FAIL: global timeout'); app.exit(1); }, Number(process.env.E2E_TIMEOUT_MS) || 240000);

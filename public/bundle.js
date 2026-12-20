@@ -8,6 +8,11 @@
   }
   async function unsealKeystore(sealedBytes, passphrase) {
     const buf = toU8(sealedBytes);
+    if (buf.length < 8 + 16 + 12 + 16) {
+      const e = new Error(`The sealed file is empty or incomplete (${buf.length} bytes): the phone may still be uploading it.`);
+      e.name = "TruncatedSealError";
+      throw e;
+    }
     const magic = new TextDecoder().decode(buf.slice(0, 8));
     if (magic !== MAGIC) throw new Error("Unknown sealed file format");
     const salt = buf.slice(8, 24);
@@ -33,9 +38,9 @@
     } catch (e) {
       throw new Error("This trace was sealed for another pairing. Pair this desktop again: HopMap \u2192 Settings \u2192 \u201CPair a desktop app\u2026\u201D.");
     }
-    const text = new TextDecoder().decode(plain);
+    const text2 = new TextDecoder().decode(plain);
     try {
-      return JSON.parse(text);
+      return JSON.parse(text2);
     } catch (e) {
       throw new Error("Decrypted, but the content is not a trace (old format). Update the phone app and pair again.");
     }
@@ -100,8 +105,8 @@
     if (!INFO_PREFIX[kind]) throw new Error("unknown kind");
     const nonce = random(12);
     const key = await aesKey(passphrase, kind, deviceId, "encrypt", subtle);
-    const text = pad ? padJson(obj) : JSON.stringify(obj);
-    const ct = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: aadOf(kind, deviceId) }, key, enc.encode(text)));
+    const text2 = pad ? padJson(obj) : JSON.stringify(obj);
+    const ct = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: aadOf(kind, deviceId) }, key, enc.encode(text2)));
     const out = new Uint8Array(4 + 1 + 12 + ct.length);
     out.set(enc.encode(MAGIC2), 0);
     out[4] = kind;
@@ -202,6 +207,235 @@
     return (approx ? "~" : "") + out;
   }
 
+  // src/i18n/en.mjs
+  var en_default = {
+    "pair.err.expired": "The QR code expired before the phone answered. On the phone, open HopMap \u2192 Settings \u2192 \u201CPair a desktop app\u2026\u201D, check that it is signed in to the same Murena account, then try again.",
+    "pair.err.unreadable": "Pairing failed: unreadable answer from the phone. Try again.",
+    "pair.err.sealTimeout": "The phone did not publish the trace for this desktop within {minutes} minutes. On the phone, tap \u201CMatches\u201D when both codes are equal, and check that it is online. Then try again.",
+    "pair.err.clockAhead": "This computer's clock is about {minutes} min ahead of the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
+    "unpair.autoForgotten": "This phone unpaired this desktop; its data was removed. Pair again with the link button (\u{1F517}).",
+    "unpair.missingCopy": 'The viewer copy of this phone is missing on the server (the key is kept, the last trace stays on screen). If you unpaired this desktop on a phone with an older app, use Advanced > "Forget this phone"; otherwise the phone will upload a new copy.',
+    "pair.err.clockBehind": "This computer's clock is about {minutes} min behind the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
+    "pair.countdown": "This code expires in {time}",
+    // V-F7: watch request (hopmap docs/WATCH-REQUEST.md, STATUS-REPORT.md section 5). PROPOSAL wording, owner decision q3 pending.
+    "watch_sent": "Request sent at {at}; the phone checks at the latest every {every}.",
+    "watch_answered": "Answered at {at}.",
+    "watch_no_answer": "No answer after {minutes} min. The phone may be asleep, offline or running an older version.",
+    "watch_refused": "This phone refuses watch requests (setting on the phone).",
+    "watch_rate_limited": "The phone limits how long it can be watched; try again later.",
+    // Viewer-only keys (not in the shared doc)
+    "watch_button": "Request position now",
+    "watch_button_stop": "Stop requesting",
+    "watch_button_hint": "Asks the phone for frequent updates for about 10 minutes (renewed while this window stays open). Nothing is sent in clear; the first answer can take a few minutes.",
+    "watch_slow": "Asked the phone for frequent updates; the first answer can take a few minutes.",
+    "watch_until": "Frequent updates until {until}.",
+    "watch_expired": "The request ended; the phone is back to its normal schedule.",
+    "watch_stopped": "Request withdrawn.",
+    "watch_too_soon": "Wait a minute before asking again.",
+    "watch_write_failed": "Could not send the request. Check the connection and try again.",
+    "watch_fix_title": "Position asked from the phone",
+    "watch_fix_popup": "At {at}{acc}.",
+    // V-F9: status sentences (hopmap docs/STATUS-REPORT.md section 5). PROPOSAL wording, owner decision q3 pending.
+    "status_here_still": "Here, still since {since} ({detail}).",
+    // V-I4: the parts of {detail}; last seen = last accepted fix, last check = the phone's own last position check
+    "status_detail_seen": "last seen {at}",
+    "status_detail_check": "last check {at}",
+    "status_detail_check_src": "last check {at}, {source}",
+    "status_src_gps": "GPS",
+    "status_src_approx": "approximate, not GPS",
+    "status_detail_sent": "status sent {at}",
+    "status_detail_fix_src": "last fix {source}",
+    "status_probably_still": "Probably here, still since {since}; last check {at}.",
+    "status_night_quiet": "Here, still since {since} (night mode, {detail}).",
+    "status_warning": "Warning: {text}",
+    "status_moving": "Moving, updated {ago} ago.",
+    "status_overdue": "No news since {at} (expected every {every}). Last known: {laststate}. It may be in a tunnel or without network. Do not assume this is the current position.",
+    "status_location_off": "Location is switched off on this phone since {since}.",
+    "status_permission_missing": "HopMap has no location permission on this phone since {since}.",
+    "status_recording_disabled": "Recording is switched off on this phone since {since}.",
+    "status_battery_saver": "Battery saver is on since {since}: updates may be late.",
+    "status_no_gps_fix": "No GPS signal since {since}: the phone only gets coarse positions, so the movement is unknown. Positions are kept when it finds the signal again.",
+    "status_no_network": "The phone had no network from {since}; positions are kept on the phone and sent when it reconnects.",
+    "status_upload_failing": "Uploads have been failing since {since}; positions are kept on the phone and sent when it works again.",
+    "status_upload_failing_corrupt": "Uploads have been failing since {since}: a history file on the server is damaged; the phone is repairing it. Positions are kept on the phone.",
+    "status_upload_failing_refused": "Uploads have been failing since {since}: the server refused them. Positions are kept on the phone and sent when it works again.",
+    "status_last_gasp_battery_low": "Last message at {at}: battery low (about {pct} %). The phone may have switched off.",
+    "status_last_gasp_battery_low_nopct": "Last message at {at}: battery low. The phone may have switched off.",
+    "status_last_gasp_shutdown": "Last message at {at}: the phone was shutting down.",
+    "status_last_gasp_location_off": "Last message at {at}: location was switched off.",
+    "status_last_gasp_permission_revoked": "Last message at {at}: the location permission was revoked.",
+    "status_unknown_old_phone": "Last seen {at}. (This phone does not announce its status.)",
+    // Viewer-only keys (not in the shared doc): the "last known" state words and the dimmed marker
+    "status_state_still": "still",
+    "status_state_walking": "walking",
+    "status_state_vehicle": "in a vehicle",
+    "status_state_moving": "moving",
+    "status_state_unknown": "unknown",
+    "status_state_unknown_now": "Last news {at}. The movement is unknown, so this position is not necessarily current.",
+    "status_not_current": "Last known position (not necessarily current)",
+    // V-D1 to V-D6: days, trips, statistics, parking (hopmap docs/DAYS.md, DAYS-UX.md). PROPOSAL wording, owner decision pending.
+    "days_none": "This phone does not send day summaries",
+    "days_none_hint": "You can still show any period on the map (the date range in the right panel) and export it as a GPX file.",
+    "days_no_phone": "Select a paired phone (Murena live) to see its days.",
+    "days_empty": "No days yet. Days appear when the phone has recorded a trip.",
+    "days_today": "Today",
+    "days_yesterday": "Yesterday",
+    "days_at_least_sp": "at least ",
+    "days_at_least_no_trip": "at least: no trip recorded",
+    "days_no_trip": "No trip",
+    "days_place_all_day": "{place}, all day",
+    "days_in_transit": "{dist} - {time} in transit",
+    "days_steps": "{n} steps",
+    "days_place": "Place {n}",
+    "days_place_unnamed": "Place",
+    "days_avg": "{v} km/h avg",
+    "days_origin_chosen": "Chosen on the phone: {chosen}. The phone guessed {guess}.",
+    "days_origin_guessed": "Guessed by the phone: {guess}. Corrections are made on the phone.",
+    "days_gap_day": 'This day has gaps: totals are "at least".',
+    "days_gap_trip": 'There is a gap in the recording: the distance and the time are "at least". The export is cut at the gap.',
+    "days_merged": "{n} trips of the same activity shown as one",
+    // V-U1: calendar of the Days tab
+    "cal_view_list": "List",
+    "cal_view_calendar": "Calendar",
+    "cal_prev_month": "Previous month",
+    "cal_next_month": "Next month",
+    "cal_grid": "Calendar of {month}, one dot per activity and day",
+    "cal_no_trip": "no trip",
+    "cal_not_recorded": "nothing recorded",
+    "cal_outside": "outside the recorded period",
+    "cal_size_1": "under 15 min",
+    "cal_size_2": "15 min to 1 h",
+    "cal_size_3": "1 to 3 h",
+    "cal_size_4": "over 3 h",
+    "cal_legend_size": "Dot size is the time spent:",
+    "cal_legend_ring": "A hollow ring is a recorded day without a trip. A day without a mark has nothing recorded.",
+    "cal_open_timeline": "Open the timeline",
+    "cal_card_hint": "Click the day again to open its timeline.",
+    "days_day_empty": "Nothing recorded this day.",
+    "days_back": "Days",
+    "days_prev": "Previous day",
+    "days_next": "Next day",
+    "days_show_on_map": "Show on map",
+    "days_export_gpx": "Export GPX",
+    "days_export_range": "Export GPX of the shown range",
+    "mode_walk": "Walk",
+    "mode_run": "Run",
+    "mode_bike": "Bike",
+    "mode_vehicle": "Vehicle",
+    "mode_car": "Car",
+    "mode_train": "Train",
+    "mode_bus": "Bus",
+    "mode_tram": "Tram",
+    "mode_other_vehicle": "Other vehicle",
+    "mode_other": "Other",
+    "gap_reason_location_off": "location was switched off",
+    "gap_reason_permission_missing": "location permission was missing",
+    "gap_reason_recording_off": "recording was off",
+    "gap_reason_process_restarted": "the app was restarted",
+    "gap_reason_alarm_late": "the phone was asleep",
+    "gap_reason_service_overdue": "the phone was asleep",
+    "gap_reason_timer_late": "the phone was asleep",
+    "gap_reason_no_fix": "no position found",
+    "gap_reason_no_gps_fix": "there was no GPS signal",
+    "gap_reason_unknown": "reason unknown",
+    "stats_title": "Stats",
+    "stats_no_phone": "Select a paired phone (Murena live) to see its statistics.",
+    "stats_empty": "Nothing to show yet.",
+    "stats_week": "Week",
+    "stats_month": "Month",
+    "stats_all": "All",
+    "stats_last_days": "Last {n} days",
+    "stats_note_gap_one": '{n} day had gaps, so totals are "at least".',
+    "stats_note_gap_many": '{n} days had gaps, so totals are "at least".',
+    "stats_note_guess_one": "{n} trip is guessed.",
+    "stats_note_guess_many": "{n} trips are guessed.",
+    "stats_trips": "Trips {n}",
+    "stats_mean": "Mean speed {v} km/h",
+    "stats_typical": "Typical {v} km/h",
+    "stats_fast": "Fast {v} km/h",
+    "stats_slow": "Slow {v} km/h",
+    "stats_steps_label": "Steps",
+    "stats_steps": "mean {mean} a day - best {best}",
+    "parking_popup": "Parked at {at} - {dist} from the phone position",
+    "parking_popup_nodist": "Parked at {at}",
+    "parking_group_popup": "Parked here {n} times: {times}",
+    "parking_merge_label": "Group parking flags closer than",
+    "parking_merge_unit": "m",
+    // V-D7: waiting lines (plain text, shown only for a task longer than 0.4 s) and error lines
+    "busy_opening": "Opening the phone copy... (the first time this can take about 30 seconds)",
+    "busy_opening_n": "Opening the phone copy... {done} of {total} updates read",
+    "busy_drawing": "Drawing the trace ({n} points)...",
+    "busy_days": "Loading the day summaries...",
+    "busy_days_n": "Loading the day summaries... {done} of {total}",
+    "busy_gpx": "Building the GPX file...",
+    "busy_refresh": "Reading your workspace...",
+    "busy_forget": "Forgetting this phone...",
+    "busy_import": "Reading the file...",
+    "busy_pairing": "Pairing: saving the key and opening the phone copy...",
+    "err_drawing": "Could not draw the trace: {error}",
+    "err_days": "Could not load the day summaries ({error}). The trace is not affected; trying again at the next refresh.",
+    "err_gpx": "Could not build the GPX file: {error}",
+    "err_forget": "Could not forget this phone completely: {error}",
+    "err_import": "Could not read the file: {error}",
+    // V-U3: find a moment in the trace panel. Same wording as the phone (hopmap strings.xml find_moment_*, trace_gap_reason*), with {name} placeholders.
+    "find_moment": "Find a moment",
+    "find_moment_button": "Find",
+    "find_moment_hint": "Pick a day and a time inside the period shown: the map goes to the closest recorded point.",
+    "find_moment_empty": "No point recorded in this period",
+    "find_moment_bad_input": "Enter a day and a time.",
+    "find_moment_outside": "That time is outside the period shown. On that day pick between {from} and {to}.",
+    "find_moment_outside_period": "That time is outside the period shown. Pick a moment between {from} and {to}.",
+    "find_moment_exact": "A point was recorded exactly then.",
+    "find_moment_before": "The closest point is {time} before what you asked.",
+    "find_moment_after": "The closest point is {time} after what you asked.",
+    "find_moment_gap": "Nothing was recorded between {from} (point {n1}) and {to} (point {n2}).",
+    "find_moment_other_side": "The other side of the gap: point {n} at {time}",
+    "find_moment_no_day": "No point was recorded on that day.",
+    "find_moment_still": "The phone stayed here from {from} to {to}, so nothing is missing.",
+    "find_moment_activity": "Activity then: {activity}",
+    "find_moment_act_walking": "walking",
+    "find_moment_act_vehicle": "in a vehicle",
+    "find_moment_act_stopped": "still",
+    "find_moment_popup": "Point {n}, {at}",
+    "find_moment_accuracy": "accuracy about {m} m",
+    "trace_gap_reason": "Before this point: {reason}",
+    "trace_gap_reason_process_restarted": "the app had been stopped by the system or by you, then restarted",
+    "trace_gap_reason_alarm_late": "the system delivered the wake-up late (sleep mode, app standby or battery optimisation)",
+    "trace_gap_reason_service_overdue": "the app's own timer did not run in deep sleep, the system wake-up took over",
+    "trace_gap_reason_timer_late": "the phone was in deep sleep and the app's timer ran late",
+    "trace_gap_reason_location_off": "location was switched off",
+    "trace_gap_reason_permission_missing": "the location permission was missing",
+    "trace_gap_reason_recording_off": "recording was switched off",
+    "trace_gap_reason_no_fix": "no usable position could be measured",
+    "trace_gap_reason_no_gps_fix": "there was no GPS signal",
+    "trace_gap_reason_unknown": "reason unknown",
+    "gpx_done": "Downloaded {name}: {tracks} track(s)",
+    "gpx_parts": ", exported in {parts} parts (there is a gap in the recording)",
+    "gpx_local": ". Nothing was sent anywhere.",
+    "gpx_none_day": "No trace points for this day on this computer: nothing to export.",
+    "gpx_none_trip": "No trace points for this trip on this computer: nothing to export.",
+    "gpx_none_range": "No trace points in the shown range: nothing to export."
+  };
+
+  // src/i18n/index.mjs
+  var catalogues = { en: en_default };
+  var current = "en";
+  function pickLocale(requested) {
+    for (const tag of [].concat(requested || [])) {
+      const lang = String(tag).toLowerCase().split("-")[0];
+      if (catalogues[lang]) return lang;
+    }
+    return "en";
+  }
+  function setLocale(lang) {
+    current = catalogues[lang] ? lang : "en";
+    return current;
+  }
+  function t(key, params) {
+    const msg = (catalogues[current] && catalogues[current][key]) ?? en_default[key] ?? key;
+    return String(msg).replace(/\{(\w+)\}/g, (m, name) => params && name in params ? String(params[name]) : m);
+  }
+
   // src/status-report.mjs
   var SKEW_MS = 6e4;
   var DEFAULT_MOVING_DECLARED_MS = 3e5;
@@ -212,21 +446,48 @@
     permission_missing: "status_permission_missing",
     recording_disabled: "status_recording_disabled",
     battery_saver: "status_battery_saver",
+    no_gps_fix: "status_no_gps_fix",
     no_network: "status_no_network",
     upload_failing: "status_upload_failing"
   };
   var UPLOAD_DETAIL_KEY = { corrupt: "status_upload_failing_corrupt", refused: "status_upload_failing_refused" };
-  var NOT_CURRENT_REASONS = /* @__PURE__ */ new Set(["location_off", "permission_missing", "recording_disabled", "last_gasp", "upload_failing"]);
+  var NOT_CURRENT_REASONS = /* @__PURE__ */ new Set(["location_off", "permission_missing", "recording_disabled", "last_gasp", "upload_failing", "no_gps_fix"]);
   var GASPS = /* @__PURE__ */ new Set(["battery_low", "shutdown", "location_off", "permission_revoked"]);
   var STATE_KEY = { still: "status_state_still", walking: "status_state_walking", vehicle: "status_state_vehicle" };
+  var isUnknownState = (state) => typeof state === "string" && !Object.hasOwn(STATE_KEY, state);
+  var SOURCE_LABEL = { gps: "GPS", network: "network", fused: "fused" };
+  var sourceLabel = (src) => typeof src === "string" && Object.hasOwn(SOURCE_LABEL, src) ? SOURCE_LABEL[src] : null;
   var num = (x) => Number.isFinite(x) ? x : null;
-  function evaluateStatus(status, { nowMs, lastNewsMs: lastNewsMs2 } = {}) {
+  var CHECK_SRC_KEY = { gps: "status_src_gps", coarse: "status_src_approx" };
+  function lastCheckOf(status) {
+    if (!status) return null;
+    const raw = status.lastCheckTs ?? status.last_check_ts;
+    const ms = typeof raw === "string" ? Date.parse(raw) : raw;
+    if (!Number.isFinite(ms)) return null;
+    const s = status.lastCheckSrc ?? status.last_check_src;
+    const src = typeof s === "string" && ["gps", "coarse", "none"].includes(s.toLowerCase()) ? s.toLowerCase() : null;
+    return { ms, src };
+  }
+  function detailText(status, chk, lastSeenMs, at) {
+    const parts = [];
+    if (chk) {
+      if (num(lastSeenMs)) parts.push(t("status_detail_seen", { at: at(lastSeenMs) }));
+      const key = chk.src && CHECK_SRC_KEY[chk.src];
+      parts.push(t(key ? "status_detail_check_src" : "status_detail_check", { at: at(chk.ms), source: key ? t(key) : "" }));
+    } else {
+      parts.push(t("status_detail_sent", { at: at(status.at) }));
+      const source = sourceLabel(status.lastFixSrc);
+      if (source) parts.push(t("status_detail_fix_src", { source }));
+    }
+    return parts.join(", ");
+  }
+  function evaluateStatus(status, { nowMs, lastNewsMs: lastNewsMs2, lastSeenMs } = {}) {
     const news = num(lastNewsMs2) || 0;
     const at = (ms) => fmtClock(ms, nowMs);
     const usable = status && status.v === 1 && num(status.at) !== null;
     if (!usable) {
       if (!news) return null;
-      return { key: "status_unknown_old_phone", params: { at: at(news) }, tone: "info", kind: "old_phone", notCurrent: false };
+      return { key: "status_unknown_old_phone", params: { at: at(news) }, tone: "info", kind: "old_phone", notCurrent: false, badge: false };
     }
     const statusNewer = status.at >= news;
     const state = typeof status.state === "string" ? status.state : null;
@@ -236,12 +497,12 @@
       if (status.reason === "last_gasp" && GASPS.has(status.gasp)) {
         const pct = status.battery ? num(status.battery.pct) : null;
         const key = status.gasp === "battery_low" ? pct !== null ? "status_last_gasp_battery_low" : "status_last_gasp_battery_low_nopct" : "status_last_gasp_" + status.gasp;
-        return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : "" }, tone: "warn", kind: "reported", notCurrent: true };
+        return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : "" }, tone: "warn", kind: "reported", notCurrent: true, badge: true };
       }
       if (PROBLEM_KEY[status.reason]) {
         let key = PROBLEM_KEY[status.reason];
         if (status.reason === "upload_failing" && typeof status.detail === "string" && Object.hasOwn(UPLOAD_DETAIL_KEY, status.detail)) key = UPLOAD_DETAIL_KEY[status.detail];
-        return { key, params: { since, at: at(status.at) }, tone: "warn", kind: "reported", notCurrent: NOT_CURRENT_REASONS.has(status.reason) };
+        return { key, params: { since, at: at(status.at) }, tone: "warn", kind: "reported", notCurrent: NOT_CURRENT_REASONS.has(status.reason), badge: true };
       }
     }
     const lastNews = Math.max(news, status.at);
@@ -254,27 +515,82 @@
       nextBy = status.at + declared + slackFor(declared);
     }
     if (nextBy === null) {
-      return { key: "status_unknown_old_phone", params: { at: at(lastNews) }, tone: "info", kind: "old_phone", notCurrent: false };
+      return { key: "status_unknown_old_phone", params: { at: at(lastNews) }, tone: "info", kind: "old_phone", notCurrent: false, badge: false };
     }
     if (nowMs > nextBy + SKEW_MS) {
       const every = fmtSpan(declared ?? DEFAULT_MOVING_DECLARED_MS, { approx: true });
       if (statusNewer && state === "still") {
-        return { key: "status_overdue_still", params: { at: at(lastNews), every, since: at(num(status.stillSince) ?? status.at) }, tone: "overdue", kind: "overdue", notCurrent: true };
+        return { key: "status_probably_still", params: { since: at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at), at: at(lastCheckOf(status)?.ms ?? lastNews) }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
       }
-      const lastState = STATE_KEY[state] && statusNewer ? STATE_KEY[state] : "status_state_moving";
-      return { key: "status_overdue", params: { at: at(lastNews), every, laststate: lastState }, tone: "overdue", kind: "overdue", notCurrent: true };
+      const lastState = statusNewer && state !== null ? Object.hasOwn(STATE_KEY, state) ? STATE_KEY[state] : "status_state_unknown" : "status_state_moving";
+      return { key: "status_overdue", params: { at: at(lastNews), every, laststate: lastState }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
     }
     if (statusNewer && state === "still") {
       const night = status.reason === "night_quiet" || status.mode === "night";
+      const since = at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at);
+      const chk = lastCheckOf(status);
       return {
-        key: night ? "status_night_quiet" : "status_still",
-        params: { since: at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at), at: at(status.at), next: at(nextBy) },
+        key: night ? "status_night_quiet" : "status_here_still",
+        params: { since, detail: detailText(status, chk, lastSeenMs, at) },
         tone: "ok",
         kind: "quiet",
-        notCurrent: false
+        notCurrent: false,
+        badge: false,
+        check: chk
       };
     }
-    return { key: "status_moving", params: { ago: fmtSpan(nowMs - lastNews) }, tone: "ok", kind: "moving", notCurrent: false };
+    if (statusNewer && isUnknownState(state)) {
+      return { key: "status_state_unknown_now", params: { at: at(status.at) }, tone: "info", kind: "unknown", notCurrent: true, badge: false };
+    }
+    return { key: "status_moving", params: { ago: fmtSpan(nowMs - lastNews) }, tone: "ok", kind: "moving", notCurrent: false, badge: false };
+  }
+
+  // src/style-assign.mjs
+  var STYLE_COUNT = 8;
+  function wishOf(props, count = STYLE_COUNT) {
+    const v = props && typeof props === "object" ? props.hopmap_style : void 0;
+    return typeof v === "number" && Number.isInteger(v) && v >= 0 && v < count ? v : null;
+  }
+  function joinedOf(props) {
+    const v = props && typeof props === "object" ? props.hopmap_joined : void 0;
+    return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+  }
+  var inRange = (x, count) => Number.isInteger(x) && x >= 0 && x < count ? x : null;
+  function resolveStyles(entries, count = STYLE_COUNT) {
+    const order = [...entries].sort((a, b) => {
+      const ja = a.joined ?? Infinity, jb = b.joined ?? Infinity;
+      if (ja !== jb) return ja < jb ? -1 : 1;
+      return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+    });
+    const result = /* @__PURE__ */ new Map();
+    const taken = /* @__PURE__ */ new Set();
+    for (const e of order) {
+      const w = inRange(e.wish, count);
+      if (w !== null && !taken.has(w)) {
+        result.set(e.key, w);
+        taken.add(w);
+      }
+    }
+    for (const e of order) {
+      if (result.has(e.key)) continue;
+      const keep = inRange(e.stored, count);
+      if (keep !== null && !taken.has(keep)) {
+        result.set(e.key, keep);
+        taken.add(keep);
+      }
+    }
+    for (const e of order) {
+      if (result.has(e.key)) continue;
+      let idx = -1;
+      for (let i = 0; i < count; i++) if (!taken.has(i)) {
+        idx = i;
+        break;
+      }
+      if (idx < 0) idx = result.size % count;
+      result.set(e.key, idx);
+      taken.add(idx);
+    }
+    return result;
   }
 
   // src/pairing.mjs
@@ -439,11 +755,21 @@
   function sortByTime(pts) {
     return pts.map((p, i) => [p, i]).sort((x, y) => x[0].t - y[0].t || x[1] - y[1]).map((x) => x[0]);
   }
+  function pointRow(p) {
+    const r = p && p.f && p.f.properties && p.f.properties.row;
+    return Number.isInteger(r) && r > 0 ? r : null;
+  }
   function numberPoints(sortedPts) {
     sortedPts.forEach((p, i) => {
-      p.num = i + 1;
+      p.num = pointRow(p) ?? i + 1;
     });
     return sortedPts;
+  }
+  var SRC_WORDS = { own_fresh: "own fresh fix", own_continuous: "own continuous GNSS fix", borrowed: "borrowed from another app" };
+  function pointSourceText(p) {
+    const s = p && p.f && p.f.properties && p.f.properties.src;
+    if (typeof s !== "string" || !s.trim()) return "";
+    return Object.hasOwn(SRC_WORDS, s) ? SRC_WORDS[s] : s.trim().slice(0, 40);
   }
   function pointClass(p) {
     const props = p && p.f && p.f.properties || {};
@@ -620,153 +946,43 @@
     return out;
   }
 
-  // src/i18n/en.mjs
-  var en_default = {
-    "pair.err.expired": "The QR code expired before the phone answered. On the phone, open HopMap \u2192 Settings \u2192 \u201CPair a desktop app\u2026\u201D, check that it is signed in to the same Murena account, then try again.",
-    "pair.err.unreadable": "Pairing failed: unreadable answer from the phone. Try again.",
-    "pair.err.sealTimeout": "The phone did not publish the trace for this desktop within {minutes} minutes. On the phone, tap \u201CMatches\u201D when both codes are equal, and check that it is online. Then try again.",
-    "pair.err.clockAhead": "This computer's clock is about {minutes} min ahead of the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
-    "unpair.autoForgotten": "This phone unpaired this desktop; its data was removed. Pair again with the link button (\u{1F517}).",
-    "unpair.unconfirmed": "The viewer copy of this phone could not be found on the server. If the phone unpaired this desktop, it will be removed here at the next refresh; otherwise check the connection.",
-    "pair.err.clockBehind": "This computer's clock is about {minutes} min behind the server's: the phone refuses a code with a wrong time. Fix the date and time (enable automatic time) and try again.",
-    "pair.countdown": "This code expires in {time}",
-    // V-F7: watch request (hopmap docs/WATCH-REQUEST.md, STATUS-REPORT.md section 5). PROPOSAL wording, owner decision q3 pending.
-    "watch_sent": "Request sent at {at}; the phone checks at the latest every {every}.",
-    "watch_answered": "Answered at {at}.",
-    "watch_no_answer": "No answer after {minutes} min. The phone may be asleep, offline or running an older version.",
-    "watch_refused": "This phone refuses watch requests (setting on the phone).",
-    "watch_rate_limited": "The phone limits how long it can be watched; try again later.",
-    // Viewer-only keys (not in the shared doc)
-    "watch_button": "Request position now",
-    "watch_button_stop": "Stop requesting",
-    "watch_button_hint": "Asks the phone for frequent updates for about 10 minutes (renewed while this window stays open). Nothing is sent in clear; the first answer can take a few minutes.",
-    "watch_slow": "Asked the phone for frequent updates; the first answer can take a few minutes.",
-    "watch_until": "Frequent updates until {until}.",
-    "watch_expired": "The request ended; the phone is back to its normal schedule.",
-    "watch_stopped": "Request withdrawn.",
-    "watch_too_soon": "Wait a minute before asking again.",
-    "watch_write_failed": "Could not send the request. Check the connection and try again.",
-    "watch_fix_title": "Position asked from the phone",
-    "watch_fix_popup": "At {at}{acc}.",
-    // V-F9: status sentences (hopmap docs/STATUS-REPORT.md section 5). PROPOSAL wording, owner decision q3 pending.
-    "status_still": "Probably here: still since {since}. Checked {at}, next news expected by {next}.",
-    "status_night_quiet": "Probably here: night mode, still since {since}. Checked {at}, next news expected by {next}.",
-    "status_moving": "Moving, updated {ago} ago.",
-    "status_overdue": "No news since {at} (expected every {every}). Last known: {laststate}. It may be in a tunnel or without network. Do not assume this is the current position.",
-    "status_overdue_still": "No news since {at} (expected every {every}). Last known: still at this place since {since}.",
-    "status_location_off": "Location is switched off on this phone since {since}.",
-    "status_permission_missing": "HopMap has no location permission on this phone since {since}.",
-    "status_recording_disabled": "Recording is switched off on this phone since {since}.",
-    "status_battery_saver": "Battery saver is on since {since}: updates may be late.",
-    "status_no_network": "The phone had no network from {since}; positions are kept on the phone and sent when it reconnects.",
-    "status_upload_failing": "Uploads have been failing since {since}; positions are kept on the phone and sent when it works again.",
-    "status_upload_failing_corrupt": "Uploads have been failing since {since}: a history file on the server is damaged; the phone is repairing it. Positions are kept on the phone.",
-    "status_upload_failing_refused": "Uploads have been failing since {since}: the server refused them. Positions are kept on the phone and sent when it works again.",
-    "status_last_gasp_battery_low": "Last message at {at}: battery low (about {pct} %). The phone may have switched off.",
-    "status_last_gasp_battery_low_nopct": "Last message at {at}: battery low. The phone may have switched off.",
-    "status_last_gasp_shutdown": "Last message at {at}: the phone was shutting down.",
-    "status_last_gasp_location_off": "Last message at {at}: location was switched off.",
-    "status_last_gasp_permission_revoked": "Last message at {at}: the location permission was revoked.",
-    "status_unknown_old_phone": "Last seen {at}. (This phone does not announce its status.)",
-    // Viewer-only keys (not in the shared doc): the "last known" state words and the dimmed marker
-    "status_state_still": "still",
-    "status_state_walking": "walking",
-    "status_state_vehicle": "in a vehicle",
-    "status_state_moving": "moving",
-    "status_not_current": "Last known position (not necessarily current)",
-    // V-D1 to V-D6: days, trips, statistics, parking (hopmap docs/DAYS.md, DAYS-UX.md). PROPOSAL wording, owner decision pending.
-    "days_none": "This phone does not send day summaries",
-    "days_none_hint": "You can still show any period on the map (the date range in the right panel) and export it as a GPX file.",
-    "days_no_phone": "Select a paired phone (Murena live) to see its days.",
-    "days_empty": "No days yet. Days appear when the phone has recorded a trip.",
-    "days_today": "Today",
-    "days_yesterday": "Yesterday",
-    "days_at_least_sp": "at least ",
-    "days_at_least_no_trip": "at least: no trip recorded",
-    "days_no_trip": "No trip",
-    "days_place_all_day": "{place}, all day",
-    "days_in_transit": "{dist} - {time} in transit",
-    "days_steps": "{n} steps",
-    "days_place": "Place {n}",
-    "days_place_unnamed": "Place",
-    "days_not_recorded": "Not recorded",
-    "days_not_recorded_text": "Not recorded {from}-{to} - {reason}",
-    "days_avg": "{v} km/h avg",
-    "days_origin_chosen": "Chosen on the phone: {chosen}. The phone guessed {guess}.",
-    "days_origin_guessed": "Guessed by the phone: {guess}. Corrections are made on the phone.",
-    "days_gap_day": 'This day has gaps: totals are "at least".',
-    "days_gap_trip": 'There is a gap in the recording: the distance and the time are "at least". The export is cut at the gap.',
-    "days_day_empty": "Nothing recorded this day.",
-    "days_back": "Days",
-    "days_prev": "Previous day",
-    "days_next": "Next day",
-    "days_show_on_map": "Show on map",
-    "days_export_gpx": "Export GPX",
-    "days_export_range": "Export GPX of the shown range",
-    "mode_walk": "Walk",
-    "mode_run": "Run",
-    "mode_bike": "Bike",
-    "mode_vehicle": "Vehicle",
-    "mode_car": "Car",
-    "mode_train": "Train",
-    "mode_bus": "Bus",
-    "mode_tram": "Tram",
-    "mode_other_vehicle": "Other vehicle",
-    "mode_other": "Other",
-    "gap_reason_location_off": "location was switched off",
-    "gap_reason_permission_missing": "location permission was missing",
-    "gap_reason_recording_off": "recording was off",
-    "gap_reason_process_restarted": "the app was restarted",
-    "gap_reason_alarm_late": "the phone was asleep",
-    "gap_reason_service_overdue": "the phone was asleep",
-    "gap_reason_timer_late": "the phone was asleep",
-    "gap_reason_no_fix": "no position found",
-    "gap_reason_unknown": "reason unknown",
-    "stats_title": "Stats",
-    "stats_no_phone": "Select a paired phone (Murena live) to see its statistics.",
-    "stats_empty": "Nothing to show yet.",
-    "stats_week": "Week",
-    "stats_month": "Month",
-    "stats_all": "All",
-    "stats_last_days": "Last {n} days",
-    "stats_note_gap_one": '{n} day had gaps, so totals are "at least".',
-    "stats_note_gap_many": '{n} days had gaps, so totals are "at least".',
-    "stats_note_guess_one": "{n} trip is guessed.",
-    "stats_note_guess_many": "{n} trips are guessed.",
-    "stats_trips": "Trips {n}",
-    "stats_mean": "Mean speed {v} km/h",
-    "stats_typical": "Typical {v} km/h",
-    "stats_fast": "Fast {v} km/h",
-    "stats_slow": "Slow {v} km/h",
-    "stats_steps_label": "Steps",
-    "stats_steps": "mean {mean} a day - best {best}",
-    "parking_popup": "Parked at {at} - {dist} from the phone position",
-    "parking_popup_nodist": "Parked at {at}",
-    "gpx_done": "Downloaded {name}: {tracks} track(s)",
-    "gpx_parts": ", exported in {parts} parts (there is a gap in the recording)",
-    "gpx_local": ". Nothing was sent anywhere.",
-    "gpx_none_day": "No trace points for this day on this computer: nothing to export.",
-    "gpx_none_trip": "No trace points for this trip on this computer: nothing to export.",
-    "gpx_none_range": "No trace points in the shown range: nothing to export."
+  // src/activity-style.mjs
+  var FAMILIES = [
+    { slot: 0, id: "walk", title: "Walk", base: "#009E73", light: "#008662", dark: "#08A177" },
+    { slot: 1, id: "run", title: "Run", base: "#D55E00", light: "#833A00", dark: "#DD7C2F" },
+    { slot: 2, id: "bike", title: "Bike", base: "#0072B2", light: "#004C76", dark: "#7FB8D8" },
+    { slot: 3, id: "car", title: "Car", base: "#E69F00", light: "#A97500", dark: "#ECB73F" },
+    { slot: 4, id: "public", title: "Public transport", base: "#CC79A7", light: "#915677", dark: "#CF80AB" },
+    { slot: 5, id: "other", title: "Other", base: null, light: "#4E4E4E", dark: "#BFBFBF" }
+  ];
+  var FAMILY_OF = {
+    walk: "walk",
+    run: "run",
+    bike: "bike",
+    car: "car",
+    vehicle: "car",
+    // `vehicle` is the app's generic guess
+    train: "public",
+    bus: "public",
+    tram: "public",
+    other_vehicle: "other",
+    other: "other",
+    unknown: "other"
   };
-
-  // src/i18n/index.mjs
-  var catalogues = { en: en_default };
-  var current = "en";
-  function pickLocale(requested) {
-    for (const tag of [].concat(requested || [])) {
-      const lang = String(tag).toLowerCase().split("-")[0];
-      if (catalogues[lang]) return lang;
-    }
-    return "en";
+  var BY_ID = new Map(FAMILIES.map((f) => [f.id, f]));
+  var OTHER = BY_ID.get("other");
+  function familyOf(mode) {
+    const id = typeof mode === "string" && Object.prototype.hasOwnProperty.call(FAMILY_OF, mode) ? FAMILY_OF[mode] : "other";
+    return BY_ID.get(id) || OTHER;
   }
-  function setLocale(lang) {
-    current = catalogues[lang] ? lang : "en";
-    return current;
+  var colorOfFamily = (family, theme = "light") => theme === "dark" ? family.dark : family.light;
+  function cssVars(theme = "light") {
+    return Object.fromEntries(FAMILIES.map((f) => ["--act-" + f.id, colorOfFamily(f, theme)]));
   }
-  function t(key, params) {
-    const msg = (catalogues[current] && catalogues[current][key]) ?? en_default[key] ?? key;
-    return String(msg).replace(/\{(\w+)\}/g, (m, name) => params && name in params ? String(params[name]) : m);
+  function applyPalette(el, theme = "light") {
+    const root = el || (typeof document !== "undefined" ? document.documentElement : null);
+    if (!root) return;
+    for (const [k, v] of Object.entries(cssVars(theme))) root.style.setProperty(k, v);
   }
 
   // src/days.mjs
@@ -803,6 +1019,34 @@
     if (!prev) return next;
     if (!next) return prev;
     return next.seq >= prev.seq ? next : prev;
+  }
+  async function syncMonthReads({ files, reads, cache, passphrase, load, isFinal = () => true, onLoad = () => {
+  } }) {
+    const live = new Set(files.map((f) => f.path));
+    for (const k of [...reads.keys()]) if (!live.has(k)) {
+      reads.delete(k);
+      delete cache[k];
+    }
+    for (const f of files) {
+      const c = cache[f.path];
+      if (c && c.mtime === f.mtime && c.passphrase === passphrase) {
+        if (c.read) reads.set(f.path, keepNewer(reads.get(f.path), c.read));
+        else reads.delete(f.path);
+        continue;
+      }
+      onLoad(f);
+      try {
+        const read = await load(f);
+        cache[f.path] = { mtime: f.mtime, passphrase, read };
+        if (read) reads.set(f.path, keepNewer(reads.get(f.path), read));
+        else reads.delete(f.path);
+      } catch (e) {
+        if (isFinal(e)) {
+          cache[f.path] = { mtime: f.mtime, passphrase, read: null };
+          reads.delete(f.path);
+        }
+      }
+    }
   }
   function validDay(d) {
     return !!d && typeof d === "object" && d.v === 1 && typeof d.date === "string" && DAY_RE.test(d.date) && d.empty !== true;
@@ -885,13 +1129,13 @@
   function effectiveMode(trip) {
     return trip && typeof trip.mode_user === "string" && trip.mode_user ? trip.mode_user : trip && trip.mode_guess;
   }
+  function partsOf(trip) {
+    const p = trip && trip.parts;
+    return typeof p === "number" && Number.isInteger(p) && p > 1 && p < 1e3 ? p : 1;
+  }
   var isGuessed = (trip) => !(trip && typeof trip.mode_user === "string" && trip.mode_user);
   function tripTitle(trip) {
     return modeLabel(effectiveMode(trip)) + (isGuessed(trip) ? "?" : "");
-  }
-  var GAP_REASONS = ["location_off", "permission_missing", "recording_off", "process_restarted", "alarm_late", "service_overdue", "timer_late", "no_fix", "unknown"];
-  function gapReasonText(code) {
-    return t("gap_reason_" + (typeof code === "string" && GAP_REASONS.includes(code) ? code : "unknown"));
   }
   function isGapOnly(trip) {
     return !!trip && !(trip.moving_s > 0) && !(trip.distance_m > 0) && Array.isArray(trip.gaps) && trip.gaps.length >= 1;
@@ -904,6 +1148,26 @@
       if (x.cont === true || x.end - x.start >= 20 * 36e5) return t("days_place_all_day", { place: isNum(x.place) ? t("days_place", { n: x.place }) : t("days_place_unnamed") });
     }
     return t(atLeast ? "days_at_least_no_trip" : "days_no_trip");
+  }
+  function dayActivities(day) {
+    const acc = /* @__PURE__ */ new Map();
+    const add = (mode, sec, m, trips) => {
+      const f = familyOf(mode);
+      const cur = acc.get(f.id) || { id: f.id, title: f.title, slot: f.slot, s: 0, m: 0, trips: 0 };
+      cur.s += sec;
+      cur.m += m;
+      cur.trips += trips;
+      acc.set(f.id, cur);
+    };
+    const bm = day && day.byMode && typeof day.byMode === "object" ? Object.entries(day.byMode) : [];
+    if (bm.length) {
+      for (const [mode, v] of bm) if (v && typeof v === "object") add(mode, isNum(v.s) ? v.s : 0, isNum(v.m) ? v.m : 0, isNum(v.trips) ? v.trips : 0);
+    } else {
+      for (const trip of realTrips(day || {})) {
+        add(effectiveMode(trip), isNum(trip.moving_s) && trip.moving_s > 0 ? trip.moving_s : (trip.end - trip.start) / 1e3, isNum(trip.distance_m) ? trip.distance_m : 0, 1);
+      }
+    }
+    return FAMILIES.map((f) => acc.get(f.id)).filter((x) => x && (x.s > 0 || x.m > 0));
   }
   function dayRows(daysMap, today) {
     const rows = [];
@@ -925,36 +1189,20 @@
     const off = tzOf(day);
     const rows = [];
     const span = (a, b) => clockTz(a, off) + " - " + clockTz(b, off);
-    const gapRow = (g, from) => ({
-      kind: "gap",
-      start: g.start,
-      end: g.end,
-      key: "gap:" + g.start,
-      from,
-      label: t("days_not_recorded"),
-      when: clockTz(g.start, off) + "-" + clockTz(g.end, off),
-      detail: gapReasonText(g.reason),
-      text: t("days_not_recorded_text", { from: clockTz(g.start, off), to: clockTz(g.end, off), reason: gapReasonText(g.reason) })
-    });
     for (const s of Array.isArray(day.stays) ? day.stays : []) {
       if (!s || !isNum(s.start) || !isNum(s.end)) continue;
       const label = isNum(s.place) ? t("days_place", { n: s.place }) : t("days_place_unnamed");
       rows.push({ kind: "stay", start: s.start, end: s.end, key: "stay:" + s.start, label, when: span(s.start, s.end), text: `${label}  ${span(s.start, s.end)}` });
-      for (const g of Array.isArray(s.gaps) ? s.gaps : []) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, "stay"));
     }
     for (const t2 of Array.isArray(day.trips) ? day.trips : []) {
       if (!t2 || !isNum(t2.start) || !isNum(t2.end)) continue;
-      if (isGapOnly(t2)) {
-        for (const g of t2.gaps) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, "gaponly"));
-        continue;
-      }
+      if (isGapOnly(t2)) continue;
       const partial = Array.isArray(t2.gaps) && t2.gaps.length > 0;
       const title = tripTitle(t2);
       const nums = (partial ? t("days_at_least_sp") : "") + fmtSecs(isNum(t2.moving_s) && t2.moving_s > 0 ? t2.moving_s : (t2.end - t2.start) / 1e3) + " - " + fmtDist(isNum(t2.distance_m) ? t2.distance_m : 0);
       rows.push({ kind: "trip", start: t2.start, end: t2.end, key: "trip:" + t2.start, label: title, when: span(t2.start, t2.end), detail: nums, partial, trip: t2, text: `${title}  ${nums}` });
-      for (const g of partial ? t2.gaps : []) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, "trip"));
     }
-    rows.sort((a, b) => a.start - b.start || (a.kind === "gap" ? 1 : 0) - (b.kind === "gap" ? 1 : 0));
+    rows.sort((a, b) => a.start - b.start);
     return rows;
   }
   function tripCard(trip, tzMin) {
@@ -974,7 +1222,8 @@
       speeds: sp.join(" - "),
       steps: isNum(trip.steps) && trip.steps > 0 ? t("days_steps", { n: fmtInt(trip.steps) }) : "",
       origin: user ? t("days_origin_chosen", { chosen: modeLabel(user), guess: modeLabel(trip.mode_guess) }) : t("days_origin_guessed", { guess: modeLabel(trip.mode_guess) }),
-      partial
+      partial,
+      merged: partsOf(trip) > 1 ? t("days_merged", { n: partsOf(trip) }) : ""
     };
   }
   function mergeHists(lists) {
@@ -1166,26 +1415,135 @@
     return `hopmap-trace-${dateTz(t2, offMin)}-${clockTz(t2, offMin).replace(":", "")}.gpx`;
   }
 
+  // src/calendar.mjs
+  var BUCKETS = [[15 * 60, 8], [60 * 60, 12], [3 * 3600, 16], [Infinity, 20]];
+  var MIN_DOT_S = 60;
+  function bucketOf(seconds) {
+    if (!(typeof seconds === "number" && Number.isFinite(seconds)) || seconds < MIN_DOT_S) return 0;
+    for (let i = 0; i < BUCKETS.length; i++) if (seconds < BUCKETS[i][0]) return i + 1;
+    return BUCKETS.length;
+  }
+  var dotSize = (bucket) => bucket >= 1 && bucket <= BUCKETS.length ? BUCKETS[bucket - 1][1] : 0;
+  var DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+  var MONTH_RE = /^(\d{4})-(\d{2})$/;
+  var two3 = (n) => String(n).padStart(2, "0");
+  var ymd = (ms) => {
+    const d = new Date(ms);
+    return d.getUTCFullYear() + "-" + two3(d.getUTCMonth() + 1) + "-" + two3(d.getUTCDate());
+  };
+  var msOf = (date) => {
+    const m = DATE_RE.exec(date);
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) : NaN;
+  };
+  var addDays = (date, n) => ymd(msOf(date) + n * 864e5);
+  var monthOfDate = (date) => date.slice(0, 7);
+  function addMonths(ym, n) {
+    const m = MONTH_RE.exec(ym);
+    const idx = +m[1] * 12 + (+m[2] - 1) + n;
+    return Math.floor(idx / 12) + "-" + two3(idx % 12 + 1);
+  }
+  var MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+  function monthTitle(ym) {
+    const m = MONTH_RE.exec(ym);
+    return m ? MONTH_NAMES[+m[2] - 1] + " " + m[1] : ym;
+  }
+  var WEEKDAYS2 = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  function monthRange(daysMap, today) {
+    const dates = [...daysMap.keys()].filter((d) => DATE_RE.test(d)).sort();
+    if (!dates.length) return null;
+    const last = today && DATE_RE.test(today) && today > dates[dates.length - 1] ? today : dates[dates.length - 1];
+    return { first: monthOfDate(dates[0]), last: monthOfDate(last) };
+  }
+  function defaultMonth(daysMap) {
+    const dates = [...daysMap.keys()].filter((d) => DATE_RE.test(d)).sort();
+    return dates.length ? monthOfDate(dates[dates.length - 1]) : null;
+  }
+  var dotText = (a) => a.title + " " + fmtSecs(a.s);
+  function cellFor(date, inMonth, daysMap, today, bounds) {
+    const day = daysMap.get(date);
+    const first = bounds ? bounds.first : null;
+    const last = bounds ? bounds.last : null;
+    const name = dayName(date, today);
+    const num2 = +date.slice(8, 10);
+    if (day) {
+      const dots = dayActivities(day).map((a) => ({ id: a.id, title: a.title, slot: a.slot, s: a.s, bucket: bucketOf(a.s), size: dotSize(bucketOf(a.s)), label: dotText(a) })).filter((d) => d.bucket > 0);
+      const label = name + (name === t("days_today") || name === t("days_yesterday") ? " (" + date + ")" : "") + ": " + (dots.length ? dots.map((d) => d.label).join(", ") : t("cal_no_trip"));
+      return { date, num: num2, inMonth, state: dots.length ? "recorded" : "empty", dots, label };
+    }
+    const outside = !!(first && last) && (date < first || date > last);
+    return { date, num: num2, inMonth, state: outside ? "outside" : "none", dots: [], label: name + ": " + t(outside ? "cal_outside" : "cal_not_recorded") };
+  }
+  function monthGrid(ym, daysMap, today) {
+    if (!MONTH_RE.test(ym)) return null;
+    const firstOfMonth = ym + "-01";
+    const dow = (new Date(msOf(firstOfMonth)).getUTCDay() + 6) % 7;
+    const dim = new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate();
+    const dates = [...daysMap.keys()].filter((d2) => DATE_RE.test(d2)).sort();
+    const bounds = dates.length ? { first: dates[0], last: today && today > dates[dates.length - 1] ? today : dates[dates.length - 1] } : null;
+    const weeks = [];
+    let d = addDays(firstOfMonth, -dow);
+    const total = Math.ceil((dow + dim) / 7) * 7;
+    for (let i = 0; i < total; i += 7) {
+      const week = [];
+      for (let k = 0; k < 7; k++) {
+        week.push(cellFor(d, monthOfDate(d) === ym, daysMap, today, bounds));
+        d = addDays(d, 1);
+      }
+      weeks.push(week);
+    }
+    return { ym, title: monthTitle(ym), weekdays: WEEKDAYS2, weeks };
+  }
+  function moveFocus(grid, fromDate, step) {
+    const cells = grid.weeks.flat();
+    const ok = new Set(cells.filter((c) => c.state === "recorded" || c.state === "empty").map((c) => c.date));
+    const all = new Set(cells.map((c) => c.date));
+    let d = addDays(fromDate, step);
+    while (all.has(d)) {
+      if (ok.has(d)) return d;
+      d = addDays(d, step);
+    }
+    return null;
+  }
+  function entryFocus(grid, selected) {
+    const cells = grid.weeks.flat().filter((c) => c.inMonth && (c.state === "recorded" || c.state === "empty"));
+    if (selected && cells.some((c) => c.date === selected)) return selected;
+    return cells.length ? cells[cells.length - 1].date : null;
+  }
+  function legend() {
+    return {
+      families: FAMILIES.map((f) => ({ id: f.id, title: f.title, slot: f.slot })),
+      sizes: BUCKETS.map(([, size], i) => ({ size, text: t("cal_size_" + (i + 1)) }))
+    };
+  }
+
   // src/days-view.mjs
   function h(tag, props = {}, ...kids) {
     const e = document.createElement(tag);
     for (const [k, v] of Object.entries(props)) {
       if (v == null || v === false) continue;
       if (k === "class") e.className = v;
-      else if (k === "onclick") e.onclick = v;
+      else if (k.startsWith("on") && typeof v === "function") e[k] = v;
       else e.setAttribute(k, v === true ? "" : String(v));
     }
     for (const c of kids.flat()) if (c != null && c !== false) e.append(c.nodeType ? c : document.createTextNode(String(c)));
     return e;
   }
-  function plainLine(text) {
-    return h("p", { class: "days-plain", role: "status" }, text);
+  function actChip(mode) {
+    return h("i", { class: "act-chip", style: "background:var(--act-" + familyOf(mode).id + ")", "aria-hidden": "true" });
+  }
+  function activityText(day) {
+    const acts = dayActivities(day);
+    if (!acts.length) return null;
+    return h("span", { class: "day-acts" }, acts.map((a) => h("span", { class: "day-act" }, h("i", { class: "act-chip", style: "background:var(--act-" + a.id + ")", "aria-hidden": "true" }), a.title + (a.s > 0 ? " " + fmtSecs(a.s) : ""))));
+  }
+  function plainLine(text2) {
+    return h("p", { class: "days-plain", role: "status" }, text2);
   }
   function rowButton(cls, kids, onclick, expanded) {
     return h("button", { class: "day-row " + cls, type: "button", onclick, "aria-expanded": expanded == null ? null : String(expanded) }, kids);
   }
   function createDaysView({ el, model, actions }) {
-    const state = { screen: "list", date: null, open: null, speeds: false };
+    const state = { screen: "list", date: null, open: null, speeds: false, view: "calendar", month: null, selected: null, refocus: null };
     const nextOffset = (day, daysMap) => {
       const d = new Date(Date.UTC(+day.date.slice(0, 4), +day.date.slice(5, 7) - 1, +day.date.slice(8, 10)) + 864e5).toISOString().slice(0, 10);
       const n = daysMap.get(d);
@@ -1211,9 +1569,21 @@
         wrap.append(h("p", { class: "hint" }, t("days_empty")));
         return wrap;
       }
+      const sw = h("div", { class: "stats-sel", role: "group", "aria-label": t("days_back") });
+      for (const [k, label] of [["list", t("cal_view_list")], ["calendar", t("cal_view_calendar")]]) {
+        sw.append(h("button", { class: "chip" + (state.view === k ? " on" : ""), type: "button", "aria-pressed": String(state.view === k), onclick: () => {
+          state.view = k;
+          render();
+        } }, label));
+      }
+      wrap.append(sw);
+      if (state.view === "calendar") {
+        wrap.append(renderCalendar(m));
+        return wrap;
+      }
       const list = h("div", { class: "day-list" });
       for (const r of rows) {
-        list.append(rowButton("", [h("b", {}, r.name), h("span", {}, r.text)], () => {
+        list.append(rowButton("", [h("b", {}, r.name), h("span", {}, r.text), activityText(r.day)], () => {
           state.screen = "day";
           state.date = r.date;
           state.open = null;
@@ -1223,6 +1593,107 @@
       }
       wrap.append(list);
       return wrap;
+    }
+    function openDay(date) {
+      state.screen = "day";
+      state.date = date;
+      state.open = null;
+      state.speeds = false;
+      render();
+    }
+    function renderCalendar(m) {
+      const range = monthRange(m.days, m.today);
+      const box = h("div", { class: "cal" });
+      if (!range) return box;
+      if (!state.month || state.month < range.first || state.month > range.last) state.month = defaultMonth(m.days) || range.last;
+      const grid = monthGrid(state.month, m.days, m.today);
+      const shift = (n) => {
+        state.month = addMonths(state.month, n);
+        state.selected = null;
+        render();
+      };
+      box.append(h(
+        "div",
+        { class: "days-nav cal-nav" },
+        h("button", { class: "mini", type: "button", disabled: state.month <= range.first ? "" : null, "aria-label": t("cal_prev_month"), onclick: () => shift(-1) }, "\u25C0"),
+        h("b", { class: "days-date", role: "status", "aria-live": "polite" }, grid.title),
+        h("button", { class: "mini", type: "button", disabled: state.month >= range.last ? "" : null, "aria-label": t("cal_next_month"), onclick: () => shift(1) }, "\u25B6")
+      ));
+      const focusDate = entryFocus(grid, state.selected);
+      const table = h("table", { class: "cal-grid", role: "grid", "aria-label": t("cal_grid", { month: grid.title }) });
+      table.append(h("thead", {}, h("tr", {}, grid.weekdays.map((w) => h("th", { scope: "col" }, w)))));
+      const body = h("tbody");
+      for (const week of grid.weeks) {
+        const tr = h("tr");
+        for (const c of week) {
+          const kids = [h("span", { class: "cal-num", "aria-hidden": "true" }, String(c.num))];
+          if (c.state === "recorded") {
+            for (const d of c.dots) {
+              kids.push(h("span", {
+                class: "cal-dot",
+                "aria-hidden": "true",
+                title: d.label,
+                style: `grid-column:${d.slot % 3 + 1};grid-row:${Math.floor(d.slot / 3) + 1};width:${d.size}px;height:${d.size}px;background:var(--act-${d.id})`
+              }));
+            }
+          } else if (c.state === "empty") kids.push(h("span", { class: "cal-ring", "aria-hidden": "true", title: t("cal_no_trip") }));
+          const cls = "cal-cell " + c.state + (c.inMonth ? "" : " other-month") + (state.selected === c.date ? " selected" : "");
+          let cellEl;
+          if (c.state === "recorded" || c.state === "empty") {
+            cellEl = h("button", {
+              class: cls,
+              type: "button",
+              "data-date": c.date,
+              "aria-label": c.label,
+              "aria-pressed": String(state.selected === c.date),
+              tabindex: c.date === focusDate ? "0" : "-1",
+              onclick: () => {
+                if (state.selected === c.date) openDay(c.date);
+                else {
+                  state.selected = c.date;
+                  state.refocus = c.date;
+                  render();
+                }
+              },
+              onkeydown: (ev) => {
+                const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[ev.key];
+                if (!step) return;
+                ev.preventDefault();
+                const to = moveFocus(grid, c.date, step);
+                const target = to && table.querySelector('[data-date="' + to + '"]');
+                if (target) {
+                  table.querySelectorAll('.cal-cell[tabindex="0"]').forEach((x) => x.setAttribute("tabindex", "-1"));
+                  target.setAttribute("tabindex", "0");
+                  target.focus();
+                }
+              }
+            }, kids);
+          } else cellEl = h("div", { class: cls, "aria-label": c.label }, kids);
+          tr.append(h("td", { role: "gridcell" }, cellEl));
+        }
+        body.append(tr);
+      }
+      table.append(body);
+      box.append(table);
+      const sel = state.selected && m.days.get(state.selected);
+      if (sel) {
+        const r = dayRows(/* @__PURE__ */ new Map([[state.selected, sel]]), m.today)[0];
+        const card = h("div", { class: "card cal-card", role: "region", "aria-label": r.name });
+        card.append(h("h3", {}, r.name + " (" + state.selected + ")"), h("p", {}, r.text));
+        const acts = dayActivities(sel);
+        if (acts.length) card.append(h("p", { class: "day-acts" }, acts.map((a) => h("span", { class: "day-act" }, h("i", { class: "act-chip", style: "background:var(--act-" + a.id + ")", "aria-hidden": "true" }), a.title + " " + fmtSecs(a.s)))));
+        card.append(h("div", { class: "days-actions" }, h("button", { class: "mini", type: "button", onclick: () => openDay(state.selected) }, t("cal_open_timeline"))), h("p", { class: "hint" }, t("cal_card_hint")));
+        box.append(card);
+      }
+      const lg = legend();
+      box.append(h(
+        "div",
+        { class: "cal-legend" },
+        h("p", { class: "day-acts" }, lg.families.map((f) => h("span", { class: "day-act" }, h("i", { class: "act-chip", style: "background:var(--act-" + f.id + ")", "aria-hidden": "true" }), f.title))),
+        h("p", { class: "day-acts" }, h("span", {}, t("cal_legend_size")), lg.sizes.map((s) => h("span", { class: "day-act" }, h("i", { class: "cal-size", style: `width:${s.size}px;height:${s.size}px`, "aria-hidden": "true" }), s.text))),
+        h("p", { class: "hint" }, t("cal_legend_ring"))
+      ));
+      return box;
     }
     function renderDay(m) {
       const day = m.days.get(state.date);
@@ -1264,15 +1735,14 @@
       for (const r of rows) {
         if (r.kind === "trip") {
           const open = state.open === r.key;
-          list.append(rowButton("trip", [h("b", {}, r.label), h("span", {}, r.when + " - " + r.detail)], () => {
+          list.append(rowButton("trip", [h("b", {}, actChip(effectiveMode(r.trip)), r.label), h("span", {}, r.when + " - " + r.detail)], () => {
             state.open = open ? null : r.key;
             state.speeds = false;
             render();
           }, open));
           if (open) list.append(renderTripCard(day, r.trip));
         } else {
-          const cls = r.kind === "gap" ? "gap" : "stay";
-          list.append(rowButton(cls, r.kind === "gap" ? [h("span", {}, r.text)] : [h("b", {}, r.label), h("span", {}, r.when)], () => actions.showRange(r.start, r.end)));
+          list.append(rowButton("stay", [h("b", {}, r.label), h("span", {}, r.when)], () => actions.showRange(r.start, r.end)));
         }
       }
       wrap.append(list);
@@ -1281,7 +1751,7 @@
     function renderTripCard(day, trip) {
       const c = tripCard(trip, day.tz_offset_min || 0);
       const card = h("div", { class: "card trip-card" });
-      card.append(h("h3", {}, c.title));
+      card.append(h("h3", {}, actChip(effectiveMode(trip)), c.title));
       card.append(h(
         "button",
         { class: "linklike", type: "button", "aria-expanded": String(state.speeds), onclick: () => {
@@ -1292,6 +1762,7 @@
       ));
       if (state.speeds && c.speeds) card.append(h("p", { class: "hint" }, c.speeds));
       card.append(h("p", { class: "hint" }, c.origin));
+      if (c.merged) card.append(h("p", { class: "hint" }, c.merged));
       if (c.partial) card.append(h("p", { class: "hint" }, t("days_gap_trip")));
       card.append(h(
         "div",
@@ -1313,6 +1784,11 @@
         return;
       }
       el.append(state.screen === "day" ? renderDay(m) : renderList(m));
+      if (state.refocus) {
+        const b = el.querySelector('[data-date="' + state.refocus + '"]');
+        state.refocus = null;
+        if (b) b.focus();
+      }
     }
     return { render };
   }
@@ -1350,10 +1826,10 @@
       const list = h("div", { class: "day-list" });
       for (const r of st.rows) {
         const open = state.open === r.key;
-        const bar = h("i", { class: "stats-bar", style: `width:${Math.max(2, Math.round(r.share * 100))}%` });
+        const bar = h("i", { class: "stats-bar", style: `width:${Math.max(2, Math.round(r.share * 100))}%;background:var(--act-${familyOf(r.key).id})` });
         list.append(rowButton(
           "stat",
-          [h("b", {}, r.label), h("span", {}, statsRowText(r, st.atLeast)), h("span", { class: "stats-bar-box", "aria-hidden": "true" }, bar)],
+          [h("b", {}, actChip(r.key), r.label), h("span", {}, statsRowText(r, st.atLeast)), h("span", { class: "stats-bar-box", "aria-hidden": "true" }, bar)],
           () => {
             state.open = open ? null : r.key;
             render();
@@ -1396,6 +1872,20 @@
   function featureTime(f) {
     const raw = f && f.properties && f.properties.timestamp;
     return typeof raw === "number" ? raw : Date.parse(raw || "");
+  }
+  function isDrawablePoint(f) {
+    const c = f && f.geometry && f.geometry.type === "Point" && f.geometry.coordinates;
+    if (!Array.isArray(c)) return false;
+    const lon = c[0], lat = c[1];
+    return typeof lon === "number" && typeof lat === "number" && Number.isFinite(lon) && Number.isFinite(lat) && lon >= -180 && lon <= 180 && lat >= -90 && lat <= 90;
+  }
+  function latestFeatureTime(features) {
+    let m = -Infinity;
+    for (const f of features || []) {
+      const t2 = featureTime(f);
+      if (t2 > m) m = t2;
+    }
+    return m;
   }
   function mergeFeatures(...lists) {
     const seen = /* @__PURE__ */ new Set();
@@ -1463,7 +1953,7 @@
     }
     return out;
   }
-  var BUCKETS = 6;
+  var BUCKETS2 = 6;
   function motionsOf(pts) {
     let prev = "unknown";
     return pts.map((p) => {
@@ -1471,6 +1961,22 @@
       if (m) prev = m;
       return prev;
     });
+  }
+  function visibleParts(use, inView, segInView) {
+    const vis = use.map(inView);
+    const seg = (k) => vis[k] || vis[k + 1] || segInView(use[k], use[k + 1]);
+    const parts = [];
+    let part = [];
+    for (let k = 0; k < use.length; k++) {
+      const touches = vis[k] || k > 0 && seg(k - 1) || k < use.length - 1 && seg(k);
+      if (touches) part.push(use[k]);
+      else if (part.length) {
+        parts.push(part);
+        part = [];
+      }
+    }
+    if (part.length) parts.push(part);
+    return { parts, vis };
   }
   function addHopTrace(L2, map2, layer, pts, o) {
     const n = pts.length;
@@ -1505,9 +2011,9 @@
     gaps.forEach((g) => {
       const a = pts[g.i - 1], b = pts[g.i];
       const ll = [[a.lat, a.lon], [b.lat, b.lon]];
-      const text = gapLabel(g, a, b);
+      const text2 = gapLabel(g, a, b);
       L2.polyline(ll, { color: "#6b7280", weight: 2, opacity: 0.6, dashArray: "10 8", interactive: false }).addTo(layer);
-      L2.polyline(ll, { color: "#6b7280", weight: 14, opacity: 0 }).bindTooltip(text, { sticky: true }).addTo(layer);
+      L2.polyline(ll, { color: "#6b7280", weight: 14, opacity: 0 }).bindTooltip(text2, { sticky: true }).addTo(layer);
     });
     stills.forEach((s) => {
       const label = stillLabel(s, o.fmtTime);
@@ -1520,7 +2026,7 @@
         weight: 3,
         dashArray: "2 7",
         lineCap: "round",
-        opacity: 0.3 + 0.7 * (b / (BUCKETS - 1)),
+        opacity: 0.3 + 0.7 * (b / (BUCKETS2 - 1)),
         interactive: false
       };
     }
@@ -1528,7 +2034,7 @@
       const buckets = /* @__PURE__ */ new Map();
       for (let k = 1; k < runPts.length; k++) {
         const i = idxOf.get(runPts[k]);
-        const age = Math.min(BUCKETS - 1, Math.floor((i - 1) / Math.max(1, n - 1) * BUCKETS));
+        const age = Math.min(BUCKETS2 - 1, Math.floor((i - 1) / Math.max(1, n - 1) * BUCKETS2));
         const key = (motions ? motions[i] : "") + "|" + age;
         if (!buckets.has(key)) buckets.set(key, []);
         const arc = hopArc([runPts[k - 1].lat, runPts[k - 1].lon], [runPts[k].lat, runPts[k].lon], samples);
@@ -1567,22 +2073,16 @@
       const detail = map2.getZoom() >= DETAIL_ZOOM;
       const view = map2.getBounds().pad(0.25);
       const inView = (p) => view.contains([p.lat, p.lon]);
+      const segInView = (a, b) => view.intersects([[a.lat, a.lon], [b.lat, b.lon]]);
       const shown = [];
       runs.forEach((r) => {
         let use = r;
         if (!detail) use = r._simp || (r._simp = simplifyIndices(r, SIMPLIFY_TOLERANCE_M).map((k) => r[k]));
-        const vis = use.map(inView);
-        const part = [];
-        for (let k = 0; k < use.length; k++) {
-          const touches = vis[k] || k > 0 && vis[k - 1] || k < use.length - 1 && vis[k + 1];
-          if (touches) part.push(use[k]);
-          else if (part.length) {
-            drawLines(part.slice(), detail ? 6 : 4);
-            part.length = 0;
-          }
-          if (vis[k] && !hidePad.has(use[k])) shown.push(use[k]);
-        }
-        if (part.length) drawLines(part, detail ? 6 : 4);
+        const { parts, vis } = visibleParts(use, inView, segInView);
+        parts.forEach((part) => drawLines(part, detail ? 6 : 4));
+        use.forEach((p, k) => {
+          if (vis[k] && !hidePad.has(p)) shown.push(p);
+        });
       });
       const step = shown.length > MAX_PADS_IN_VIEW ? shown.length / MAX_PADS_IN_VIEW : 1;
       for (let k = 0; k < shown.length; k += step) drawPad(shown[Math.floor(k)]);
@@ -1628,27 +2128,410 @@
   }
 
   // src/unpair.mjs
-  async function isCertainlyUnpaired({ storeListed, sealedListed, probe }) {
-    if (!storeListed || sealedListed) return false;
+  var UNPAIR_MARKER = "viewer-unpaired.sealed";
+  var UNPAIR_KIND = "hopmap-viewer-unpaired";
+  function isUnpairMarker(env) {
+    if (!env || typeof env !== "object" || env.kind !== UNPAIR_KIND) return false;
+    return env.v === void 0 || Number.isInteger(env.v) && env.v >= 1;
+  }
+  async function checkUnpairMarker({ fetchBytes: fetchBytes2, open }) {
+    let bytes;
     try {
-      return await probe() === 404;
+      bytes = await fetchBytes2();
     } catch (e) {
-      return false;
+      return "retry";
+    }
+    let env;
+    try {
+      env = await open(bytes);
+    } catch (e) {
+      return "leftover";
+    }
+    return isUnpairMarker(env) ? "unpaired" : "leftover";
+  }
+  function keysUnder(cache, dir) {
+    const keys = cache instanceof Map ? [...cache.keys()] : Object.keys(cache);
+    const prefix = dir + "/";
+    return keys.filter((k) => k === dir || k.startsWith(prefix));
+  }
+  function dropDeviceCaches(dir, ...caches) {
+    for (const c of caches) {
+      for (const k of keysUnder(c, dir)) {
+        if (c instanceof Map) c.delete(k);
+        else delete c[k];
+      }
     }
   }
-  function dropCacheForDevice(cache, dir) {
-    const prefix = String(dir).replace(/\/+$/, "") + "/";
-    let n = 0;
-    for (const k of Object.keys(cache)) if (k.startsWith(prefix)) {
-      delete cache[k];
-      n++;
+  function staleDeltaKeys(cache, dir, baseId, parseName) {
+    const prefix = dir + "/viewer-delta/";
+    return Object.keys(cache).filter((k) => {
+      if (!k.startsWith(prefix)) return false;
+      const id = parseName(k.slice(prefix.length));
+      return !id || baseId == null || id.baseId !== String(baseId);
+    });
+  }
+
+  // src/api-fetch.mjs
+  var API_TIMEOUT_MS = 6e4;
+  var NetworkError = class extends Error {
+    constructor(message, status) {
+      super(message);
+      this.name = "NetworkError";
+      if (status != null) this.status = status;
     }
-    return n;
+  };
+  function isNetworkError(e) {
+    return !!e && (e instanceof NetworkError || e.name === "NetworkError" || e instanceof TypeError && /fetch|network/i.test(e.message));
+  }
+  function makeApiFetch({ fetchImpl, token, timeoutMs = API_TIMEOUT_MS }) {
+    return async function apiFetch2(url, opts = {}) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), timeoutMs);
+      const outer = opts.signal;
+      if (outer) {
+        if (outer.aborted) ctl.abort();
+        else outer.addEventListener("abort", () => ctl.abort(), { once: true });
+      }
+      try {
+        return await fetchImpl(url, { ...opts, signal: ctl.signal, headers: { "X-HopMap-Client": "1", "X-HopMap-Token": token, ...opts.headers || {} } });
+      } catch (e) {
+        clearTimeout(timer);
+        if (outer && outer.aborted) throw e;
+        if (ctl.signal.aborted) throw new NetworkError(`HTTP request timed out after ${Math.round(timeoutMs / 1e3)} s (network)`);
+        throw new NetworkError(`network error: ${e && e.message ? e.message : e}`);
+      }
+    };
+  }
+  async function fetchBytes(apiFetch2, p) {
+    const r = await apiFetch2("/api/webdav/file?path=" + encodeURIComponent(p));
+    if (!r.ok) throw new NetworkError(p + " \u2192 HTTP " + r.status, r.status);
+    try {
+      return new Uint8Array(await r.arrayBuffer());
+    } catch (e) {
+      throw new NetworkError(p + " \u2192 download interrupted (network)");
+    }
+  }
+
+  // src/single-flight.mjs
+  function makeSerialRunner(fn) {
+    let current2 = null;
+    let again = false;
+    return function run({ ifIdle = false } = {}) {
+      if (current2) {
+        if (!ifIdle) again = true;
+        return current2;
+      }
+      current2 = (async () => {
+        try {
+          do {
+            again = false;
+            await fn();
+          } while (again);
+        } finally {
+          current2 = null;
+        }
+      })();
+      return current2;
+    };
+  }
+  function shareInFlight(map2, key, fn) {
+    const running = map2.get(key);
+    if (running) return running;
+    const p = Promise.resolve().then(fn).finally(() => {
+      if (map2.get(key) === p) map2.delete(key);
+    });
+    map2.set(key, p);
+    return p;
+  }
+
+  // src/device-name.mjs
+  var text = (x) => typeof x === "string" ? x.trim() : "";
+  function modelName(device) {
+    if (!device || typeof device !== "object") return "";
+    const man = text(device.manufacturer), mod = text(device.model);
+    return (man && mod && mod.toLowerCase().startsWith(man.toLowerCase()) ? mod : [man, mod].filter(Boolean).join(" ")).trim();
+  }
+  function nameFrom({ env, status } = {}) {
+    return modelName(env && env.device) || modelName(status && status.device) || text(status && status.deviceName) || "";
+  }
+  var idOf = (dir) => String(dir || "").split("/").filter(Boolean).pop() || String(dir || "");
+  function displayName(dir, sources, remembered) {
+    return nameFrom(sources) || text(remembered && remembered[dir]) || idOf(dir);
+  }
+  function remember(remembered, dir, sources) {
+    const n = nameFrom(sources);
+    if (!n || remembered && remembered[dir] === n) return remembered || {};
+    return { ...remembered || {}, [dir]: n };
+  }
+
+  // src/parking-flags.mjs
+  var SAME_PARKING_MS = 60 * 6e4;
+  var MAX_TRACE_GAP_MS = 15 * 6e4;
+  var isNum3 = (x) => typeof x === "number" && Number.isFinite(x);
+  function nearestIdx(pts, ms) {
+    let lo = 0, hi = pts.length - 1;
+    if (hi < 0) return -1;
+    while (lo < hi) {
+      const mid = lo + hi >> 1;
+      if (pts[mid].t < ms) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo > 0 && Math.abs(pts[lo - 1].t - ms) <= Math.abs(pts[lo].t - ms)) lo--;
+    return lo;
+  }
+  function parkingFlags({ record, days, pts, maxGapMs = MAX_TRACE_GAP_MS } = {}) {
+    const out = [];
+    if (record && isNum3(record.at) && isNum3(record.lat) && isNum3(record.lon)) out.push({ at: record.at, lat: record.lat, lon: record.lon, exact: true, manual: !!record.manual });
+    const seen = /* @__PURE__ */ new Set();
+    for (const d of days || []) {
+      const start = d && d.parking && d.parking.start;
+      if (!isNum3(start) || seen.has(start)) continue;
+      seen.add(start);
+      if (record && isNum3(record.at) && Math.abs(record.at - start) <= SAME_PARKING_MS) continue;
+      const i = nearestIdx(pts || [], start);
+      if (i < 0 || Math.abs(pts[i].t - start) > maxGapMs) continue;
+      out.push({ at: start, lat: pts[i].lat, lon: pts[i].lon, exact: false, manual: false });
+    }
+    return out.sort((a, b) => a.at - b.at);
+  }
+  function groupFlags(flags, thresholdM) {
+    const groups = [];
+    for (const f of [...flags || []].sort((a, b) => a.at - b.at)) {
+      const g = thresholdM > 0 ? groups.find((x) => distM(x, f) < thresholdM) : null;
+      if (g) {
+        g.items.push(f);
+        recentre(g);
+      } else groups.push({ lat: f.lat, lon: f.lon, items: [f] });
+    }
+    return groups;
+  }
+  function recentre(g) {
+    const exact = g.items.find((i) => i.exact);
+    const src = exact ? [exact] : g.items;
+    g.lat = src.reduce((s, i) => s + i.lat, 0) / src.length;
+    g.lon = src.reduce((s, i) => s + i.lon, 0) / src.length;
+  }
+  function groupPopupText(group, clock) {
+    const times = group.items.map((i) => clock(i.at));
+    return group.items.length === 1 ? t("parking_popup_nodist", { at: times[0] }) : t("parking_group_popup", { n: group.items.length, times: times.join(", ") });
+  }
+
+  // src/view-prefs.mjs
+  var VIEW_TRACE = "trace";
+  var VIEW_LIVE = "live";
+  var DEFAULT_PARKING_MERGE_M = 30;
+  var PARKING_MERGE_MIN_M = 0;
+  var PARKING_MERGE_MAX_M = 1e3;
+  function parsePrefs(text2) {
+    let o = null;
+    try {
+      o = JSON.parse(text2 || "null");
+    } catch (e) {
+      o = null;
+    }
+    const modes = {};
+    if (o && o.modes && typeof o.modes === "object") {
+      for (const [dir, m] of Object.entries(o.modes)) if (m === VIEW_LIVE || m === VIEW_TRACE) modes[dir] = m;
+    }
+    return { modes, parkingMergeM: clampMerge(o && o.parkingMergeM) };
+  }
+  function clampMerge(x) {
+    const n = typeof x === "string" && x.trim() !== "" ? Number(x) : x;
+    if (!Number.isFinite(n) || n < PARKING_MERGE_MIN_M) return DEFAULT_PARKING_MERGE_M;
+    return Math.min(PARKING_MERGE_MAX_M, Math.round(n));
+  }
+  var modeOf = (prefs, dir) => prefs && prefs.modes && prefs.modes[dir] === VIEW_LIVE ? VIEW_LIVE : VIEW_TRACE;
+  function withMode(prefs, dir, mode) {
+    const modes = { ...prefs && prefs.modes };
+    if (mode === VIEW_LIVE) modes[dir] = VIEW_LIVE;
+    else delete modes[dir];
+    return { ...prefs, modes };
+  }
+  var withParkingMerge = (prefs, m) => ({ ...prefs, parkingMergeM: clampMerge(m) });
+
+  // src/busy.mjs
+  function nextFrame(win = typeof window !== "undefined" ? window : null) {
+    if (win && typeof win.requestAnimationFrame === "function") {
+      return new Promise((res) => win.requestAnimationFrame(() => win.setTimeout(res, 0)));
+    }
+    return new Promise((res) => setTimeout(res, 0));
+  }
+  function createBusy({ render, onError, delayMs = 400, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+    const tasks = /* @__PURE__ */ new Map();
+    let seq = 0;
+    const lines = () => [...tasks.values()].filter((x) => x.shown).map((x) => x.label);
+    const refresh = () => {
+      if (render) render(lines());
+    };
+    function start(label, delay) {
+      const id = ++seq;
+      const task = { label, shown: false, timer: null };
+      tasks.set(id, task);
+      const reveal = () => {
+        task.timer = null;
+        if (tasks.get(id) === task) {
+          task.shown = true;
+          refresh();
+        }
+      };
+      if (delay <= 0) reveal();
+      else task.timer = setTimer(reveal, delay);
+      return {
+        progress(text2) {
+          if (tasks.get(id) === task && task.label !== text2) {
+            task.label = text2;
+            if (task.shown) refresh();
+          }
+        },
+        end() {
+          if (!tasks.has(id)) return;
+          if (task.timer != null) clearTimer(task.timer);
+          const was = task.shown;
+          tasks.delete(id);
+          if (was) refresh();
+        }
+      };
+    }
+    async function run(label, fn, opts = {}) {
+      const h2 = start(label, opts.delayMs ?? delayMs);
+      try {
+        return await fn(h2);
+      } catch (e) {
+        if (opts.errorText && onError) onError(typeof opts.errorText === "function" ? opts.errorText(e) : String(opts.errorText));
+        if (opts.swallow) return void 0;
+        throw e;
+      } finally {
+        h2.end();
+      }
+    }
+    return { run, start, active: () => tasks.size, visible: lines };
+  }
+
+  // src/moment.mjs
+  var STAY_MIN_MS = 10 * 60 * 1e3;
+  function findMoment(times, requested, gapMs = STAY_MIN_MS, flaggedGapBefore = () => false, stayUntil = (i) => times[i]) {
+    const n = times.length;
+    if (n === 0) return null;
+    let lo = 0, hi = n;
+    while (lo < hi) {
+      const mid = lo + hi >>> 1;
+      if (times[mid] < requested) lo = mid + 1;
+      else hi = mid;
+    }
+    const ge = lo;
+    if (ge < n && times[ge] === requested) {
+      let last = ge;
+      while (last + 1 < n && times[last + 1] === requested) last++;
+      return { index: last, before: ge > 0 ? ge - 1 : null, after: last + 1 < n ? last + 1 : null, offsetMs: 0, exact: true, inGap: false, inStay: false };
+    }
+    const before = ge > 0 ? ge - 1 : null;
+    const after = ge < n ? ge : null;
+    if (before === null) return { index: after, before: null, after, offsetMs: times[after] - requested, exact: false, inGap: false, inStay: false };
+    if (after === null) return { index: before, before, after: null, offsetMs: times[before] - requested, exact: false, inGap: false, inStay: false };
+    if (stayUntil(before) >= requested) return { index: before, before, after, offsetMs: times[before] - requested, exact: false, inGap: false, inStay: true };
+    const dB = requested - times[before], dA = times[after] - requested;
+    const closest = dB <= dA ? before : after;
+    const inGap = times[after] - times[before] > gapMs || !!flaggedGapBefore(after);
+    return { index: closest, before, after, offsetMs: times[closest] - requested, exact: false, inGap, inStay: false };
+  }
+  function momentIndex(pts) {
+    const out = { src: [], times: [], until: [], nums: [], movement: [], gapReason: [] };
+    (pts || []).forEach((p, i) => {
+      if (!p || !Number.isFinite(p.t) || p.t <= 0) return;
+      const props = p.f && p.f.properties || {};
+      const r = props.replaced_timestamp;
+      const ru = typeof r === "number" ? r : Date.parse(r || "");
+      out.src.push(i);
+      out.times.push(p.t);
+      out.until.push(Number.isFinite(ru) ? Math.max(p.t, ru) : p.t);
+      out.nums.push(p.num);
+      out.movement.push(typeof props.movement === "string" ? props.movement : "");
+      out.gapReason.push(typeof props.gap_reason === "string" ? props.gap_reason : "");
+    });
+    return out;
+  }
+  function findInIndex(idx, requested, gapMs = STAY_MIN_MS) {
+    return findMoment(idx.times, requested, gapMs, (i) => idx.gapReason[i] !== "", (i) => idx.until[i]);
+  }
+  var two4 = (n) => String(n).padStart(2, "0");
+  var localOffsetAt = (ms) => -new Date(ms).getTimezoneOffset();
+  function toInputValue(ms, offsetAt = localOffsetAt) {
+    const d = new Date(ms + offsetAt(ms) * 6e4);
+    return d.getUTCFullYear() + "-" + two4(d.getUTCMonth() + 1) + "-" + two4(d.getUTCDate()) + "T" + two4(d.getUTCHours()) + ":" + two4(d.getUTCMinutes());
+  }
+  var INPUT_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
+  function fromInputValue(text2, offsetAt = localOffsetAt) {
+    const m = INPUT_RE.exec(String(text2 || ""));
+    if (!m) return null;
+    const [y, mo, d, h2, mi, s] = [+m[1], +m[2], +m[3], +m[4], +m[5], +(m[6] || 0)];
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || h2 > 23 || mi > 59 || s > 59) return null;
+    const wall = Date.UTC(y, mo - 1, d, h2, mi, s);
+    if (new Date(wall).getUTCMonth() !== mo - 1) return null;
+    const before = offsetAt(wall - 864e5), after = offsetAt(wall + 864e5);
+    const cands = [.../* @__PURE__ */ new Set([before, after])].map((off) => wall - off * 6e4).filter((ms) => offsetAt(ms) === (wall - ms) / 6e4).sort((a, b) => a - b);
+    if (cands.length) return cands[0];
+    return wall - before * 6e4;
+  }
+  function momentBounds(firstMs, lastMs, offsetAt = localOffsetAt) {
+    const firstMin = Math.floor(firstMs / 6e4) * 6e4;
+    return {
+      firstMs,
+      lastMs,
+      minValue: toInputValue(firstMin, offsetAt),
+      maxValue: toInputValue(lastMs, offsetAt),
+      containsMinute: (ms) => ms >= firstMin && ms <= lastMs,
+      firstDate: toInputValue(firstMs, offsetAt).slice(0, 10),
+      lastDate: toInputValue(lastMs, offsetAt).slice(0, 10),
+      /** "HH:mm": the earliest time proposed on a date (the first point on the first day, else midnight). */
+      earliest: (date) => date === toInputValue(firstMs, offsetAt).slice(0, 10) ? toInputValue(firstMs, offsetAt).slice(11) : "00:00",
+      latest: (date) => date === toInputValue(lastMs, offsetAt).slice(0, 10) ? toInputValue(lastMs, offsetAt).slice(11) : "23:59"
+    };
+  }
+  function momentDuration(seconds) {
+    const s = Math.floor(seconds);
+    if (s < 60) return "under 1 min";
+    const min = Math.floor(s / 60);
+    if (min < 60) return min + " min";
+    const h2 = Math.floor(min / 60), r = min % 60;
+    return r === 0 ? h2 + " h" : h2 + " h " + r;
+  }
+  var REASONS = ["process_restarted", "alarm_late", "service_overdue", "timer_late", "location_off", "permission_missing", "recording_off", "no_fix", "no_gps_fix", "unknown"];
+  var ACTIVITY = { walking: "find_moment_act_walking", vehicle: "find_moment_act_vehicle", stopped: "find_moment_act_stopped" };
+  function outsideText(requestedMs, bounds, offsetAt = localOffsetAt) {
+    if (bounds.containsMinute(requestedMs)) return "";
+    const date = toInputValue(requestedMs, offsetAt).slice(0, 10);
+    if (date >= bounds.firstDate && date <= bounds.lastDate) return t("find_moment_outside", { from: bounds.earliest(date), to: bounds.latest(date) });
+    return t("find_moment_outside_period", { from: bounds.minValue.replace("T", " "), to: bounds.maxValue.replace("T", " ") });
+  }
+  function momentLines(r, idx, requestedMs, offsetAt = localOffsetAt) {
+    const clock = (ms) => toInputValue(ms, offsetAt).slice(11);
+    const dayOf = (ms) => toInputValue(ms, offsetAt).slice(0, 10);
+    const date = dayOf(requestedMs);
+    const lines = [];
+    if (!r.inStay) {
+      if (r.exact) lines.push(t("find_moment_exact"));
+      else if (r.offsetMs < 0) lines.push(t("find_moment_before", { time: momentDuration(-r.offsetMs / 1e3) }));
+      else lines.push(t("find_moment_after", { time: momentDuration(r.offsetMs / 1e3) }));
+    }
+    const act = ACTIVITY[idx.movement[r.index]];
+    if (act) lines.push(t("find_moment_activity", { activity: t(act) }));
+    if (r.inStay) lines.push(t("find_moment_still", { from: clock(idx.times[r.index]), to: clock(idx.until[r.index]) }));
+    let other = null;
+    if (r.inGap && r.before !== null && r.after !== null) {
+      lines.push(t("find_moment_gap", { from: clock(idx.times[r.before]), n1: idx.nums[r.before], to: clock(idx.times[r.after]), n2: idx.nums[r.after] }));
+      const code = idx.gapReason[r.after];
+      if (code && REASONS.includes(code)) lines.push(t("trace_gap_reason", { reason: t("trace_gap_reason_" + code) }));
+      other = r.index === r.before ? r.after : r.before;
+    }
+    const onDay = r.before !== null && dayOf(idx.times[r.before]) === date || r.after !== null && dayOf(idx.times[r.after]) === date;
+    if (!onDay && !r.inStay) lines.push(t("find_moment_no_day"));
+    return { lines, other, otherText: other === null ? "" : t("find_moment_other_side", { n: idx.nums[other], time: clock(idx.times[other]) }) };
   }
 
   // src/main.js
   setLocale(pickLocale(typeof navigator !== "undefined" ? navigator.languages : []));
   var $ = (id) => document.getElementById(id);
+  applyPalette(document.documentElement, "light");
   var map = L.map("map").setView([48.8566, 2.3522], 5);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
@@ -1691,7 +2574,11 @@
   var davConnected = false;
   var lastDavCreds = null;
   var dirOf = (p) => p.slice(0, p.lastIndexOf("/"));
-  async function refreshScan() {
+  var scanRunner = makeSerialRunner(() => refreshScanNow());
+  function refreshScan(opts) {
+    return scanRunner(opts);
+  }
+  async function refreshScanNow() {
     if (!davConnected) {
       scanData = { root: "(not connected)", tree: { name: "", path: ".", type: "dir", children: [] } };
       $("rootPath").textContent = scanData.root;
@@ -1704,10 +2591,13 @@
     }
     let j;
     try {
-      const r = await apiFetch("/api/webdav/scan?path=" + encodeURIComponent(DAV_ROOT));
-      j = await r.json().catch(() => ({}));
-      if (r.status === 404) j = { root: DAV_ROOT, tree: { name: DAV_ROOT, path: DAV_ROOT, type: "dir", children: [] } };
-      else if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+      j = await busy.run(t("busy_refresh"), async () => {
+        const r = await apiFetch("/api/webdav/scan?path=" + encodeURIComponent(DAV_ROOT));
+        const body = await r.json().catch(() => ({}));
+        if (r.status === 404) return { root: DAV_ROOT, tree: { name: DAV_ROOT, path: DAV_ROOT, type: "dir", children: [] } };
+        if (!r.ok) throw new Error(body.error || "HTTP " + r.status);
+        return body;
+      });
     } catch (e) {
       setStatus(`Cannot read your workspace (${e.message}). Retrying at the next refresh.`, "err");
       return;
@@ -1717,10 +2607,40 @@
     renderTree(scanData.tree);
     renderDeviceSelect();
     updatePairHint();
+    if (await forgetUnpairedPhones()) {
+      renderTree(scanData.tree);
+      renderDeviceSelect();
+      updatePairHint();
+      return;
+    }
     if (appMode !== "murena" || !paired) return;
     if (!activeStore) activeStore = paired.sealedPath ? dirOf(paired.sealedPath) : null;
     if (activeStore) await showStore(activeStore);
     await refreshOverlays();
+  }
+  var markerCache = {};
+  async function forgetUnpairedPhones() {
+    if (!scanData || !pairings.length) return false;
+    for (const pr of [...pairings]) {
+      const dir = dirOf(pr.sealedPath);
+      const node = findNode(scanData.tree, dir);
+      const marker = node && findFile(node, UNPAIR_MARKER);
+      if (!marker) continue;
+      const c = markerCache[marker.path];
+      let verdict = c && c.mtime === marker.mtime && c.passphrase === pr.passphrase ? c.verdict : null;
+      if (!verdict) {
+        verdict = await checkUnpairMarker({
+          fetchBytes: () => fetchFile(marker.path),
+          open: (bytes) => unsealKeystore(bytes, pr.passphrase)
+        });
+        if (verdict !== "retry") markerCache[marker.path] = { mtime: marker.mtime, passphrase: pr.passphrase, verdict };
+      }
+      if (verdict === "unpaired") {
+        await forgetPhone(dir, t("unpair.autoForgotten"), { refresh: false });
+        return true;
+      }
+    }
+    return false;
   }
   function makeActionable(el) {
     el.tabIndex = 0;
@@ -1748,6 +2668,12 @@
     if (node.type === "dir") {
       label.textContent = "\u{1F4C1} " + node.name;
       li.className = "dir";
+      if (node.unlisted) {
+        const meta = document.createElement("span");
+        meta.className = "meta";
+        meta.textContent = " (not listed: the viewer does not read it)";
+        label.appendChild(meta);
+      }
       if (isStore(node)) {
         label.title = "Click to show this device on the map";
         label.onclick = () => selectStore(node.path);
@@ -1771,9 +2697,47 @@
     return ul;
   }
   function deviceTitle(storePath) {
-    const d = sealedMeta && sealedMeta.device;
-    const model = d && [d.manufacturer, d.model].filter(Boolean).join(" ");
-    return model || (storePath.split("/").pop() || storePath);
+    return phoneName(storePath);
+  }
+  var viewPrefs = { modes: {}, parkingMergeM: 30 };
+  try {
+    viewPrefs = parsePrefs(localStorage.getItem("hopmap.viewPrefs"));
+  } catch (e) {
+  }
+  function savePrefs() {
+    try {
+      localStorage.setItem("hopmap.viewPrefs", JSON.stringify(viewPrefs));
+    } catch (e) {
+    }
+  }
+  var isLive = (dir) => appMode === "murena" && !!dir && modeOf(viewPrefs, dir) === VIEW_LIVE;
+  function updateLiveBtn() {
+    const b = $("liveBtn");
+    if (!b) return;
+    const on = isLive(activeStore);
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", String(on));
+    b.hidden = !(appMode === "murena" && !!activeStore);
+  }
+  var deviceNames = {};
+  try {
+    deviceNames = JSON.parse(localStorage.getItem("hopmap.deviceNames") || "{}") || {};
+  } catch (e) {
+    deviceNames = {};
+  }
+  function rememberName(dir, sources) {
+    const next = remember(deviceNames, dir, sources);
+    if (next === deviceNames) return;
+    deviceNames = next;
+    try {
+      localStorage.setItem("hopmap.deviceNames", JSON.stringify(deviceNames));
+    } catch (e) {
+    }
+    if (scanData) renderDeviceSelect();
+  }
+  function phoneName(dir) {
+    const env = dir === activeStore && sealedMeta ? sealedMeta : deviceInfo.get(dir)?.env;
+    return displayName(dir, { env, status: statusCache.get(dir)?.status }, deviceNames);
   }
   function setDevTitle(t2) {
     const el = $("devTitle");
@@ -1797,50 +2761,57 @@
     const sel = $("deviceSelect");
     if (!sel || !scanData) return;
     const stores = collectStores(scanData.tree);
-    sel.innerHTML = stores.map((s) => `<option value="${escHtml(s)}">${escHtml(s)}${pairingFor(s) ? "  \u2714 paired" : "  (not paired)"}</option>`).join("");
+    sel.innerHTML = stores.map((s) => {
+      const n = phoneName(s);
+      return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n === idOf(s) ? s : n)}${pairingFor(s) ? "  \u2714 paired" : "  (not paired)"}</option>`;
+    }).join("");
     if (activeStore && stores.includes(activeStore)) sel.value = activeStore;
   }
   function selectStore(p) {
     activeStore = p;
+    updateLiveBtn();
     hiddenDevices.delete(p);
     setDevTitle("\u{1F438} " + deviceTitle(p));
     const sel = $("deviceSelect");
     if (sel && [...sel.options].some((o) => o.value === p)) sel.value = p;
     showStore(p).then(refreshOverlays);
   }
-  async function fetchFile(p) {
-    const r = await apiFetch("/api/webdav/file?path=" + encodeURIComponent(p));
-    if (!r.ok) throw new Error(p + " \u2192 HTTP " + r.status);
-    return new Uint8Array(await r.arrayBuffer());
-  }
+  var fetchFile = (p) => fetchBytes(apiFetch, p);
   var deltaCache = {};
-  async function loadDeltas(files, baseId, passphrase) {
-    const todo = files.filter((f) => !deltaCache[f.path]);
+  async function loadDeltas(files, baseId, passphrase, onProgress) {
+    const todo = files.filter((f) => {
+      const c = deltaCache[f.path];
+      return !c || c.bad && c.mtime !== f.mtime;
+    });
     for (let i = 0; i < todo.length; i += 4) {
-      await Promise.all(todo.slice(i, i + 4).map(async (f) => {
+      if (onProgress && todo.length > 1) onProgress(i, todo.length);
+      await Promise.all(todo.slice(i, i + 4).map((f) => shareInFlight(deltaInFlight, f.path, async () => {
         try {
           const env = await unsealKeystore(await fetchFile(f.path), passphrase);
           const feats = deltaFeatures(env, baseId);
-          deltaCache[f.path] = feats ? { features: feats, exportedAt: env.exportedAt } : { bad: true };
+          deltaCache[f.path] = feats ? { features: feats, exportedAt: env.exportedAt } : { bad: true, mtime: f.mtime };
         } catch (e) {
-          if (!/HTTP|fetch|network/i.test(e.message)) deltaCache[f.path] = { bad: true };
+          if (!isNetworkError(e)) deltaCache[f.path] = { bad: true, mtime: f.mtime };
         }
-      }));
+      })));
     }
     return files.map((f) => deltaCache[f.path]).filter((d) => d && d.features);
   }
-  async function openSealed(file, passphrase, storeNode) {
+  var unsealInFlight = /* @__PURE__ */ new Map();
+  var deltaInFlight = /* @__PURE__ */ new Map();
+  async function openSealed(file, passphrase, storeNode, onProgress) {
     let entry = sealedCache[file.path];
     if (entry && entry.mtime === file.mtime && entry.passphrase === passphrase) {
       if (entry.error) throw entry.error;
     } else {
       try {
-        const env = await unsealKeystore(await fetchFile(file.path), passphrase);
+        const env = await shareInFlight(unsealInFlight, file.path + "|" + file.mtime + "|" + passphrase, async () => unsealKeystore(await fetchFile(file.path), passphrase));
         entry = { mtime: file.mtime, passphrase, env, baseSets: traceSets(env), sets: null, deltaSig: null, deltas: [] };
         entry.sets = entry.baseSets;
         sealedCache[file.path] = entry;
+        for (const k of staleDeltaKeys(deltaCache, dirOf(file.path), env.baseId, parseDeltaName)) delete deltaCache[k];
       } catch (e) {
-        if (!/HTTP/.test(e.message)) sealedCache[file.path] = { mtime: file.mtime, passphrase, error: e };
+        if (!isNetworkError(e)) sealedCache[file.path] = { mtime: file.mtime, passphrase, error: e };
         throw e;
       }
     }
@@ -1850,7 +2821,7 @@
       const sig = files.map((f) => f.path + "|" + f.mtime).join(",");
       if (sig !== entry.deltaSig) {
         try {
-          entry.deltas = await loadDeltas(files, baseId, passphrase);
+          entry.deltas = await loadDeltas(files, baseId, passphrase, onProgress);
           entry.deltaSig = sig;
           entry.sets = combineSets(entry.baseSets, entry.deltas.map((d) => d.features));
         } catch (e) {
@@ -1877,6 +2848,7 @@
   }
   async function showStore(storePath) {
     if (!scanData) return;
+    updateLiveBtn();
     const storeNode = findNode(scanData.tree, storePath);
     if (!storeNode) return;
     const file = findFile(storeNode, SEALED_NAME);
@@ -1898,29 +2870,16 @@
       return;
     }
     if (!file) {
-      const certain = await isCertainlyUnpaired({
-        storeListed: true,
-        sealedListed: false,
-        probe: async () => (await apiFetch("/api/webdav/file?path=" + encodeURIComponent(storePath + "/" + SEALED_NAME))).status
-      });
-      if (certain) {
-        await forgetPhone(storePath, t("unpair.autoForgotten"));
-        return;
-      }
-      setStatus(t("unpair.unconfirmed"), "err");
+      setStatus(t("unpair.missingCopy"), "err");
       return;
     }
     let entry;
-    setMapBusy(true);
     try {
       if (!statusCache.has(storePath)) await pollStatus(storePath);
-      entry = await openSealed(file, pr.passphrase, storeNode);
+      entry = await busy.run(t("busy_opening"), (task) => openSealed(file, pr.passphrase, storeNode, (done, total) => task.progress(t("busy_opening_n", { done, total }))));
     } catch (e) {
-      const netErr = /HTTP/.test(e.message);
-      setStatus(netErr ? `Cannot read the trace of ${storePath}: ${e.message}. Retrying at the next refresh.` : `The saved key no longer opens this phone's trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (\u{1F517}). Not retrying until the file changes.`, "err");
+      setStatus(isNetworkError(e) ? `Cannot read the trace of ${storePath}: ${e.message}. Retrying at the next refresh.` : e.name === "TruncatedSealError" ? `The copy of ${storePath} on the server is empty or incomplete. Read again when the phone replaces it.` : `The saved key no longer opens this phone's trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (\u{1F517}). Not retrying until the file changes.`, "err");
       return;
-    } finally {
-      setMapBusy(false);
     }
     if (activeStore !== storePath || appMode !== "murena") return;
     const changed = sealedSets !== entry.sets;
@@ -1928,7 +2887,8 @@
     sealedSets = entry.sets;
     lastNewsMs = newsTimeOf(entry, file);
     deviceInfo.set(storePath, { env: entry.env });
-    if (changed || !traceLayer) drawTraceSets(sealedSets);
+    rememberName(storePath, { env: entry.env });
+    if (changed || !traceLayer) await drawTraceSetsBusy(sealedSets);
     setDevTitle("\u{1F438} " + deviceTitle(storePath));
     setStatus(`Trace ${sealedSets.filtered.length} pt(s) / ${sealedSets.noRaw ? "raw stays on the phone" : "raw " + sealedSets.raw.length + " pt(s)"} \u2014 ${snapshotText(entry, file, !!statusOf(storePath), storeNode)}`, "ok");
     renderStatusBox();
@@ -1938,9 +2898,7 @@
   var deviceInfo = /* @__PURE__ */ new Map();
   var overlays = /* @__PURE__ */ new Map();
   function baseLabel(dir) {
-    const d = deviceInfo.get(dir)?.env?.device;
-    const model = d && [d.manufacturer, d.model].filter(Boolean).join(" ");
-    return model || dir.split("/").pop() || dir;
+    return phoneName(dir);
   }
   function deviceLabel(dir) {
     const b = baseLabel(dir);
@@ -1961,9 +2919,10 @@
     if (old && map.hasLayer(old.layer)) map.removeLayer(old.layer);
     const pts = toPtsLocal(applyRange(sets).filtered, rangeNumbers(sets.filtered));
     const layer = L.layerGroup();
+    if (notePayloadLook(dir, sets.filtered)) queueMicrotask(redrawLooks);
     if (pts.length) {
       const st = deviceStyle(dir);
-      addHopTrace2(layer, pts, null, st);
+      if (!isLive(dir)) addHopTrace2(layer, pts, null, st);
       const cur = currentPosition(pts, showAllPts);
       const last = cur.point;
       L.marker([last.lat, last.lon], { icon: frogIcon(st), keyboard: false }).bindPopup(currentMarkerHtml(cur, escHtml(deviceLabel(dir)))).addTo(layer);
@@ -1991,6 +2950,7 @@
         const entry = await openSealed(file, pr.passphrase, node);
         if (appMode !== "murena" || dir === activeStore) continue;
         deviceInfo.set(dir, { env: entry.env });
+        rememberName(dir, { env: entry.env });
         if (!overlays.has(dir) || overlays.get(dir).sets !== entry.sets) drawOverlay(dir, entry.sets);
       } catch (e) {
       }
@@ -2044,10 +3004,15 @@
     if (e.target.closest(".dev-eye")) setDeviceVisible(dir, hiddenDevices.has(dir));
     else if (e.target.closest(".dev-pick")) selectStore(dir);
   };
-  function setMapBusy(on) {
-    const el = $("mapBusy");
-    if (el) el.hidden = !on;
-  }
+  var busy = createBusy({
+    render: (lines) => {
+      const el = $("busyLine");
+      if (!el) return;
+      el.hidden = !lines.length;
+      el.textContent = lines.length ? lines[lines.length - 1] : "";
+    },
+    onError: (text2) => setStatus(text2, "err")
+  });
   $("fitBtn").onclick = () => {
     const b = L.latLngBounds([]);
     const add = (pts) => {
@@ -2083,12 +3048,47 @@
     { kind: "frog", name: "Frog", fill: "#3cb371", stroke: "#1d6b42", arc: "#2e8b57", pad: "#5fae7a" },
     { kind: "toad", name: "Toad", fill: "#d99a2b", stroke: "#8a5a07", arc: "#b9770e", pad: "#e3b95f" },
     { kind: "tadpole", name: "Tadpole", fill: "#4a90c2", stroke: "#1f5f8b", arc: "#2b6a96", pad: "#82b6da" },
-    { kind: "treefrog", name: "Tree frog", fill: "#b565d9", stroke: "#6d2f8c", arc: "#8e44ad", pad: "#cb96e2" }
+    { kind: "treefrog", name: "Tree frog", fill: "#b565d9", stroke: "#6d2f8c", arc: "#8e44ad", pad: "#cb96e2" },
+    // V-U2: the phone's eight looks (hopmap docs/STATUS-REPORT.md section 10): the same silhouettes again, each in another colour
+    { kind: "frog", name: "Red frog", fill: "#e06c5a", stroke: "#9a3426", arc: "#c4533f", pad: "#eba194" },
+    { kind: "toad", name: "Teal toad", fill: "#2fb5a5", stroke: "#16786d", arc: "#1f9486", pad: "#7fd3c8" },
+    { kind: "tadpole", name: "Pink tadpole", fill: "#e07aa8", stroke: "#9c3d6c", arc: "#c45a8b", pad: "#eda9c8" },
+    { kind: "treefrog", name: "Slate tree frog", fill: "#7b8fa3", stroke: "#3f5266", arc: "#5d7288", pad: "#a9b8c6" }
   ];
   var REPLAY_STYLE = { kind: "frog", fill: "#f2b705", stroke: "#a87b00" };
+  var payloadLook = /* @__PURE__ */ new Map();
   function deviceStyle(dir) {
-    const pr = pairings.find((x) => dirOf(x.sealedPath) === dir);
-    return DEVICE_STYLES[(pr && Number.isInteger(pr.style) ? pr.style : 0) % DEVICE_STYLES.length];
+    const entries = pairings.map((x) => {
+      const d = dirOf(x.sealedPath), p = payloadLook.get(d);
+      return { key: d, wish: p ? p.wish : null, joined: p ? p.joined : null, stored: Number.isInteger(x.style) ? x.style : void 0 };
+    });
+    const idx = resolveStyles(entries, DEVICE_STYLES.length).get(dir);
+    return DEVICE_STYLES[idx === void 0 ? 0 : idx];
+  }
+  function notePayloadLook(dir, features) {
+    let best = null, bestTs = -Infinity;
+    for (const f of features || []) {
+      const pr = f && f.properties;
+      if (!pr || wishOf(pr) === null && joinedOf(pr) === null) continue;
+      const ts = Date.parse(pr.timestamp);
+      const k = Number.isFinite(ts) ? ts : 0;
+      if (k >= bestTs) {
+        best = pr;
+        bestTs = k;
+      }
+    }
+    const next = best ? { wish: wishOf(best), joined: joinedOf(best) } : null;
+    const prev = payloadLook.get(dir) || null;
+    if ((prev && prev.wish) === (next && next.wish) && (prev && prev.joined) === (next && next.joined)) return false;
+    if (next) payloadLook.set(dir, next);
+    else payloadLook.delete(dir);
+    return true;
+  }
+  var mainDrawnStyle = null;
+  function redrawLooks() {
+    redrawOverlays();
+    renderDeviceList();
+    if (appMode === "murena" && activeStore && sealedSets && mainDrawnStyle && deviceStyle(activeStore) !== mainDrawnStyle) drawTraceSets(sealedSets);
   }
   function assignStyles(list) {
     const used = new Set(list.filter((x) => Number.isInteger(x.style)).map((x) => x.style % DEVICE_STYLES.length));
@@ -2141,7 +3141,7 @@
   function padLabel(p) {
     const props = p.f.properties || {};
     const c = pointClass(p);
-    return "#" + p.num + (p.ts ? " " + fmtTs(p.dts || p.ts) : "") + (props.accuracy_m ? ` \xB1${Math.round(props.accuracy_m)} m` : "") + (c.nonGps ? ` (${props.provider}, not GPS)` : "") + (c.coarse ? " (coarse)" : "");
+    return "#" + p.num + (p.ts ? " " + fmtTs(p.dts || p.ts) : "") + (props.accuracy_m ? ` \xB1${Math.round(props.accuracy_m)} m` : "") + (c.nonGps ? ` (${props.provider}, not GPS)` : "") + (c.coarse ? " (coarse)" : "") + (pointSourceText(p) ? " - " + pointSourceText(p) : "");
   }
   function addHopTrace2(layer, pts, onPadClick, style = DEVICE_STYLES[0], byMotion = false) {
     return addHopTrace(L, map, layer, drawnPoints(pts, showAllPts), {
@@ -2156,7 +3156,8 @@
     const p = cur.point;
     const acc = p.f.properties?.accuracy_m;
     const ni = cur.newerIgnored;
-    return `<b>${title}</b> #${p.num}<br>${seenHtml(p)}` + (acc ? `<br>accuracy \xB1${Math.round(acc)} m` : "") + (ni ? `<br><i>A newer, less precise fix (#${ni.num}, ${fmtTs(ni.dts || ni.ts)}${ni.f.properties?.accuracy_m ? `, \xB1${Math.round(ni.f.properties.accuracy_m)} m` : ""}) is not shown.</i>` : "");
+    const src = pointSourceText(p);
+    return `<b>${title}</b> #${p.num}<br>${seenHtml(p)}` + (acc ? `<br>accuracy \xB1${Math.round(acc)} m` : "") + (src ? `<br>source: ${escHtml(src)}` : "") + (ni ? `<br><i>A newer, less precise fix (#${ni.num}, ${fmtTs(ni.dts || ni.ts)}${ni.f.properties?.accuracy_m ? `, \xB1${Math.round(ni.f.properties.accuracy_m)} m` : ""}) is not shown.</i>` : "");
   }
   function updateEmptyState() {
     const el = $("emptyState");
@@ -2164,6 +3165,7 @@
   }
   function clearTrace() {
     lastSets = null;
+    momentReset();
     stopReplay();
     rejectedCauseMap.clear();
     activePhase = -1;
@@ -2199,6 +3201,94 @@
     }
     updateEmptyState();
   }
+  var momentIdx = null;
+  var momentPoints = [];
+  var momentLayer = null;
+  function momentPts() {
+    return viewMode === "raw" ? rawNavPts : drawnPoints(filteredPtsArr, showAllPts);
+  }
+  function momentClearMarks() {
+    if (momentLayer) {
+      map.removeLayer(momentLayer);
+      momentLayer = null;
+    }
+  }
+  function momentReset() {
+    momentIdx = null;
+    momentPoints = [];
+    momentClearMarks();
+    const input = $("momentInput"), btn = $("momentBtn"), info = $("momentInfo");
+    if (!input) return;
+    input.disabled = true;
+    btn.disabled = true;
+    input.min = "";
+    input.max = "";
+    info.textContent = "";
+  }
+  function updateMomentControl() {
+    const input = $("momentInput"), btn = $("momentBtn"), info = $("momentInfo");
+    if (!input) return;
+    momentPoints = momentPts();
+    momentIdx = momentIndex(momentPoints);
+    momentClearMarks();
+    if (!momentIdx.times.length) {
+      input.disabled = true;
+      btn.disabled = true;
+      input.min = "";
+      input.max = "";
+      info.textContent = t("find_moment_empty");
+      return;
+    }
+    const b = momentBounds(momentIdx.times[0], momentLastMs());
+    input.disabled = false;
+    btn.disabled = false;
+    input.min = b.minValue;
+    input.max = b.maxValue;
+    info.textContent = "";
+  }
+  function momentLastMs() {
+    let last = momentIdx.times[momentIdx.times.length - 1];
+    for (const u of momentIdx.until) if (u > last) last = u;
+    return last;
+  }
+  function findMomentNow() {
+    if (!momentIdx || !momentIdx.times.length) return;
+    const info = $("momentInfo");
+    const ms = fromInputValue($("momentInput").value);
+    if (ms == null) {
+      info.textContent = t("find_moment_bad_input");
+      return;
+    }
+    const b = momentBounds(momentIdx.times[0], momentLastMs());
+    const refused = outsideText(ms, b);
+    if (refused) {
+      momentClearMarks();
+      info.textContent = refused;
+      return;
+    }
+    const r = findInIndex(momentIdx, ms);
+    const p = momentPoints[momentIdx.src[r.index]];
+    const si = currentStepPts().indexOf(p);
+    momentClearMarks();
+    if (si >= 0) userStepTo(si);
+    const out = momentLines(r, momentIdx, ms);
+    momentLayer = L.layerGroup().addTo(map);
+    if (out.other !== null) {
+      const o = momentPoints[momentIdx.src[out.other]];
+      L.circleMarker([o.lat, o.lon], { radius: 7, color: "#51685a", weight: 3, fillColor: "#ffffff", fillOpacity: 0.9 }).bindTooltip(out.otherText, { permanent: true, direction: "top", offset: [0, -8] }).addTo(momentLayer);
+    }
+    const acc = p.f.properties?.accuracy_m;
+    const head = t("find_moment_popup", { n: "#" + p.num, at: fmtTs(p.dts || p.ts) }) + (acc ? ", " + t("find_moment_accuracy", { m: Math.round(acc) }) : "");
+    L.popup({ autoPan: false, closeOnClick: false }).setLatLng([p.lat, p.lon]).setContent("<b>" + escHtml(head) + "</b><br>" + out.lines.map(escHtml).join("<br>")).addTo(momentLayer);
+    info.textContent = out.lines.join("\n");
+  }
+  $("momentBtn").onclick = findMomentNow;
+  $("momentInput").onkeydown = (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      findMomentNow();
+    }
+  };
   var replay = null;
   function stopReplay() {
     if (replay?.raf) cancelAnimationFrame(replay.raf);
@@ -2208,6 +3298,8 @@
     replay = null;
     const pb = $("playBtn");
     if (pb) pb.textContent = "\u25B6";
+    const bar = $("replayBar");
+    if (bar) bar.hidden = true;
   }
   function startReplay(pts) {
     stopReplay();
@@ -2283,10 +3375,8 @@
     const i = Math.min(pts.length - 1, Math.floor(replay.pos));
     $("replayTime").textContent = pts[i].ts ? fmtTs(pts[i].dts || pts[i].ts) : "";
   }
-  var API_TOKEN = window.hopmapApiToken || (document.querySelector('meta[name="hopmap-token"]') || {}).content || "";
-  function apiFetch(url, opts = {}) {
-    return fetch(url, { ...opts, headers: { "X-HopMap-Client": "1", "X-HopMap-Token": API_TOKEN, ...opts.headers || {} } });
-  }
+  var API_TOKEN = window.hopmapApiToken || (/(?:^#|&)k=([0-9a-f]{16,})/.exec(location.hash || "") || [])[1] || "";
+  var apiFetch = makeApiFetch({ fetchImpl: (u, o) => fetch(u, o), token: API_TOKEN });
   function fmtTs(ts) {
     const d = new Date(ts);
     if (isNaN(d)) return "invalid time";
@@ -2300,7 +3390,7 @@
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
   function toPtsLocal(features, numOf) {
-    const pts = sortByTime((features || []).filter((f) => f.geometry && f.geometry.type === "Point" && Array.isArray(f.geometry.coordinates)).map((f) => {
+    const pts = sortByTime((features || []).filter(isDrawablePoint).map((f) => {
       const raw = f.properties?.timestamp;
       const t2 = typeof raw === "number" ? raw : Date.parse(raw || "") || 0;
       const ts = typeof raw === "number" ? new Date(raw).toISOString() : String(raw || "");
@@ -2466,7 +3556,8 @@ ${rBlocks.join(",\n")}
     const isTs = (k, v) => /timestamp|time|date/i.test(k) && typeof v === "string" && !isNaN(Date.parse(v));
     const rows = Object.entries(props).map(([k, v]) => `<tr><td>${escHtml(k)}</td><td>${isTs(k, v) ? escHtml(fmtTs(v)) : escHtml(typeof v === "object" ? JSON.stringify(v) : String(v))}</td></tr>`);
     if (!rows.length) rows.push('<tr><td colspan="2" class="hint">(no properties)</td></tr>');
-    if (p.num) rows.unshift(`<tr><td>number</td><td>#${p.num} (by time, 1-based)</td></tr>`);
+    if (pointSourceText(p)) rows.unshift(`<tr><td>source</td><td>${escHtml(pointSourceText(p))}</td></tr>`);
+    if (p.num) rows.unshift(`<tr><td>number</td><td>#${p.num} (${props.row === p.num ? "row stored by the phone" : "by time, 1-based"})</td></tr>`);
     const pts = currentStepPts();
     let phaseLine = "";
     const mv = props.movement;
@@ -2547,6 +3638,7 @@ ${rBlocks.join(",\n")}
     clearPhase();
     syncModeLayers();
     updateGjLabels();
+    updateMomentControl();
     const pts = currentStepPts();
     if (pts.length) stepTo(pts.length - 1);
   }
@@ -2667,7 +3759,7 @@ ${rBlocks.join(",\n")}
   };
   function lastTraceTime() {
     const f = lastSets && lastSets.filtered;
-    const t2 = f && f.length ? Math.max(...f.map(ptTime).filter(Number.isFinite)) : NaN;
+    const t2 = f && f.length ? latestFeatureTime(f) : NaN;
     return Number.isFinite(t2) ? t2 : null;
   }
   function setRange(from, to) {
@@ -2692,7 +3784,7 @@ ${rBlocks.join(",\n")}
   };
   $("rangeTo").onchange = () => {
     const v = $("rangeTo").value;
-    setRange(rangeFrom, v ? new Date(v).getTime() : null);
+    setRange(rangeFrom, v ? new Date(v).getTime() + 59999 : null);
   };
   $("range1h").onclick = () => {
     const t2 = lastTraceTime();
@@ -2703,6 +3795,18 @@ ${rBlocks.join(",\n")}
     if (t2 != null) setRange(t2 - 864e5, null);
   };
   $("rangeAll").onclick = () => setRange(null, null);
+  var BIG_TRACE_POINTS = 5e3;
+  async function drawTraceSetsBusy(allSets) {
+    const n = (allSets.filtered || []).length + (allSets.raw || []).length;
+    if (n < BIG_TRACE_POINTS) {
+      drawTraceSets(allSets);
+      return;
+    }
+    await busy.run(t("busy_drawing", { n }), async () => {
+      await nextFrame();
+      drawTraceSets(allSets);
+    }, { delayMs: 0, errorText: (e) => t("err_drawing", { error: e.message }), swallow: true });
+  }
   function drawTraceSets(allSets) {
     const sets = applyRange(allSets);
     const ri = $("rangeInfo");
@@ -2713,6 +3817,7 @@ ${rBlocks.join(",\n")}
     }
     clearTrace();
     lastSets = allSets;
+    queueMicrotask(syncParking);
     noRawOnPhone = !!allSets.noRaw;
     updateRawButton();
     showFolders();
@@ -2723,6 +3828,7 @@ ${rBlocks.join(",\n")}
     buildRawNav();
     if (noRawOnPhone && viewMode !== "filtered") setViewMode("filtered");
     stepPts = currentStepPts();
+    updateMomentControl();
     renderGeojsonBrowsable(filteredPtsArr, rawPtsArr);
     analyzePhases();
     const filteredPts = filteredPtsArr;
@@ -2745,8 +3851,11 @@ ${rBlocks.join(",\n")}
     const filteredLayer = L.layerGroup();
     if (filteredPts.length) {
       const latlngs = filteredPts.map((p) => [p.lat, p.lon]);
+      if (appMode === "murena" && activeStore && notePayloadLook(activeStore, sealedSets ? sealedSets.filtered : [])) queueMicrotask(redrawLooks);
       const st = appMode === "murena" && activeStore ? deviceStyle(activeStore) : DEVICE_STYLES[0];
-      addHopTrace2(filteredLayer, filteredPts, (p) => userStepTo(filteredPtsArr.indexOf(p)), st, colorByMotion);
+      mainDrawnStyle = st;
+      const live = isLive(activeStore);
+      if (!live) addHopTrace2(filteredLayer, filteredPts, (p) => userStepTo(filteredPtsArr.indexOf(p)), st, colorByMotion);
       const cur = currentPosition(filteredPts, showAllPts);
       const last = cur.point;
       const acc = last.f.properties?.accuracy_m;
@@ -2754,7 +3863,7 @@ ${rBlocks.join(",\n")}
       marker.bindPopup(currentMarkerHtml(cur, "Current position"));
       currentFrog = marker;
       if (acc) L.circle([last.lat, last.lon], { radius: acc, color: st.arc, opacity: 0.35, fillOpacity: 0.06 }).addTo(filteredLayer);
-      if (followPosition) {
+      if (followPosition || live) {
         const zoom = Math.max(map.getZoom(), 14);
         map.setView([last.lat, last.lon], zoom);
       } else {
@@ -2780,9 +3889,11 @@ ${rBlocks.join(",\n")}
     return null;
   }
   async function importGeojsonText(name, j) {
-    const features = j && j.type === "FeatureCollection" && Array.isArray(j.features) ? j.features : j && j.type === "Feature" ? [j] : [];
+    const all = j && j.type === "FeatureCollection" && Array.isArray(j.features) ? j.features : j && j.type === "Feature" ? [j] : [];
+    const features = all.filter(isDrawablePoint);
+    const dropped = all.length - features.length;
     drawFeatures(features);
-    setStatus(`${features.length} point(s) imported from ${name}`, features.length ? "ok" : "err");
+    setStatus(`${features.length} point(s) imported from ${name}` + (dropped ? ` (${dropped} skipped: not a point with valid coordinates)` : ""), features.length ? "ok" : "err");
   }
   function isAppBackup(j) {
     return !!(j && (j.app?.name === "HopMap" || j.app?.name === "FindMe") && j.exportedAt);
@@ -2811,23 +3922,25 @@ ${rBlocks.join(",\n")}
     const filtered = j.traceFiltered || [];
     const raw = j.traceRaw || [];
     if (filtered.length || raw.length) {
-      drawTraceSets({ filtered, raw });
+      await drawTraceSetsBusy({ filtered, raw });
       setStatus(`Backup imported: ${name} \u2014 trace displayed (${filtered.length} filtered / ${raw.length} raw pts), ${events.length} events`, "ok");
     } else {
       setStatus(`Backup imported: ${name} (${j.app.version}, ${events.length} events) \u2014 no trace in this export`, "ok");
     }
   }
   async function importBackup(file) {
-    const text = await file.text();
-    let j;
-    try {
-      j = JSON.parse(text);
-    } catch (e) {
-      setStatus("Backup import failed: not valid JSON (" + e.message + ")", "err");
-      return;
-    }
-    if (isAppBackup(j)) await importBackupText(file.name, j);
-    else await importGeojsonText(file.name, j);
+    await busy.run(t("busy_import"), async () => {
+      const text2 = await file.text();
+      let j;
+      try {
+        j = JSON.parse(text2);
+      } catch (e) {
+        setStatus("Backup import failed: not valid JSON (" + e.message + ")", "err");
+        return;
+      }
+      if (isAppBackup(j)) await importBackupText(file.name, j);
+      else await importGeojsonText(file.name, j);
+    }, { errorText: (e) => t("err_import", { error: e.message }), swallow: true });
   }
   async function renderImportHistory() {
     const host = $("importHistory"), sec = $("historySection");
@@ -2847,16 +3960,18 @@ ${rBlocks.join(",\n")}
     });
   }
   async function importElectronFile(r) {
-    let j;
-    try {
-      j = JSON.parse(r.text);
-    } catch (e) {
-      setStatus("Import failed: not valid JSON (" + e.message + ")", "err");
-      return;
-    }
-    if (isAppBackup(j)) await importBackupText(r.name, j);
-    else await importGeojsonText(r.name, j);
-    renderImportHistory();
+    await busy.run(t("busy_import"), async () => {
+      let j;
+      try {
+        j = JSON.parse(r.text);
+      } catch (e) {
+        setStatus("Import failed: not valid JSON (" + e.message + ")", "err");
+        return;
+      }
+      if (isAppBackup(j)) await importBackupText(r.name, j);
+      else await importGeojsonText(r.name, j);
+      renderImportHistory();
+    }, { errorText: (e) => t("err_import", { error: e.message }), swallow: true });
   }
   if (window.electronStore) {
     $("backupFile").addEventListener("click", async (e) => {
@@ -2871,7 +3986,7 @@ ${rBlocks.join(",\n")}
   function startLive() {
     if (liveTimer) return;
     refreshScan();
-    liveTimer = setInterval(refreshScan, 3e4);
+    liveTimer = setInterval(() => refreshScan({ ifIdle: true }), 3e4);
   }
   function stopLive() {
     if (liveTimer) {
@@ -2889,6 +4004,7 @@ ${rBlocks.join(",\n")}
       clearTrace();
       clearOverlays();
       appMode = mode;
+      updateLiveBtn();
       syncParking();
       daysView?.render();
       statsView?.render();
@@ -2948,7 +4064,7 @@ ${rBlocks.join(",\n")}
     vehicle: { icon: "\u{1F697}", label: "vehicle", cls: "cat-vehicle" },
     walking: { icon: "\u{1F6B6}", label: "walking", cls: "cat-walking" },
     stopped: { icon: "\u{1F6D1}", label: "stopped", cls: "cat-stopped" },
-    unknown: { icon: "\u2753", label: "unknown (no movement property)", cls: "" }
+    unknown: { icon: "\u2753", label: "unknown (no movement property, or no usable GPS position)", cls: "" }
   };
   var lastPhases = [];
   var phaseLayer = null;
@@ -2963,6 +4079,7 @@ ${rBlocks.join(",\n")}
   function motionVerdict(p, prev, th) {
     const mv = p.f.properties?.movement;
     if (!mv) return { v: "unknown", why: "no movement property" };
+    if (!["stopped", "walking", "vehicle"].includes(mv)) return { v: "unknown", why: "movement unknown (no usable position)" };
     const acc = p.f.properties?.accuracy_m ?? null;
     const prevAcc = prev ? prev.f.properties?.accuracy_m ?? null : null;
     const s = typeof p.f.properties?.steps === "number" ? p.f.properties.steps : null;
@@ -3506,7 +4623,17 @@ ${rBlocks.join(",\n")}
     if (sealedSets && appMode === "murena") drawTraceSets(sealedSets);
   };
   $("modeFiltered").onclick = () => setViewMode("filtered");
-  $("modeRaw").onclick = () => setViewMode("raw");
+  $("modeRaw").onclick = () => {
+    if (isLive(activeStore) && rawNavPts.length) {
+      viewPrefs = withMode(viewPrefs, activeStore, VIEW_TRACE);
+      savePrefs();
+      updateLiveBtn();
+      followPosition = false;
+      if (lastSets) drawTraceSets(lastSets);
+      redrawOverlays();
+    }
+    setViewMode("raw");
+  };
   $("deviceSelect").onchange = (e) => {
     if (e.target.value) selectStore(e.target.value);
   };
@@ -3546,6 +4673,7 @@ ${rBlocks.join(",\n")}
     }
   }
   function friendlyDavError(status, err) {
+    if (status === 403) return "The local viewer refused the request: open the viewer with the link printed by 'npm start' (it holds the key of this launch), or use the desktop app.";
     if (status === 401) return "Murena refused the e-mail / app password (wrong, or the app password was revoked). Create a new app password in Murena \u2192 Settings \u2192 Security.";
     if (status === 502) return "Murena could not be reached (" + (err || "network error") + "). Check your connection and retry.";
     return err || "HTTP " + status;
@@ -3646,9 +4774,9 @@ ${rBlocks.join(",\n")}
     });
     (prefill.login ? $("davPassword") : $("davEmail")).focus();
   }
-  function setModalBusy(busy) {
+  function setModalBusy(busy2) {
     document.querySelectorAll("#pairModal .modal-actions button").forEach((b) => {
-      if (b.id !== "pairModalCancel") b.disabled = busy;
+      if (b.id !== "pairModalCancel") b.disabled = busy2;
     });
   }
   function renderCheckStep() {
@@ -3671,6 +4799,7 @@ ${rBlocks.join(",\n")}
     pairing.timer = setInterval(pollPairing, PAIR_POLL_MS);
   }
   function stopPairing() {
+    pairStartSeq++;
     const pr = pairing;
     if (!pr) return;
     pairing = null;
@@ -3790,10 +4919,10 @@ ${rBlocks.join(",\n")}
     }
     noteServerClock(pr, r);
     if (pairing !== pr || !r.ok) return;
-    const text = await r.text();
+    const text2 = await r.text();
     let resp;
     try {
-      resp = JSON.parse(text);
+      resp = JSON.parse(text2);
     } catch (e) {
       throw new Error(t("pair.err.unreadable"));
     }
@@ -3829,13 +4958,13 @@ ${rBlocks.join(",\n")}
       if (pr.tried.get(f.path) === f.mtime) continue;
       pr.tried.set(f.path, f.mtime);
       try {
-        await openSealed(f, pr.passphrase);
+        await busy.run(t("busy_opening"), () => openSealed(f, pr.passphrase));
       } catch (e) {
-        if (/HTTP/.test(e.message)) pr.tried.delete(f.path);
+        if (isNetworkError(e)) pr.tried.delete(f.path);
         continue;
       }
       if (pairing !== pr) return;
-      await completePairing(pr, f);
+      await busy.run(t("busy_pairing"), () => completePairing(pr, f));
       return;
     }
   }
@@ -3902,6 +5031,7 @@ ${rBlocks.join(",\n")}
   $("pairModalClose").onclick = () => closePairModal(false);
   $("davDisconnectBtn").onclick = async () => {
     stopPairing();
+    if (watch.lease.active) await watchStopNow("stopped");
     await apiFetch("/api/webdav/logout").catch(() => {
     });
     davConnected = false;
@@ -3922,6 +5052,24 @@ ${rBlocks.join(",\n")}
     $("showAllPtsToggle").setAttribute("aria-pressed", String(showAllPts));
     redrawInPlace();
   };
+  $("liveBtn").onclick = () => {
+    if (!activeStore || appMode !== "murena") return;
+    viewPrefs = withMode(viewPrefs, activeStore, isLive(activeStore) ? VIEW_TRACE : VIEW_LIVE);
+    savePrefs();
+    updateLiveBtn();
+    syncParking();
+    if (isLive(activeStore) && viewMode !== "filtered") setViewMode("filtered");
+    followPosition = false;
+    if (lastSets) drawTraceSets(lastSets);
+    redrawOverlays();
+  };
+  $("parkMergeM").onchange = () => {
+    viewPrefs = withParkingMerge(viewPrefs, $("parkMergeM").value);
+    $("parkMergeM").value = viewPrefs.parkingMergeM;
+    savePrefs();
+    syncParking();
+  };
+  $("parkMergeM").value = viewPrefs.parkingMergeM;
   $("motionColorToggle").onclick = () => {
     colorByMotion = !colorByMotion;
     $("motionColorToggle").classList.toggle("on", colorByMotion);
@@ -3935,6 +5083,7 @@ ${rBlocks.join(",\n")}
     followPosition = false;
     if (lastSets) drawTraceSets(lastSets);
     else if (filteredPtsArr.length && appMode === "import") drawFeatures(filteredPtsArr.map((q) => q.f));
+    redrawOverlays();
     followPosition = keepFollow;
     map.setView(c, z, { animate: false });
   }
@@ -3976,14 +5125,17 @@ ${rBlocks.join(",\n")}
     updateForgetBtn();
     if (!connected) await refreshScan();
   }
-  async function forgetPhone(dir, doneMessage) {
+  async function forgetPhone(dir, doneMessage, opts) {
+    await busy.run(t("busy_forget"), () => forgetPhoneNow(dir, doneMessage, opts), { errorText: (e) => t("err_forget", { error: e.message }), swallow: true });
+  }
+  async function forgetPhoneNow(dir, doneMessage, { refresh = true } = {}) {
+    if (watch.dir === dir && watch.lease.active) await watchStopNow("stopped");
     pairings = pairings.filter((x) => dirOf(x.sealedPath) !== dir);
     removeOverlay(dir);
     hiddenDevices.delete(dir);
     deviceInfo.delete(dir);
     if (paired && dirOf(paired.sealedPath) === dir) paired = pairings[pairings.length - 1] || null;
-    for (const k of Object.keys(sealedCache)) if (dirOf(k) === dir) delete sealedCache[k];
-    dropCacheForDevice(deltaCache, dir);
+    dropDeviceCaches(dir, sealedCache, deltaCache, daysCache, parkingCache, statusCache, markerCache);
     if (window.electronSecret) {
       if (pairings.length) await savePairings();
       else await window.electronSecret.clear().catch(() => {
@@ -3996,7 +5148,7 @@ ${rBlocks.join(",\n")}
     activeStore = paired ? dirOf(paired.sealedPath) : null;
     updatePairHint();
     updateForgetBtn();
-    await refreshScan();
+    if (refresh) await refreshScan();
     setStatus(doneMessage, "ok");
   }
   $("forgetDeviceBtn").onclick = () => {
@@ -4004,6 +5156,7 @@ ${rBlocks.join(",\n")}
   };
   $("forgetSecretBtn").onclick = async () => {
     stopPairing();
+    if (watch.lease.active) await watchStopNow("stopped");
     if (window.electronSecret) await window.electronSecret.clear().catch(() => {
     });
     if (window.electronWebdav) await window.electronWebdav.clear().catch(() => {
@@ -4021,7 +5174,9 @@ ${rBlocks.join(",\n")}
     sealedMeta = null;
     activeStore = null;
     clearDays();
-    for (const k of Object.keys(sealedCache)) delete sealedCache[k];
+    for (const c of [sealedCache, deltaCache, daysCache, parkingCache, markerCache]) for (const k of Object.keys(c)) delete c[k];
+    statusCache.clear();
+    removeWatchMarker();
     if (appMode === "murena") clearTrace();
     $("davDisconnectBtn").hidden = true;
     updateForgetBtn();
@@ -4036,15 +5191,39 @@ ${rBlocks.join(",\n")}
   var watchMarker = null;
   var lastNewsMs = 0;
   var currentFrog = null;
-  function applyCurrentDim(notCurrent) {
+  function statusSentenceOf(ev) {
+    if (!ev) return "";
+    const params = { ...ev.params };
+    if (params.laststate) params.laststate = t(params.laststate);
+    return t(ev.key, params);
+  }
+  function applyCurrentDim(ev) {
     const m = currentFrog;
     if (!m) return;
+    const notCurrent = !!(ev && ev.notCurrent);
+    const sentence = statusSentenceOf(ev);
     const el = m.getElement && m.getElement();
-    if (el) el.classList.toggle("not-current", !!notCurrent);
+    if (el) {
+      el.classList.toggle("not-current", notCurrent);
+      let badge = el.querySelector(".frog-badge");
+      if (ev && ev.badge) {
+        const text2 = t("status_warning", { text: sentence });
+        if (!badge) {
+          badge = document.createElement("span");
+          badge.className = "frog-badge";
+          badge.setAttribute("role", "img");
+          badge.textContent = "!";
+          el.appendChild(badge);
+        }
+        badge.setAttribute("aria-label", text2);
+        badge.title = text2;
+      } else if (badge) badge.remove();
+    }
     const pop = m.getPopup && m.getPopup();
     if (pop) {
       if (m._origPopup === void 0) m._origPopup = pop.getContent();
-      pop.setContent(notCurrent && typeof m._origPopup === "string" ? m._origPopup.replace("Current position", escHtml(t("status_not_current"))) : m._origPopup);
+      const base = notCurrent && typeof m._origPopup === "string" ? m._origPopup.replace("Current position", escHtml(t("status_not_current"))) : m._origPopup;
+      pop.setContent(typeof base === "string" && sentence ? `${base}<p class="popup-status ${escHtml(ev.tone)}">${escHtml(sentence)}</p>` : base);
     }
   }
   function newsTimeOf(entry, file) {
@@ -4092,7 +5271,10 @@ ${rBlocks.join(",\n")}
       if (!r.ok) return;
       const obj = await openWatchFile(new Uint8Array(await r.arrayBuffer()), KIND_STATUS, pr.passphrase, deviceIdOf(dir));
       c.etag = r.headers.get("ETag") || null;
-      if (obj) c.status = pickStatus(c.status, obj);
+      if (obj) {
+        c.status = pickStatus(c.status, obj);
+        rememberName(dir, { status: c.status });
+      }
     } catch (e) {
     }
   }
@@ -4103,9 +5285,11 @@ ${rBlocks.join(",\n")}
       watchMarker = null;
     }
   }
+  var lastPtMemo = { sets: null, t: 0 };
   function updateWatchMarker(dir, status) {
     const fix = dir === activeStore ? watchFix(status) : null;
-    const lastPt = sealedSets && sealedSets.filtered.length ? Math.max(...sealedSets.filtered.map((f) => Date.parse(f.properties && f.properties.timestamp)).filter(Number.isFinite)) : 0;
+    if (lastPtMemo.sets !== sealedSets) lastPtMemo = { sets: sealedSets, t: sealedSets && sealedSets.filtered.length ? latestFeatureTime(sealedSets.filtered) : 0 };
+    const lastPt = lastPtMemo.t;
     if (!fix || fix.t <= lastPt || appMode !== "murena" || mainHidden()) {
       removeWatchMarker();
       return;
@@ -4154,12 +5338,10 @@ ${rBlocks.join(",\n")}
       return;
     }
     const status = statusOf(dir);
-    const ev = evaluateStatus(status, { nowMs: Date.now(), lastNewsMs });
-    const params = ev ? { ...ev.params } : {};
-    if (params.laststate) params.laststate = t(params.laststate);
-    $("statusSentence").textContent = ev ? t(ev.key, params) : "";
-    box.className = "phone-status" + (ev && ev.tone === "warn" ? " warn" : ev && ev.tone === "overdue" ? " overdue" : "");
-    applyCurrentDim(!!(ev && ev.notCurrent));
+    const seenP = filteredPtsArr.length ? currentPosition(filteredPtsArr, showAllPts).point : null;
+    const lastSeenMs = seenP ? Date.parse(seenP.dts || seenP.ts) || seenP.t || 0 : 0;
+    const ev = evaluateStatus(status, { nowMs: Date.now(), lastNewsMs, lastSeenMs });
+    applyCurrentDim(ev);
     const mine = watch.dir === dir;
     const answer = mine ? answerFor(watch.lease, status) : null;
     const view = mine ? leaseView(watch.lease, Date.now(), answer) : { name: "idle" };
@@ -4271,6 +5453,7 @@ ${rBlocks.join(",\n")}
     const r = best || any;
     return r ? { lat: r.lat, lon: r.lon } : null;
   }
+  var daysInFlight = /* @__PURE__ */ new Map();
   async function loadDays(storePath, storeNode, passphrase) {
     if (daysState.dir !== storePath) {
       daysState.reads.clear();
@@ -4278,29 +5461,27 @@ ${rBlocks.join(",\n")}
       daysState.parking = null;
       daysState.dir = storePath;
     }
-    try {
+    await shareInFlight(daysInFlight, storePath, () => busy.run(t("busy_days"), (task) => loadDaysFiles(storePath, storeNode, passphrase, task), { errorText: (e) => t("err_days", { error: e.message }), swallow: true }));
+    if (activeStore === storePath) {
+      syncParking();
+      daysView?.render();
+      statsView?.render();
+    }
+  }
+  async function loadDaysFiles(storePath, storeNode, passphrase, task) {
+    {
       daysState.phonePos = latestPosition(sealedSets && sealedSets.filtered);
       const files = dayFilesFor(storeNode);
-      const live = new Set(files.map((f) => f.path));
-      for (const k of [...daysState.reads.keys()]) if (!live.has(k)) {
-        daysState.reads.delete(k);
-        delete daysCache[k];
-      }
-      for (const f of files) {
-        const c = daysCache[f.path];
-        if (c && c.mtime === f.mtime && c.passphrase === passphrase) continue;
-        try {
-          const read = readMonth(await unsealKeystore(await fetchFile(f.path), passphrase));
-          daysCache[f.path] = { mtime: f.mtime, passphrase, read };
-          if (read) daysState.reads.set(f.path, keepNewer(daysState.reads.get(f.path), read));
-          else daysState.reads.delete(f.path);
-        } catch (e) {
-          if (!/HTTP|fetch|network/i.test(e.message)) {
-            daysCache[f.path] = { mtime: f.mtime, passphrase, read: null };
-            daysState.reads.delete(f.path);
-          }
-        }
-      }
+      let fileNo = 0;
+      await syncMonthReads({
+        files,
+        reads: daysState.reads,
+        cache: daysCache,
+        passphrase,
+        load: async (f) => readMonth(await unsealKeystore(await fetchFile(f.path), passphrase)),
+        isFinal: (e) => !isNetworkError(e),
+        onLoad: () => task.progress(t("busy_days_n", { done: ++fileNo, total: files.length }))
+      });
       daysState.noFiles = files.length === 0;
       daysState.map = mergeDays([...daysState.reads.values()]);
       const pf = parkingFileFor(storeNode);
@@ -4314,31 +5495,34 @@ ${rBlocks.join(",\n")}
             parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec };
             daysState.parking = rec;
           } catch (e) {
-            if (!/HTTP|fetch|network/i.test(e.message)) {
+            if (!isNetworkError(e)) {
               parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec: null };
               daysState.parking = null;
             }
           }
         }
       }
-    } catch (e) {
-    }
-    if (activeStore === storePath) {
-      syncParking();
-      daysView?.render();
-      statsView?.render();
     }
   }
   function syncParking() {
-    const rec = appMode === "murena" && activeStore && daysState.dir === activeStore ? daysState.parking : null;
     if (parkingMarker) {
       map.removeLayer(parkingMarker);
       parkingMarker = null;
     }
-    if (!rec) return;
-    const icon = L.divIcon({ className: "parking-icon", html: '<span aria-hidden="true">P</span>', iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] });
-    parkingMarker = L.marker([rec.lat, rec.lon], { icon, keyboard: false, alt: "Parking" }).addTo(map);
-    parkingMarker.bindPopup(() => parkingPopup(rec, daysState.phonePos, (ms) => fmtClock(ms)));
+    const here = appMode === "murena" && activeStore && daysState.dir === activeStore;
+    const rec = here ? daysState.parking : null;
+    if (!here || mainHidden()) return;
+    const live = isLive(activeStore);
+    const flags = parkingFlags({ record: rec, days: live ? [] : daysState.map.values(), pts: live ? [] : filteredPtsArr });
+    if (!flags.length) return;
+    parkingMarker = L.layerGroup().addTo(map);
+    for (const g of groupFlags(flags, viewPrefs.parkingMergeM)) {
+      const n = g.items.length;
+      const icon = L.divIcon({ className: "parking-icon", html: '<span aria-hidden="true">P' + (n > 1 ? "<sup>" + n + "</sup>" : "") + "</span>", iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] });
+      const m = L.marker([g.lat, g.lon], { icon, keyboard: false, alt: "Parking" }).addTo(parkingMarker);
+      const only = n === 1 && g.items[0].exact ? rec : null;
+      m.bindPopup(() => escHtml(only ? parkingPopup(only, daysState.phonePos, (ms) => fmtClock(ms)) : groupPopupText(g, (ms) => fmtClock(ms))));
+    }
   }
   function daysModel() {
     const ok = appMode === "murena" && activeStore && daysState.dir === activeStore;
@@ -4355,9 +5539,9 @@ ${rBlocks.join(",\n")}
     const feats = lastSets ? lastSets.filtered : filteredPtsArr.map((p) => p.f);
     return drawnPoints(toPtsLocal(feats), showAllPts);
   }
-  function downloadText(name, text) {
+  function downloadText(name, text2) {
     const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([text], { type: "application/gpx+xml" }));
+    a.href = URL.createObjectURL(new Blob([text2], { type: "application/gpx+xml" }));
     a.download = name;
     a.click();
     URL.revokeObjectURL(a.href);
@@ -4372,19 +5556,35 @@ ${rBlocks.join(",\n")}
     const parts = tracks.reduce((n, t2) => n + t2.segments.length, 0);
     setStatus(t("gpx_done", { name, tracks: tracks.length }) + (parts > tracks.length ? t("gpx_parts", { parts }) : "") + t("gpx_local"), "ok");
   }
+  var BIG_GPX_POINTS = 2e4;
+  function exportBusy(fn) {
+    const n = lastSets ? lastSets.filtered.length : filteredPtsArr.length;
+    return busy.run(
+      t("busy_gpx"),
+      async () => {
+        if (n >= BIG_GPX_POINTS) await nextFrame();
+        fn();
+      },
+      { delayMs: n >= BIG_GPX_POINTS ? 0 : 400, errorText: (e) => t("err_gpx", { error: e.message }), swallow: true }
+    );
+  }
   function exportDay(day) {
-    exportDone(dayFileName(day), dayTracks(day, exportPoints()), t("gpx_none_day"));
+    return exportBusy(() => exportDone(dayFileName(day), dayTracks(day, exportPoints()), t("gpx_none_day")));
   }
   function exportTrip(day, trip) {
-    const tr = tripTrack(trip, exportPoints(), day.tz_offset_min || 0);
-    exportDone(tripFileName(trip, day.tz_offset_min || 0), tr ? [tr] : [], t("gpx_none_trip"));
+    return exportBusy(() => {
+      const tr = tripTrack(trip, exportPoints(), day.tz_offset_min || 0);
+      exportDone(tripFileName(trip, day.tz_offset_min || 0), tr ? [tr] : [], t("gpx_none_trip"));
+    });
   }
   function exportRange() {
-    const pts = exportPoints();
-    const inside = pointsBetween(pts, rangeFrom, rangeTo);
-    const off = inside.length ? localOffsetMin(inside[0].t) : 0;
-    const tr = rangeTrack(pts, rangeFrom, rangeTo, off);
-    exportDone(tr ? rangeFileName(off, inside[0].t) : "hopmap-trace.gpx", tr ? [tr] : [], t("gpx_none_range"));
+    return exportBusy(() => {
+      const pts = exportPoints();
+      const inside = pointsBetween(pts, rangeFrom, rangeTo);
+      const off = inside.length ? localOffsetMin(inside[0].t) : 0;
+      const tr = rangeTrack(pts, rangeFrom, rangeTo, off);
+      exportDone(tr ? rangeFileName(off, inside[0].t) : "hopmap-trace.gpx", tr ? [tr] : [], t("gpx_none_range"));
+    });
   }
   function showRangeOnMap(from, to) {
     showView("map");

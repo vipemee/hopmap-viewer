@@ -2,16 +2,76 @@
 
 Per-release novelties, by category. Newest first.
 
-## Unreleased (branch feat/viewer-cr-x)
+## Unreleased
 
 ### Fixes
 
-- A phone whose last message was "shutting down" or "battery low" but that kept recording is no longer shown as shut down (CR-X4): when the status carries a fix (`lastFixAt`) newer than the start of the last-gasp reason, the viewer treats that message as stale and shows the normal sentence (still / moving / no news since). Works around a phone bug fixed in newer builds
-- Forgetting a phone, or the automatic forget when the phone unpaired, now also drops that phone's cached delta files (CR-X2), so nothing of it stays in memory if the same folder is paired again later
+- A phone whose last message was "shutting down" or "battery low" but that kept recording is no longer shown as shut down (CR-X4, branch feat/viewer-cr-x): when the status carries a fix (`lastFixAt`) newer than the start of the last-gasp reason, the viewer treats that message as stale and shows the normal sentence (still / moving / no news since)
+- When a phone's copy has no `baseId` while a `viewer-delta/` folder holds delta files, the status line says "N delta file(s) ignored: this copy has no baseId, so it is updated daily only" instead of silently showing an older trace (CR-X1 diagnostic line)
+- Security (CR-S1): the local proxy now reaches only the `HopMap/` folder of the Murena account (reads under `HopMap/`; writes only the position request `watch.req` and the deletion of a pairing response), with traversal and encoded paths refused. The web version (`npm start`) no longer writes its access key into the page: it prints a link `http://127.0.0.1:8787/#k=...` to open, so another user of the same computer cannot use your Murena session. The desktop app is unchanged for the user. `test/http.test.js` starts its own servers and runs with the unit tests
+- Days and Stats no longer go empty after switching to another phone and back (CR-B1): months still in memory are listed again instead of being skipped until a month file changed on the server
+- A Murena answer cut in the middle no longer freezes the viewer (CR-B2): the local server ends such a request with an error at once, and every call of the page to the local server gives up after 60 s. The pairing QR step can now say "expired" and the status box recovers instead of staying stuck
+- Unpair and "Delete all my trace" are no longer confused (CR-X1, owner decision 3A, phone contract UPLOAD-LAYOUT 5.1): the viewer forgets a phone only when the phone left an unpair marker (viewer-unpaired.sealed) that opens with this desktop's key; a marker from an earlier pairing is ignored. A missing viewer copy no longer removes the key (it says the copy is missing and keeps the last trace); an empty copy (the phone deleted its trace but stays paired) shows an empty trace. Phones up to 0.1.0-beta36 unpair without a marker: use Advanced > Forget this phone
+- Forget this phone and Forget saved account now remove every decrypted piece of that phone from memory (CR-B4): deltas, day summaries, parking and the last status answer, not only the main copy; nothing is reused after a new pairing
+- Disconnect and Forget saved account end an open position request before logging out (CR-B5): the phone no longer keeps its frequent updates for up to 10 minutes
+- "Show non-GPS / coarse points" now applies to every phone on the map at once, not only the selected one (CR-B7)
+- The replay bar no longer stays on screen with a dead Play button after leaving a GeoJSON import (CR-B8)
+- The To field of the date range keeps the whole chosen minute: To = 14:30 now includes a point at 14:30:20 (CR-B10)
+- Cancel while the pairing QR code is being prepared no longer leaves a hidden poller running behind the closed window (CR-B11)
+- Very large traces (above about 100,000 points) no longer break the 1 h / 24 h range buttons and the fresh-position marker, and the 5 s status check no longer re-reads every point time (CR-B13)
+- Network trouble is no longer mistaken for a broken file (CR-B6): a failed download (also "Failed to fetch" after the web server restarted) is retried at the next refresh instead of being reported as "the saved key no longer opens this phone's trace" until the file changes; an empty or incomplete copy on the server gets its own message; a damaged delta file is read again when the phone replaces it
+- No more duplicate work when opening a big trace (CR-B3): the 30 s refresh no longer starts a second download and key derivation of the same files while the first one is still running (the first open after a new base takes about 30 s)
+- One malformed point no longer breaks a whole GeoJSON import (CR-B9): points without two valid coordinates are skipped and the status line says how many
+- Long hops no longer vanish when zoomed in on a big trace (CR-B12): a hop that crosses the screen with both ends outside (a train, a long interval) is drawn
 
 ### Improvements
 
-- When a phone's copy has no `baseId` while a `viewer-delta/` folder holds delta files, the status line now says "N delta file(s) ignored: this copy has no baseId, so it is updated daily only" instead of silently showing an older trace (CR-X1)
+- Lighter refresh (CR-I1): every 30 s the viewer now lists only the folders it reads (the phone folders, `viewer-delta/` and `days/`) instead of the whole `HopMap/` tree; the phone history `hist/` (up to 30 day folders of 288 files), `pos/` and `pairing/` are shown in the folder tree as "not listed". About 30 fewer requests and several MB less XML per refresh with the phone history layout 2
+- The Windows launcher `hopmap-viewer.bat` only starts the desktop app (owner decision C, 2026-12-18): it no longer falls back to the web version on `http://127.0.0.1:8787/`, which cannot connect without the link printed by `npm start` since CR-S1; when the desktop app is missing or does not start it says so. The web version stays for developers (`npm start`, then the printed `#k=` link)
+
+### New features
+
+## 0.1.0-beta6 (works with phone app 0.1.0-beta35)
+
+### Fixes
+
+- The committed `public/bundle.js` is rebuilt from the sources (CI checks it), and the Linux e2e job builds it first. The end-to-end test prints the state of the status popup when it times out
+- A phone connected through the Murena workspace is shown by its name, not its folder id (V-I1). The phone picker listed the raw folder path, and a phone not opened yet took the title of the previous one. Now the name comes from the trace envelope, else from the status file, else from the name remembered on this computer for that folder (a phone model, no location data), and the id only when nothing is known
+
+### Improvements
+
+- The status sentence no longer contradicts itself (V-I4; phone contract STATUS-REPORT.md sections 2 and 11): with a phone that sends its last position check (`lastCheckTs`, `lastCheckSrc` gps / coarse / none; the snake_case spelling is read too) the popup says "Here, still since 19:53 (last seen 20:09, last check 20:26, GPS)."; a coarse check says "approximate, not GPS" and is never called GPS. "Last seen" is the last accepted fix of the trace. A phone without these fields says "status sent 20:26" (the time the status was written, no longer called "checked"). The "Here" / "Probably here" rules, the warning badge and the popup-only display are unchanged
+- Trips split at long data holes (phone D-SPLIT, 2026-12-15): the Days list, calendar, timeline and statistics already handle the new shape (more and shorter trips, a gap-only trip for the hole that is never drawn); a test covers it, no change of display
+
+### New features
+
+- Trace or live view (V-I2): a pin button on the map switches the selected phone between its whole trace and only its last position (the frog with its accuracy circle, the map stays on it). The choice is remembered for each phone on this computer, and every phone in the Phones list follows its own choice. Backup imports always show the trace
+- Parking flags in the trace view (V-I3): besides the latest parking, a flag is drawn for the parking of each earlier day of the shown trace (the phone sends only the time of those, so the flag sits on the trace point of that time). Flags closer than 30 m to each other become one flag with a count, whose popup lists the times ("Parked here 3 times: 08:42, 12:10, 18:05"). The distance is a setting in the right panel (0 = never group). The live view shows only the latest parking
+- A point's popup shows where its position came from and the same number as the phone (V-I5; phone contracts PS1 `src` and EX1 `row`): "source: own fresh fix / own continuous GNSS fix / borrowed from another app", and the number is the row the phone stored (the one in the export) when the point carries it, else the rank by time as before. Old data shows no source line and keeps its numbers
+
+## 0.1.0-beta5 (works with phone app 0.1.0-beta34)
+
+### Improvements
+
+- Phone status only on touch (V-ST1, owner decisions 2026-12-14): the permanent status line in the right panel is gone. The sentence now appears only in the popup of the phone's marker on the map, and a small amber "!" badge on the marker (with a text for screen readers and a tooltip, "Warning: ...") shows without touching when the phone reported a problem (no network, no GPS signal, uploads failing, location off, permission missing, recording off, battery saver, last message before silence) or when its status is late. A normal status shows nothing. New wording: "Here, still since 02:10 (checked 09:40, GPS)." while the check is on time (the source, GPS, network or fused, comes from the phone and is left out when unknown), "Probably here, still since 02:10; last check 09:40." when the check is late, "Here, still since 02:10 (night mode, checked 09:40)." at night. The marker is still dimmed when the position is not necessarily current. The "Request position now" button and its lines are unchanged.
+- Phone look chosen by its owner (V-U2): the viewer knows the phone's eight looks (frog, toad, tadpole, tree frog, red frog, teal toad, pink tadpole, slate tree frog; shape and colour both differ) and reads the optional `hopmap_style` and `hopmap_joined` of a position. A phone that asks for a look gets it unless a phone that joined earlier already has it; the others keep their own look, or take the first free one. Without these properties nothing changes.
+
+## 0.1.0-beta4 (works with phone app 0.1.0-beta33) (V-MV, works with phone app after MV4)
+
+### Improvements
+
+- No GPS signal (V-MV): when the phone says it only gets coarse positions, the status line reads "No GPS signal since 14:20: the phone only gets coarse positions, so the movement is unknown. Positions are kept when it finds the signal again." in the warning tone, and the position on the map is shown as "not necessarily current". A gap in the trace caused by this says "there was no GPS signal" (trace view and Find a moment). A movement state "unknown" from the phone is shown as no usable position, never as walking, still or moving; unknown values from a newer phone are tolerated.
+
+## 0.1.0-beta3 (works with phone app 0.1.0-beta32)
+
+### Improvements
+
+- Owner decisions of 2026-12-13 (V-OD): the Days tab now opens on the calendar (the list is one click away on the List / Calendar switch). The day timeline no longer draws "Not recorded" rows: a silent period is simply not drawn (the reason is still told in the trace view, in Find a moment and in the status sentence; the data keeps its gap flags, and a day or trip with a gap still says "at least"). The phone's own battery percentage in the "battery low" last message is kept (this viewer is solo and never shows a group member's battery)
+- Waiting indicators (V-D7): any action that lasts more than about 0.4 s shows one plain line at the top of the window saying what is happening, with no animation, and removes it when done: "Opening the phone copy... (the first time this can take about 30 seconds)" (with "n of m updates read" when the phone sent several), "Loading the day summaries...", "Building the GPX file...", "Drawing the trace (N points)...", "Reading your workspace...", "Forgetting this phone...", "Reading the file...", and while pairing completes. A quick action never flashes the line. A failure leaves a plain error line in the status box instead. Big traces (5 000 points or more) and big GPX files (20 000 points or more) show their line before the page gets busy
+- Find a moment (V-U3): in the right panel, a standard date and time control limited to the displayed period and a Find button. The map goes to the recorded point closest in time (the filtered trace, or the raw one when Raw is on) and opens a popup with its number, date and time, accuracy, what the phone was doing, and how far it is from what you asked ("The closest point is 3 min after what you asked"). If the moment falls in a silence (longer than 10 minutes, or marked by the phone with a reason) it shows both neighbours, says "Nothing was recorded between 08:10 (point 2) and 12:00 (point 3)" with the reason when the phone gave one; inside a still period it says "The phone stayed here from 09:00 to 11:00, so nothing is missing". A moment outside the period is refused with the allowed times, an empty period disables the control. Same words and rules as the phone; daylight saving days are handled (a time that does not exist moves ahead, a repeated time is the first)
+- Calendar in the Days tab (V-U1): a List / Calendar switch; the calendar shows a month with one coloured dot per activity per recorded day, in a fixed place per activity (walk, run, bike on the top row, car, public transport, other below) and a size that steps with the time spent (under 15 min, up to 1 h, up to 3 h, more). A hollow ring is a recorded day without a trip; a day without a mark has nothing recorded; days before the first summary or after today are greyed. Each day has a text for screen readers and a tooltip ("Mon 7 Dec: Walk 10 min"), the arrow keys move over the recorded days, a click shows a small day card (distance, time in transit, steps, the activities with their times), a second click (or the button) opens the timeline. Legend under the grid
+- The same activity colours as the phone (V-U0, hopmap docs/DAYS.md item 33): six colour-blind-safe families (walk, run, bike, car, public transport, other; Okabe-Ito based) on the Days list (a coloured dot and the name and time of each activity of the day), the timeline rows and trip card, and the Stats bars. A colour is never alone: the activity name is always next to it. The colours are checked in the tests against the viewer's own backgrounds (at least 3:1 contrast) and stay apart for protanopia, deuteranopia and tritanopia
+- A trip that the phone shows as several trips of the same activity merged into one (the phone's optional `parts` field) says "3 trips of the same activity shown as one" on its card. The viewer still shows trips exactly as received: it never merges or splits them, and ignores a `parts` value it does not understand
 
 ## 0.1.0-beta2 (works with phone app 0.1.0-beta31)
 

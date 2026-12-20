@@ -29,10 +29,28 @@ export function sortByTime(pts) {
   return pts.map((p, i) => [p, i]).sort((x, y) => (x[0].t - y[0].t) || (x[1] - y[1])).map((x) => x[0]);
 }
 
-/** V-F6: 1-based number of each point in the time-sorted trace, same as the phone. Mutates p.num. */
+/** V-I5 / EX1: the row number the phone stored in the point (`row`, a positive whole number), or null (older data). */
+export function pointRow(p) {
+  const r = p && p.f && p.f.properties && p.f.properties.row;
+  return Number.isInteger(r) && r > 0 ? r : null;
+}
+
+/**
+ * V-F6: 1-based number of each point in the time-sorted trace, same as the phone. Mutates p.num.
+ * V-I5 / EX1: a point that carries its stored `row` is shown with THAT number (the one the phone and the export show);
+ * the others keep their rank by time. The order of the list is never changed.
+ */
 export function numberPoints(sortedPts) {
-  sortedPts.forEach((p, i) => { p.num = i + 1; });
+  sortedPts.forEach((p, i) => { p.num = pointRow(p) ?? (i + 1); });
   return sortedPts;
+}
+
+/** V-I5 / PS1: where a point's position came from (`src`: own_fresh | own_continuous | borrowed). Words for a popup; '' when the point has none (old data). */
+const SRC_WORDS = { own_fresh: 'own fresh fix', own_continuous: 'own continuous GNSS fix', borrowed: 'borrowed from another app' };
+export function pointSourceText(p) {
+  const s = p && p.f && p.f.properties && p.f.properties.src;
+  if (typeof s !== 'string' || !s.trim()) return '';
+  return Object.hasOwn(SRC_WORDS, s) ? SRC_WORDS[s] : s.trim().slice(0, 40);   // a value of a newer phone is shown as it is
 }
 
 /** Point class: coarse = accuracy above COARSE_ACCURACY_M; nonGps = provider network or fused (absent provider = old data, treated as GPS). */

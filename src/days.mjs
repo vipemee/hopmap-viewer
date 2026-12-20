@@ -12,6 +12,7 @@
  */
 import { distM } from './trace-display.mjs';
 import { t as tx } from './i18n/index.mjs';
+import { familyOf, FAMILIES } from './activity-style.mjs';
 
 export const DAYS_DIR = 'days';
 export const DAYS_KIND = 'hopmap-days';
@@ -67,6 +68,34 @@ export function keepNewer(prev, next) {
   if (!prev) return next;
   if (!next) return prev;
   return next.seq >= prev.seq ? next : prev;
+}
+
+/**
+ * Brings the month reads of one phone up to date (CR-B1). `reads` (path -> read) is what the Days and Stats
+ * views use; `cache` (path -> { mtime, passphrase, read }) survives a switch to another phone. A month file still
+ * in the cache with the same mtime and passphrase is NOT downloaded again, but its read is put back into `reads`
+ * (it was cleared when the phone changed). Purged months leave both. `load(file)` downloads + unseals + reads one
+ * month (resolves to a read or null); when it throws, `isFinal(error)` says whether to remember the failure
+ * (format error) or retry at the next refresh (network). `onLoad` is called before each download (progress).
+ */
+export async function syncMonthReads({ files, reads, cache, passphrase, load, isFinal = () => true, onLoad = () => {} }) {
+  const live = new Set(files.map((f) => f.path));
+  for (const k of [...reads.keys()]) if (!live.has(k)) { reads.delete(k); delete cache[k]; } // a purged month
+  for (const f of files) {
+    const c = cache[f.path];
+    if (c && c.mtime === f.mtime && c.passphrase === passphrase) {
+      if (c.read) reads.set(f.path, keepNewer(reads.get(f.path), c.read)); else reads.delete(f.path);
+      continue;
+    }
+    onLoad(f);
+    try {
+      const read = await load(f);
+      cache[f.path] = { mtime: f.mtime, passphrase, read };
+      if (read) reads.set(f.path, keepNewer(reads.get(f.path), read)); else reads.delete(f.path);
+    } catch (e) {
+      if (isFinal(e)) { cache[f.path] = { mtime: f.mtime, passphrase, read: null }; reads.delete(f.path); }
+    }
+  }
 }
 
 /** A day summary is usable: v is 1 and the date reads "YYYY-MM-DD". Empty phone-only days are never shown. */
@@ -166,11 +195,21 @@ export function modeLabel(m) { return tx('mode_' + modeKey(m)); }
 export function effectiveMode(trip) {
   return trip && typeof trip.mode_user === 'string' && trip.mode_user ? trip.mode_user : (trip && trip.mode_guess);
 }
+/**
+ * DAYS.md section 12 item 32: the phone may show several recorded trips as ONE (same activity, no stay between them).
+ * `parts` is the number of recorded trips behind a trip, above 1 only. The viewer displays the trip it receives and never merges
+ * or splits; this only reads the hint. Anything that is not a whole number above 1 (absent, 1, text, a fraction) is ignored.
+ */
+export function partsOf(trip) {
+  const p = trip && trip.parts;
+  return typeof p === 'number' && Number.isInteger(p) && p > 1 && p < 1000 ? p : 1;
+}
+
 export const isGuessed = (trip) => !(trip && typeof trip.mode_user === 'string' && trip.mode_user);
 /** "Vehicle?" while only guessed, "Car" once the owner chose it. */
 export function tripTitle(trip) { return modeLabel(effectiveMode(trip)) + (isGuessed(trip) ? '?' : ''); }
 
-const GAP_REASONS = ['location_off', 'permission_missing', 'recording_off', 'process_restarted', 'alarm_late', 'service_overdue', 'timer_late', 'no_fix', 'unknown'];
+const GAP_REASONS = ['location_off', 'permission_missing', 'recording_off', 'process_restarted', 'alarm_late', 'service_overdue', 'timer_late', 'no_fix', 'no_gps_fix', 'unknown'];
 /** Plain words for a gap reason code; an unknown code reads as "reason unknown". */
 export function gapReasonText(code) {
   return tx('gap_reason_' + (typeof code === 'string' && GAP_REASONS.includes(code) ? code : 'unknown'));
@@ -178,7 +217,7 @@ export function gapReasonText(code) {
 
 /* ---------- Days list (V-D1) ---------- */
 
-/** A trip that holds only a gap (DAYS.md 12.1): shown as "Not recorded", never as a trip, never counted. */
+/** A trip that holds only a gap (DAYS.md 12.1): never drawn, never a trip, never counted. */
 export function isGapOnly(trip) {
   return !!trip && !(trip.moving_s > 0) && !(trip.distance_m > 0) && Array.isArray(trip.gaps) && trip.gaps.length >= 1;
 }
@@ -193,6 +232,30 @@ function stillDayText(day, atLeast) {
     if (x.cont === true || x.end - x.start >= 20 * 3600000) return tx('days_place_all_day', { place: isNum(x.place) ? tx('days_place', { n: x.place }) : tx('days_place_unnamed') });
   }
   return tx(atLeast ? 'days_at_least_no_trip' : 'days_no_trip');
+}
+
+/**
+ * What a day was spent on, per activity FAMILY (V-U0 palette), in the fixed slot order: [{ id, title, slot, s, m, trips }].
+ * Read from the day's byMode as received (a merged trip counts once, DAYS.md item 32); a summary without byMode falls back on
+ * its trips as received. Families with no time and no distance are left out. Never invented: an empty list is an empty day.
+ */
+export function dayActivities(day) {
+  const acc = new Map();
+  const add = (mode, sec, m, trips) => {
+    const f = familyOf(mode);
+    const cur = acc.get(f.id) || { id: f.id, title: f.title, slot: f.slot, s: 0, m: 0, trips: 0 };
+    cur.s += sec; cur.m += m; cur.trips += trips;
+    acc.set(f.id, cur);
+  };
+  const bm = day && day.byMode && typeof day.byMode === 'object' ? Object.entries(day.byMode) : [];
+  if (bm.length) {
+    for (const [mode, v] of bm) if (v && typeof v === 'object') add(mode, isNum(v.s) ? v.s : 0, isNum(v.m) ? v.m : 0, isNum(v.trips) ? v.trips : 0);
+  } else {
+    for (const trip of realTrips(day || {})) {
+      add(effectiveMode(trip), isNum(trip.moving_s) && trip.moving_s > 0 ? trip.moving_s : (trip.end - trip.start) / 1000, isNum(trip.distance_m) ? trip.distance_m : 0, 1);
+    }
+  }
+  return FAMILIES.map((f) => acc.get(f.id)).filter((x) => x && (x.s > 0 || x.m > 0));
 }
 
 /**
@@ -217,38 +280,29 @@ export function dayRows(daysMap, today) {
 }
 
 /**
- * Rows of the day timeline in time order: stay ("Place 1"), trip (activity, duration, distance), gap (muted,
- * "Not recorded 11:00-13:00 - reason"). A gap inside a stay or a trip, and a gap-only trip, are gap rows;
+ * Rows of the day timeline in time order: stay ("Place 1"), trip (activity, duration, distance).
+ * A silent period (a gap inside a stay or a trip, a gap-only trip) is NOT drawn (owner decision V-OD, 2026-12-13): the
+ * data keeps its gap flags, the reason is told in the trace view, in find a moment and in the status sentence;
  * a trip with a gap is partial ("at least"). Each row: { kind, start, end, label, detail, when, key, ... }.
  */
 export function dayTimeline(day) {
   const off = tzOf(day);
   const rows = [];
   const span = (a, b) => clockTz(a, off) + ' - ' + clockTz(b, off);
-  const gapRow = (g, from) => ({
-    kind: 'gap', start: g.start, end: g.end, key: 'gap:' + g.start, from,
-    label: tx('days_not_recorded'), when: clockTz(g.start, off) + '-' + clockTz(g.end, off), detail: gapReasonText(g.reason),
-    text: tx('days_not_recorded_text', { from: clockTz(g.start, off), to: clockTz(g.end, off), reason: gapReasonText(g.reason) }),
-  });
   for (const s of Array.isArray(day.stays) ? day.stays : []) {
     if (!s || !isNum(s.start) || !isNum(s.end)) continue;
     const label = isNum(s.place) ? tx('days_place', { n: s.place }) : tx('days_place_unnamed');
     rows.push({ kind: 'stay', start: s.start, end: s.end, key: 'stay:' + s.start, label, when: span(s.start, s.end), text: `${label}  ${span(s.start, s.end)}` });
-    for (const g of Array.isArray(s.gaps) ? s.gaps : []) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, 'stay'));
   }
   for (const t of Array.isArray(day.trips) ? day.trips : []) {
     if (!t || !isNum(t.start) || !isNum(t.end)) continue;
-    if (isGapOnly(t)) {
-      for (const g of t.gaps) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, 'gaponly'));
-      continue;
-    }
+    if (isGapOnly(t)) continue;   // a silence, not a trip: nothing drawn
     const partial = Array.isArray(t.gaps) && t.gaps.length > 0;
     const title = tripTitle(t);
     const nums = (partial ? tx('days_at_least_sp') : '') + fmtSecs(isNum(t.moving_s) && t.moving_s > 0 ? t.moving_s : (t.end - t.start) / 1000) + ' - ' + fmtDist(isNum(t.distance_m) ? t.distance_m : 0);
     rows.push({ kind: 'trip', start: t.start, end: t.end, key: 'trip:' + t.start, label: title, when: span(t.start, t.end), detail: nums, partial, trip: t, text: `${title}  ${nums}` });
-    for (const g of partial ? t.gaps : []) if (g && isNum(g.start) && isNum(g.end)) rows.push(gapRow(g, 'trip'));
   }
-  rows.sort((a, b) => (a.start - b.start) || (a.kind === 'gap' ? 1 : 0) - (b.kind === 'gap' ? 1 : 0));
+  rows.sort((a, b) => a.start - b.start);
   return rows;
 }
 
@@ -273,6 +327,7 @@ export function tripCard(trip, tzMin) {
       ? tx('days_origin_chosen', { chosen: modeLabel(user), guess: modeLabel(trip.mode_guess) })
       : tx('days_origin_guessed', { guess: modeLabel(trip.mode_guess) }),
     partial,
+    merged: partsOf(trip) > 1 ? tx('days_merged', { n: partsOf(trip) }) : '',
   };
 }
 

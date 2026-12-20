@@ -1,7 +1,7 @@
 import assert from 'assert';
 import {
   sortByTime, numberPoints, findGaps, splitAtGaps, pointClass, drawnPoints, currentPosition,
-  simplifyIndices, fmtDuration, distM, gapLabel, findStillPeriods, stillLabel,
+  simplifyIndices, fmtDuration, distM, gapLabel, findStillPeriods, stillLabel, pointRow, pointSourceText,
 } from '../src/trace-display.mjs';
 
 // Synthetic points only (no real data). 0.001 deg of latitude is about 111 m.
@@ -234,6 +234,24 @@ const P = (min, lat, lon, props = {}) => ({ lat, lon, t: T0 + min * 60000, f: { 
   // missing accuracy is fine (30 m radius)
   const noAcc = num(stay(0, 30, 5, 1, 1)); noAcc.forEach((p) => { delete p.f.properties.accuracy_m; });
   assert.strictEqual(findStillPeriods(noAcc).length, 1);
+}
+
+// V-I5 (EX1 row, PS1 src): the row stored by the phone is the shown number; old data unchanged; src in words
+{
+  const a = P(1, 1, 1), b = P(2, 1, 1), c = P(3, 1, 1);
+  assert.deepStrictEqual(numberPoints([a, b, c]).map((p) => p.num), [1, 2, 3]);                    // no row: rank by time, as before
+  const r1 = P(1, 1, 1, { row: 1796 }), r2 = P(2, 1, 1, { row: 1797 }), r3 = P(3, 1, 1);          // mixed: a point without row keeps its rank
+  assert.deepStrictEqual(numberPoints([r1, r2, r3]).map((p) => p.num), [1796, 1797, 3]);
+  for (const bad of [0, -4, 2.5, '12', null, NaN]) assert.strictEqual(pointRow(P(1, 1, 1, { row: bad })), null);
+  assert.strictEqual(pointRow(null), null); assert.strictEqual(pointRow(P(1, 1, 1, { row: 7 })), 7);
+  // the order of the list is not changed by a row number
+  const s = [P(1, 1, 1, { row: 9 }), P(2, 1, 1, { row: 3 })]; numberPoints(s); assert.deepStrictEqual(s.map((p) => p.num), [9, 3]);
+  assert.strictEqual(pointSourceText(P(1, 1, 1, { src: 'own_fresh' })), 'own fresh fix');
+  assert.strictEqual(pointSourceText(P(1, 1, 1, { src: 'own_continuous' })), 'own continuous GNSS fix');
+  assert.strictEqual(pointSourceText(P(1, 1, 1, { src: 'borrowed' })), 'borrowed from another app');
+  assert.strictEqual(pointSourceText(P(1, 1, 1, { src: 'future_kind' })), 'future_kind');          // a newer phone's value is shown as it is
+  for (const none of [P(1, 1, 1), P(1, 1, 1, { src: '' }), P(1, 1, 1, { src: 5 }), null, {}]) assert.strictEqual(pointSourceText(none), '');
+  assert.strictEqual(pointSourceText(P(1, 1, 1, { src: 'constructor' })), 'constructor');          // no prototype lookups
 }
 
 console.log('trace-display test OK');
