@@ -34,6 +34,8 @@ Per-release novelties, by category. Newest first.
 
 ### Improvements
 
+- An older trace now says what it lacks (V-C5). When a trace was recorded by a phone version without phases, the Phases tab and the right dock show one line, "This trace has no phases from the app (recorded by an older version)", the colour-by-activity button is hidden, and the point popup has no activity line. The viewer no longer works phases out itself for such a trace, also for imported backups and GeoJSON.
+
 - "Colour hops by motion" became "Colour hops by activity" (V-C4). Each hop takes the colour of the activity the phone recorded for it (walk, run, bike, vehicle, rest, parking); nothing is carried over from the previous point and the old movement word (stopped, walking, vehicle) is no longer used. The button and its legend only appear when the trace has labels from the phone.
 
 - The Phases tab shows the phases the phone supplies, nothing more (V-C3). Each card is a run of points with the same phase id, with the phone's activity, confidence and "refined" mark, the first and last time and the number of points; with day summaries on, the phone's distance and moving time are added. The viewer no longer groups points by motion, inherits a type from the previous point, or computes speeds, distances and medians. Clicking a phase still isolates it on the map.

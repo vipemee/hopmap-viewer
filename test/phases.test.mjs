@@ -4,7 +4,7 @@ import assert from 'assert';
 import { traceSets } from '../src/decrypt.js';
 import { deltaFeatures, mergeFeatures, combineSets } from '../src/trace-merge.mjs';
 import {
-  resolveLabels, fileInfo, pickLabels, activityOf, hasLabels, phaseIdOf, phaseRuns, phaseCards, phaseRecords,
+  noPhasesNote, resolveLabels, fileInfo, pickLabels, activityOf, hasLabels, phaseIdOf, phaseRuns, phaseCards, phaseRecords,
   recordActivity, activityFromUserWord, normActivity, ACTIVITIES, NO_PHASES_NOTE,
 } from '../src/phases.mjs';
 import { feat, event, base, delta, oldBase, exampleDelta, T0, WALK_ID, VEHICLE_ID } from './fixtures-phases.mjs';
@@ -68,6 +68,9 @@ assert.strictEqual(Date.parse(exampleDelta()[0].properties.timestamp), WALK_ID);
   assert.strictEqual(activityOf(pts[0]), null, 'movement is evidence, never a label');
   assert.deepStrictEqual(phaseRuns(pts), []);
   assert.deepStrictEqual(phaseCards(pts, new Map()), []);
+  assert.strictEqual(noPhasesNote(pts), NO_PHASES_NOTE, 'one line on an old trace');
+  assert.strictEqual(noPhasesNote([]), '', 'nothing to say about an empty trace');
+  assert.strictEqual(noPhasesNote(resolveLabels([feat(0)], { labelled: true }).map(pt)), '', 'a labelled trace (even all unknown) has phases support');
 }
 
 // ---- per-file resolution BEFORE the merge: a delta never inherits from the base (section 1.1 rules 4 and 5)

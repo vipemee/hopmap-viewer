@@ -115,6 +115,11 @@ export function activityOf(p) {
   return typeof a === 'string' ? normActivity(a) : null;
 }
 
+/** V-C5: the one line to show next to a trace that has points but no labels from the phone (an older recording); '' otherwise. */
+export function noPhasesNote(points) {
+  return points && points.length && !hasLabels(points) ? NO_PHASES_NOTE : '';
+}
+
 /** phase_id of a point (0 = no phase). */
 export function phaseIdOf(p) {
   const id = propsOf(p).phase_id;

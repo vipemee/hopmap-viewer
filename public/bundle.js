@@ -74,6 +74,9 @@
     const a = propsOf(p).activity;
     return typeof a === "string" ? normActivity(a) : null;
   }
+  function noPhasesNote(points) {
+    return points && points.length && !hasLabels(points) ? NO_PHASES_NOTE : "";
+  }
   function phaseIdOf(p) {
     const id = propsOf(p).phase_id;
     return Number.isInteger(id) && id > 0 ? id : 0;
@@ -4495,7 +4498,8 @@ ${rBlocks.join(",\n")}
     const host = $("phaseTimeline");
     if (!host) return;
     if (!lastPhases.length) {
-      host.innerHTML = "";
+      const note = noPhasesNote(phasePoints());
+      host.innerHTML = note ? `<p class="hint" id="noPhasesDock">${escHtml(note)}</p>` : "";
       return;
     }
     host.innerHTML = '<h3>\u{1F9ED} Phases <span class="hint">(click to isolate on map)</span></h3>' + lastPhases.map((c, n) => {

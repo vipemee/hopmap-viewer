@@ -21,7 +21,7 @@ import { buildGpx, dayTracks, tripTrack, rangeTrack, pointsBetween, tripFileName
 import { createDaysView, createStatsView } from './days-view.mjs';
 import { deltaFilesFor, deltasIgnoredNote, deltaFeatures, combineSets, freshnessWarning, NO_RAW_MESSAGE, parseDeltaName, latestFeatureTime, isDrawablePoint } from './trace-merge.mjs';
 import { addHopTrace as addHopTraceR } from './trace-render.mjs';
-import { hasLabels, activityOf, phaseCards, phaseRecords, NO_PHASES_NOTE } from './phases.mjs';
+import { hasLabels, noPhasesNote, activityOf, phaseCards, phaseRecords, NO_PHASES_NOTE } from './phases.mjs';
 import { t, setLocale, pickLocale } from './i18n/index.mjs';
 import { UNPAIR_MARKER, checkUnpairMarker, dropDeviceCaches, staleDeltaKeys } from './unpair.mjs';
 import { makeApiFetch, fetchBytes, isNetworkError } from './api-fetch.mjs';
@@ -1878,7 +1878,11 @@ function renderPhaseTimeline() {
   syncActivityToggle();   // the colour toggle follows whether the shown trace has labels
   const host = $('phaseTimeline');
   if (!host) return;
-  if (!lastPhases.length) { host.innerHTML = ''; return; }
+  if (!lastPhases.length) {
+    const note = noPhasesNote(phasePoints());   // V-C5: an older trace says so in one line, no local fallback
+    host.innerHTML = note ? `<p class="hint" id="noPhasesDock">${escHtml(note)}</p>` : '';
+    return;
+  }
   host.innerHTML = '<h3>🧭 Phases <span class="hint">(click to isolate on map)</span></h3>' + lastPhases.map((c, n) => {
     const meta = actMeta(c.activity);
     return `<div class="phase-mini cat-${escHtml(c.activity)}${activePhase === n ? ' active' : ''}" data-phase="${n}">` +
