@@ -2844,6 +2844,15 @@
     if (activeStore && stores.includes(activeStore)) sel.value = activeStore;
   }
   function selectStore(p) {
+    if (appMode === "murena" && activeStore && p !== activeStore) {
+      clearTrace();
+      sealedSets = null;
+      sealedMeta = null;
+      lastNewsMs = 0;
+      clearDays();
+      activeStore = p;
+      refreshOverlays();
+    }
     activeStore = p;
     updateLiveBtn();
     hiddenDevices.delete(p);
@@ -3061,11 +3070,13 @@
       if (!show && map.hasLayer(o.layer)) map.removeLayer(o.layer);
     }
     syncModeLayers();
-    for (const l of [stepMarker, selCircle]) {
+    for (const l of [stepMarker, selCircle, replay && replay.marker]) {
       if (!l) continue;
       if (mainHidden() && map.hasLayer(l)) map.removeLayer(l);
       else if (!mainHidden() && !map.hasLayer(l)) l.addTo(map);
     }
+    syncParking();
+    renderStatusBox();
     renderDeviceList();
   }
   function setDeviceVisible(dir, on) {

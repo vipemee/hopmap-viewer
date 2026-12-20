@@ -726,6 +726,33 @@ async function run() {
     ok('phone deleted its viewer copy: no old points shown, pairing kept, trace back with the next copy');
   }
 
+  // Hiding one phone while another one is still opening (the owner's "mix in traces"): the previously selected phone's
+  // layers must not stay on screen as if they belonged to the new selection, and each eye hides exactly its own phone.
+  {
+    const frogCount = () => js(`document.querySelectorAll('.frog-icon').length`);
+    const eyeOf = (dir) => js(`document.querySelector('.dev-row[data-dir="${dir}"] .dev-eye').click()`);
+    await selectDevice('HopMap/solo/phone2');
+    await waitFor(`/Trace 4 pt/.test(document.getElementById('davStatus').textContent)`, 'phone2 selected before the mix test');
+    await waitFor(`document.querySelectorAll('.frog-icon').length === 2`, 'both phones drawn before the mix test');
+    // the first phone uploads a new copy (new size) and its opening takes 6 s; the viewer learns about it by a refresh
+    putFile('HopMap/solo/mydevice/keystore.sealed.viewer', await seal(trace(6), passphrase));
+    davStats.sealedDelayMs = 6000;
+    await js(`document.getElementById('refreshBtn').click()`);
+    await new Promise((r) => setTimeout(r, 1500));
+    await selectDevice('HopMap/solo/mydevice'); // joins the slow opening
+    // while it opens: only phone2 is on the map (as an overlay, from its cached copy), not as the selected trace
+    await waitFor(`document.querySelectorAll('.frog-icon').length === 1`, 'while the new phone opens only the other phone is drawn', 4000);
+    await eyeOf('HopMap/solo/phone2');
+    await waitFor(`document.querySelectorAll('.frog-icon').length === 0`, 'hiding phone2 while the other opens leaves nothing of phone2 on the map', 4000);
+    await waitFor(`/Trace 6 pt/.test(document.getElementById('davStatus').textContent)`, 'new phone opened', 30000);
+    if ((await frogCount()) !== 1) throw new Error('after the open: only the selected phone should be drawn, got ' + (await frogCount()));
+    await eyeOf('HopMap/solo/phone2');
+    await waitFor(`document.querySelectorAll('.frog-icon').length === 2`, 'phone2 shown again');
+    davStats.sealedDelayMs = 0;
+    putFile('HopMap/solo/mydevice/keystore.sealed.viewer', await seal(trace(5), passphrase)); // as before for the next steps
+    ok('hiding one phone while another opens: no stale layer of the previous selection, each eye hides its own phone');
+  }
+
   // Forget one phone: the other stays paired.
   await selectDevice('HopMap/solo/phone2');
   await waitFor(`/Trace 4 pt/.test(document.getElementById('davStatus').textContent)`, 'phone2 selected');

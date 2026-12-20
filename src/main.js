@@ -308,6 +308,14 @@ function renderDeviceSelect() {
 }
 
 function selectStore(p) {
+  // The layers of the main trace (line, frog, parking flags, watch marker, replay, step marker) belong to ONE phone.
+  // Switching to another phone must not leave them on the map while the new copy opens (it can take 30 s): the
+  // eye of either phone would then hide the wrong thing. The previous phone comes back as an ordinary overlay.
+  if (appMode === 'murena' && activeStore && p !== activeStore) {
+    clearTrace(); sealedSets = null; sealedMeta = null; lastNewsMs = 0; clearDays();
+    activeStore = p;
+    refreshOverlays(); // the previous phone (cached copy) is drawn as an overlay at once; the new one is removed from the overlays
+  }
   activeStore = p;
   updateLiveBtn();
   hiddenDevices.delete(p); // selecting a phone shows it
@@ -541,11 +549,13 @@ function applyVisibility() {
     if (!show && map.hasLayer(o.layer)) map.removeLayer(o.layer);
   }
   syncModeLayers();
-  for (const l of [stepMarker, selCircle]) {
+  for (const l of [stepMarker, selCircle, replay && replay.marker]) {
     if (!l) continue;
     if (mainHidden() && map.hasLayer(l)) map.removeLayer(l);
     else if (!mainHidden() && !map.hasLayer(l)) l.addTo(map);
   }
+  syncParking();   // the parking flags of the selected phone follow its eye
+  renderStatusBox(); // so does the fresh watch position (it re-evaluates the marker with the same rules as every 5 s)
   renderDeviceList();
 }
 
