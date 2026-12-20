@@ -3793,14 +3793,6 @@ ${rBlocks.join(",\n")}
       const meta = PHASE_CAT[mv];
       phaseLine = `<div class="pt-phase ${meta.cls}">${meta.icon} motion: ${meta.label}</div>`;
     }
-    let checkLine = "";
-    {
-      const th = motionThresholds();
-      const vd = motionVerdict(p, stepIdx > 0 ? pts[stepIdx - 1] : null, th);
-      if (vd.v !== "unknown") {
-        checkLine = `<div class="pt-check ${vd.v}">motion check: <b>${vd.v}</b>${vd.why ? " \u2014 " + escHtml(vd.why) : ""}</div>`;
-      }
-    }
     let deltaLine = "";
     if (pts.length > 1 && p.t) {
       const parts = [];
@@ -3837,7 +3829,7 @@ ${rBlocks.join(",\n")}
         provLine = `<div class="pt-prov"><b>${provs.length} provisional fix${provs.length > 1 ? "es" : ""} before this final point:</b>` + provs.map((q) => `<div class="pt-prov-item">\xB7 ${escHtml(fmtTs(q.dts || q.ts))}` + (q.f.properties?.accuracy_m ? ` \xB1${Math.round(q.f.properties.accuracy_m)} m` : "") + ` \u2014 ${haversineM(q.lat, q.lon, p.lat, p.lon) >= 1e3 ? (haversineM(q.lat, q.lon, p.lat, p.lon) / 1e3).toFixed(2) + " km" : Math.round(haversineM(q.lat, q.lon, p.lat, p.lon)) + " m"} from final` + (isRejected(q) ? " \xB7 rejected" : "") + `</div>`).join("") + `</div>`;
       }
     }
-    host.innerHTML = `<div class="pt-head"><b>${viewMode === "raw" ? "Raw" : "Filtered"} point ${stepIdx + 1}/${pts.length}</b><button id="ptRejectedBtn" class="mini ${rejected ? "rej" : "ok"}">${rejected ? "\u26A0 rejected by filter" : "\u2714 kept in trace"}</button></div>` + phaseLine + checkLine + deltaLine + rejectLine + provLine + `<table class="pt"><tr><td>latitude</td><td>${coords[1]}</td></tr><tr><td>longitude</td><td>${coords[0]}</td></tr>${rows.join("")}</table>`;
+    host.innerHTML = `<div class="pt-head"><b>${viewMode === "raw" ? "Raw" : "Filtered"} point ${stepIdx + 1}/${pts.length}</b><button id="ptRejectedBtn" class="mini ${rejected ? "rej" : "ok"}">${rejected ? "\u26A0 rejected by filter" : "\u2714 kept in trace"}</button></div>` + phaseLine + deltaLine + rejectLine + provLine + `<table class="pt"><tr><td>latitude</td><td>${coords[1]}</td></tr><tr><td>longitude</td><td>${coords[0]}</td></tr>${rows.join("")}</table>`;
     const b = $("ptRejectedBtn");
     if (b) b.onclick = () => {
       if (viewMode === "raw") setRejectedVisible(!rejectedOn);
@@ -4301,44 +4293,6 @@ ${rBlocks.join(",\n")}
   var lastPhases = [];
   var phaseLayer = null;
   var activePhase = -1;
-  function motionThresholds() {
-    const st = backups[$("backupSelect")?.value]?.settings || {};
-    return {
-      vehicle: Number(st.vehicleSpeedMps) || 3,
-      walking: Number(st.walkingSpeedMps) || 0.5
-    };
-  }
-  function motionVerdict(p, prev, th) {
-    const mv = p.f.properties?.movement;
-    if (!mv) return { v: "unknown", why: "no movement property" };
-    if (!["stopped", "walking", "vehicle"].includes(mv)) return { v: "unknown", why: "movement unknown (no usable position)" };
-    const acc = p.f.properties?.accuracy_m ?? null;
-    const prevAcc = prev ? prev.f.properties?.accuracy_m ?? null : null;
-    const s = typeof p.f.properties?.steps === "number" ? p.f.properties.steps : null;
-    if (mv === "stopped" && s != null && s > 0) return { v: "contradicted", why: `stopped but ${s} step(s) recorded` };
-    let v = null;
-    if (prev && prev.t && p.t > prev.t) v = haversineM(prev.lat, prev.lon, p.lat, p.lon) / ((p.t - prev.t) / 1e3);
-    if (v == null && p.f.properties?.speed_mps != null) v = p.f.properties.speed_mps;
-    if (v == null) return { v: "unreliable", why: "no speed available" };
-    if (mv === "walking" && s != null && s > 0 && v < th.vehicle) return { v: "confirmed", why: `${s} step(s) corroborate walking` };
-    if (prev && acc != null && prevAcc != null) {
-      const d = haversineM(prev.lat, prev.lon, p.lat, p.lon);
-      if (d < acc + prevAcc) return { v: "unreliable", why: `accuracy circles overlap (\xB1${Math.round(acc)}+${Math.round(prevAcc)} m > ${Math.round(d)} m)` };
-    }
-    const kmh = (v * 3.6).toFixed(1);
-    switch (mv) {
-      case "stopped":
-        return v < th.walking ? { v: "confirmed" } : { v: "suspect", why: `stopped but moving at ${kmh} km/h` };
-      case "walking":
-        if (v >= th.vehicle) return { v: "contradicted", why: `walking but ${kmh} km/h \u2265 vehicle threshold` };
-        return v >= th.walking ? { v: "confirmed" } : { v: "suspect", why: `low speed ${kmh} km/h, no steps` };
-      case "vehicle":
-        if (v >= th.vehicle) return { v: "confirmed" };
-        return { v: "suspect", why: `vehicle but only ${kmh} km/h` };
-      default:
-        return { v: "unknown", why: "unknown label " + mv };
-    }
-  }
   function analyzePhases() {
     const host = $("phasesView");
     if (!host) return;
@@ -4349,7 +4303,6 @@ ${rBlocks.join(",\n")}
       return;
     }
     let prevCat = null;
-    const th = motionThresholds();
     const rows = pts.map((p, i) => {
       let dt = 0, speed = 0;
       if (i > 0) {
@@ -4360,8 +4313,7 @@ ${rBlocks.join(",\n")}
       const mv = p.f.properties?.movement;
       const cat = PHASE_CAT[mv] ? mv : prevCat || "unknown";
       prevCat = cat;
-      const verdict = motionVerdict(p, i > 0 ? pts[i - 1] : null, th);
-      return { p, i, dt, speed, acc: p.f.properties?.accuracy_m ?? null, cat, verdict };
+      return { p, i, dt, speed, acc: p.f.properties?.accuracy_m ?? null, cat };
     });
     const phases = [];
     for (const r of rows) {
@@ -4413,11 +4365,6 @@ ${rBlocks.join(",\n")}
       <div class="phase-stats">
         <span>\u0394t mean/med/sd: <b>${fmtStat(stD, "s")}</b></span>
         <span>accuracy mean/med/sd: <b>${fmtStat(stA, "m")}</b></span>
-        ${(() => {
-        const vs = ph.rows.map((r) => r.verdict.v);
-        const c = vs.filter((x2) => x2 === "confirmed").length, s = vs.filter((x2) => x2 === "suspect").length, x = vs.filter((x2) => x2 === "contradicted").length;
-        return `<span>motion check: <b>${c}/${ph.rows.length} confirmed</b>${s ? `, ${s} suspect` : ""}${x ? `, ${x} contradicted` : ""}</span>`;
-      })()}
         ${distTxt}
       </div>
     </div>`;
@@ -4528,7 +4475,7 @@ ${rBlocks.join(",\n")}
     for (let k = 1; k < ph.rows.length; k++) dist += haversineM(ph.rows[k - 1].p.lat, ph.rows[k - 1].p.lon, ph.rows[k].p.lat, ph.rows[k].p.lon);
     const stD = statsOf(dts), stA = statsOf(accs), stS = statsOf(speeds), stI = statsOf(sis);
     const period = `${new Date(ph.t0).toLocaleString(void 0, { hour12: false })} \u2192 ${new Date(ph.t1).toLocaleTimeString(void 0, { hour12: false })}`;
-    const ptRows = ph.rows.map((r) => `<tr><td style="white-space:nowrap">${escHtml(fmtTs(r.p.dts || r.p.ts))}</td><td>${r.acc != null ? Math.round(r.acc) + " m" : "\u2014"}</td><td>${r.i > 0 ? (r.speed * 3.6).toFixed(1) + " km/h" : "\u2014"}</td><td>${r.i > 0 ? r.dt.toFixed(0) + " s" : "\u2014"}</td><td>${r.p.f.properties?.sampling_interval_ms != null ? r.p.f.properties.sampling_interval_ms / 1e3 + " s" : "\u2014"}</td><td class="pt-check ${r.verdict.v}">${r.verdict.v}${r.verdict.why ? " (" + escHtml(r.verdict.why) + ")" : ""}</td><td>${r.p.lat.toFixed(5)}, ${r.p.lon.toFixed(5)}</td></tr>`).join("");
+    const ptRows = ph.rows.map((r) => `<tr><td style="white-space:nowrap">${escHtml(fmtTs(r.p.dts || r.p.ts))}</td><td>${r.acc != null ? Math.round(r.acc) + " m" : "\u2014"}</td><td>${r.i > 0 ? (r.speed * 3.6).toFixed(1) + " km/h" : "\u2014"}</td><td>${r.i > 0 ? r.dt.toFixed(0) + " s" : "\u2014"}</td><td>${r.p.f.properties?.sampling_interval_ms != null ? r.p.f.properties.sampling_interval_ms / 1e3 + " s" : "\u2014"}</td><td>${r.p.lat.toFixed(5)}, ${r.p.lon.toFixed(5)}</td></tr>`).join("");
     host.innerHTML = `
     <h2>\u{1F9ED} Phase #${n + 1} \u2014 <span class="${meta.cls}">${meta.icon} ${meta.label}</span></h2>
     <p><button id="phaseResetBtn" class="mini">\u21BA Reset \u2014 show all phases</button></p>
@@ -4541,16 +4488,10 @@ ${rBlocks.join(",\n")}
       ${kv("accuracy mean/med/sd", fmtStat(stA, "m"))}
       ${kv("speed median", stS ? (stS.median * 3.6).toFixed(1) + " km/h" : "\u2014")}
       ${kv("sampling interval median", stI ? stI.median.toFixed(0) + " s" : "\u2014")}
-      ${(() => {
-      const vs = ph.rows.map((r) => r.verdict);
-      const c = vs.filter((v) => v.v === "confirmed").length, s = vs.filter((v) => v.v === "suspect").length, x = vs.filter((v) => v.v === "contradicted").length, u = vs.filter((v) => v.v === "unreliable").length;
-      const bad = vs.filter((v) => v.v === "contradicted" || v.v === "suspect").map((v) => v.why).filter(Boolean);
-      return kv("motion check", `${c}/${ph.rows.length} confirmed${s ? `, ${s} suspect` : ""}${x ? `, ${x} contradicted` : ""}${u ? `, ${u} unreliable` : ""}` + (bad.length ? " \u2014 " + bad.slice(0, 3).join("; ") : ""));
-    })()}
     </div></div>
     <div class="card"><h3>Points of this phase (${ph.rows.length})</h3>
       <div class="ev-scroll"><table class="cmp">
-        <tr><th>datetime</th><th>accuracy</th><th>speed</th><th>\u0394t</th><th>sampling interval</th><th>motion check</th><th>lat, lon</th></tr>${ptRows}
+        <tr><th>datetime</th><th>accuracy</th><th>speed</th><th>\u0394t</th><th>sampling interval</th><th>lat, lon</th></tr>${ptRows}
       </table></div>
     </div>`;
     const rb = $("phaseResetBtn");
