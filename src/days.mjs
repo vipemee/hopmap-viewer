@@ -2,7 +2,7 @@
  * V-D1, V-D3, V-D4, V-D6: pure helpers for the day summaries and the parking record
  * (hopmap docs/DAYS.md v1, sections 2 to 6, 9 and 12). No DOM, no network, no crypto: the caller
  * downloads and unseals (same seal as the viewer-delta files, src/decrypt.js), these decide what to
- * read, merge and say. Wording is a PROPOSAL (owner decision pending); English only.
+ * read, merge and say. Wording is a PROPOSAL (owner decision pending); the texts are in src/i18n/.
  *
  * Rules kept here on purpose:
  *  - the viewer NEVER derives stays or trips and NEVER recomputes a guess: it reads mode_guess and mode_user;
@@ -11,7 +11,7 @@
  *  - "at least" next to every total of a day (or period) that has a gap; never "0 steps".
  */
 import { distM } from './trace-display.mjs';
-import { t as tx } from './i18n/index.mjs';
+import { t as tx, num as fmtNum, int as fmtThousands } from './i18n/index.mjs';
 import { familyOf, FAMILIES } from './activity-style.mjs';
 
 export const DAYS_DIR = 'days';
@@ -148,8 +148,6 @@ export function dayRange(day, nextOffMin) {
   return { from: s, to: dayStartMs(nextDate, isNum(nextOffMin) ? nextOffMin : tzOf(day)) - 1 };
 }
 
-const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** "Today", "Yesterday", "Mon 9 Dec". today = "YYYY-MM-DD" in the phone's zone (see todayIn). */
 export function dayName(date, today) {
@@ -159,7 +157,7 @@ export function dayName(date, today) {
   const m = DAY_RE.exec(date);
   if (!m) return date;
   const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
-  return `${WEEKDAYS[d.getUTCDay()]} ${+m[3]} ${MONTHS[+m[2] - 1]}`;
+  return `${tx('date_wd_' + d.getUTCDay())} ${+m[3]} ${tx('date_mo_' + (+m[2] - 1))}`;
 }
 
 /** The date "now" in the zone of the phone (the zone of its latest day summary). */
@@ -170,7 +168,7 @@ export function todayIn(nowMs, offMin) { return dateTz(nowMs, offMin); }
 export function fmtDist(m) {
   if (!isNum(m) || m < 0) return '';
   if (m < 1000) return Math.round(m) + ' m';
-  return (m / 1000 >= 100 ? Math.round(m / 1000) : Math.round(m / 100) / 10) + ' km';
+  return fmtNum(m / 1000 >= 100 ? Math.round(m / 1000) : Math.round(m / 100) / 10) + ' km';
 }
 
 /** "40 min", "2 h 10 min", "45 s". */
@@ -183,8 +181,8 @@ export function fmtSecs(s) {
   return r ? `${h} h ${r} min` : `${h} h`;
 }
 
-/** 8412 -> "8,412" (fixed separator: the same text on every machine). */
-export function fmtInt(n) { return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+/** 8412 -> "8,412", or "8 412" in French (the separator follows the language, not the machine). */
+export const fmtInt = fmtThousands;
 
 const MODE_KEYS = ['walk', 'run', 'bike', 'vehicle', 'car', 'train', 'bus', 'tram', 'other_vehicle', 'other'];
 /** Known mode word; any other string (including "unknown") is "Other", never an error. */
@@ -207,7 +205,7 @@ export function partsOf(trip) {
 
 export const isGuessed = (trip) => !(trip && typeof trip.mode_user === 'string' && trip.mode_user);
 /** "Vehicle?" while only guessed, "Car" once the owner chose it. */
-export function tripTitle(trip) { return modeLabel(effectiveMode(trip)) + (isGuessed(trip) ? '?' : ''); }
+export function tripTitle(trip) { return modeLabel(effectiveMode(trip)) + (isGuessed(trip) ? tx('days_guess_mark') : ''); }
 
 const GAP_REASONS = ['location_off', 'permission_missing', 'recording_off', 'process_restarted', 'alarm_late', 'service_overdue', 'timer_late', 'no_fix', 'no_gps_fix', 'unknown'];
 /** Plain words for a gap reason code; an unknown code reads as "reason unknown". */

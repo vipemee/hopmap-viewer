@@ -1,378 +1,4 @@
 (() => {
-  // src/phases.mjs
-  var ACTIVITIES = ["walk", "run", "bike", "vehicle", "rest", "parking", "unknown"];
-  var NO_PHASES_NOTE = "This trace has no phases from the app (recorded by an older version)";
-  var LABEL_KEYS = ["activity", "phase_id", "activity_conf", "refined"];
-  function normActivity(v) {
-    return typeof v === "string" && ACTIVITIES.includes(v) ? v : "unknown";
-  }
-  function fileInfo(env) {
-    const v = env && Number(env.phases_version);
-    const int = (x) => Number.isFinite(Number(x)) && x !== null && x !== "" ? Number(x) : null;
-    return {
-      labelled: Number.isFinite(v) && v >= 1,
-      version: Number.isFinite(v) ? v : 0,
-      refineVersion: int(env && env.refine_version) ?? 0,
-      completeUntilTs: int(env && env.phases_complete_until_ts),
-      tzOffsetMin: int(env && env.tz_offset_min)
-    };
-  }
-  var rankOf = /* @__PURE__ */ new WeakMap();
-  function groupOf(props) {
-    const g = {
-      activity: normActivity(props.activity),
-      phase_id: Number.isInteger(props.phase_id) && props.phase_id > 0 ? props.phase_id : 0,
-      refined: props.refined === true
-    };
-    const c = props.activity_conf;
-    if (Number.isInteger(c) && c >= 0 && c <= 100) g.activity_conf = c;
-    return g;
-  }
-  function withGroup(f, g) {
-    const props = { ...f.properties || {} };
-    delete props.activity_conf;
-    Object.assign(props, g);
-    return { ...f, properties: props };
-  }
-  function resolveLabels(features, info) {
-    if (!Array.isArray(features)) return features;
-    if (!info || !info.labelled) return features;
-    let cur = groupOf({});
-    return features.map((f) => {
-      if (!f || typeof f !== "object" || f.geometry == null) return f;
-      const props = f.properties || {};
-      if (LABEL_KEYS.some((k) => Object.prototype.hasOwnProperty.call(props, k))) cur = groupOf(props);
-      const out = withGroup(f, cur);
-      rankOf.set(out, info.refineVersion || 0);
-      return out;
-    });
-  }
-  function pickLabels(a, b) {
-    const ra = rankOf.get(a), rb = rankOf.get(b);
-    if (rb === void 0) return a;
-    if (ra !== void 0 && rb < ra) return a;
-    const pb = b.properties || {};
-    const g = groupOf(pb);
-    const pa = a.properties || {};
-    const same = LABEL_KEYS.every((k) => k === "activity_conf" ? pa[k] === g[k] : pa[k] === g[k]);
-    if (same && ra !== void 0) return a;
-    const out = withGroup(a, g);
-    rankOf.set(out, rb);
-    return out;
-  }
-  function propsOf(p) {
-    return p && p.f && p.f.properties || p && p.properties || {};
-  }
-  function isLabelled(p) {
-    return typeof propsOf(p).activity === "string";
-  }
-  function hasLabels(points) {
-    for (const p of points || []) if (isLabelled(p)) return true;
-    return false;
-  }
-  function activityOf(p) {
-    const a = propsOf(p).activity;
-    return typeof a === "string" ? normActivity(a) : null;
-  }
-  function noPhasesNote(points) {
-    return points && points.length && !hasLabels(points) ? NO_PHASES_NOTE : "";
-  }
-  function phaseIdOf(p) {
-    const id = propsOf(p).phase_id;
-    return Number.isInteger(id) && id > 0 ? id : 0;
-  }
-  function phaseRuns(pts) {
-    const runs = [];
-    let cur = null;
-    for (const p of pts || []) {
-      const id = phaseIdOf(p);
-      if (!id) {
-        cur = null;
-        continue;
-      }
-      if (cur && cur.phase_id === id) {
-        cur.points.push(p);
-        cur.t1 = p.t;
-        continue;
-      }
-      const props = propsOf(p);
-      cur = {
-        phase_id: id,
-        activity: normActivity(props.activity),
-        activity_conf: Number.isInteger(props.activity_conf) ? props.activity_conf : null,
-        refined: props.refined === true,
-        t0: p.t,
-        t1: p.t,
-        points: [p]
-      };
-      runs.push(cur);
-    }
-    return runs.map((r) => ({ ...r, count: r.points.length }));
-  }
-  function recordActivity(rec) {
-    if (!rec) return "unknown";
-    const u = typeof rec.user_activity === "string" ? normActivity(rec.user_activity) : null;
-    return u || normActivity(rec.activity);
-  }
-  function phaseRecords(daysMap) {
-    const out = /* @__PURE__ */ new Map();
-    if (!daysMap) return out;
-    for (const day of daysMap.values()) {
-      for (const r of day && day.phases || []) {
-        if (r && Number.isInteger(r.phase_id) && r.phase_id > 0) out.set(r.phase_id, r);
-      }
-    }
-    return out;
-  }
-  function recordByOverlap(records, t0, t1) {
-    let best = null, bestMs = 0;
-    for (const r of records.values()) {
-      if (!r || typeof r !== "object") continue;
-      const a = Number(r.start_ts), b = Number(r.end_ts);
-      if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
-      const ms = Math.min(b, t1) - Math.max(a, t0);
-      if (ms > bestMs || ms === 0 && !best && a <= t0 && t1 <= b) {
-        best = r;
-        bestMs = ms;
-      }
-    }
-    return best;
-  }
-  function phaseCards(pts, records) {
-    return phaseRuns(pts).map((r) => {
-      let rec = records && records.get(r.phase_id) || null, whole = false;
-      if (rec && typeof rec !== "object") rec = null;
-      if (!rec && records && records.size) {
-        rec = recordByOverlap(records, r.t0, r.t1);
-        whole = !!rec;
-      }
-      const num2 = (v) => Number.isFinite(v) ? v : null;
-      return {
-        phase_id: r.phase_id,
-        activity: rec && !whole ? recordActivity(rec) : rec && typeof rec.user_activity === "string" ? recordActivity(rec) : r.activity,
-        activity_conf: r.activity_conf,
-        refined: r.refined,
-        t0: r.t0,
-        t1: r.t1,
-        count: r.count,
-        points: r.points,
-        distance_m: rec ? num2(rec.distance_m) : null,
-        moving_ms: rec ? num2(rec.moving_ms) : null,
-        parking_ref: rec && typeof rec.parking_ref === "string" ? rec.parking_ref : null,
-        user: !!(rec && typeof rec.user_activity === "string"),
-        wholeTrip: whole
-      };
-    });
-  }
-
-  // src/decrypt.js
-  var MAGIC = "FNDMKEY1";
-  var PBKDF2_ITERATIONS = 6e5;
-  var TRACE_KINDS = ["hopmap-trace", "findme-trace"];
-  function toU8(x) {
-    return x instanceof Uint8Array ? x : new Uint8Array(x);
-  }
-  async function unsealKeystore(sealedBytes, passphrase) {
-    const buf = toU8(sealedBytes);
-    if (buf.length < 8 + 16 + 12 + 16) {
-      const e = new Error(`The sealed file is empty or incomplete (${buf.length} bytes): the phone may still be uploading it.`);
-      e.name = "TruncatedSealError";
-      throw e;
-    }
-    const magic = new TextDecoder().decode(buf.slice(0, 8));
-    if (magic !== MAGIC) throw new Error("Unknown sealed file format");
-    const salt = buf.slice(8, 24);
-    const iv = buf.slice(24, 36);
-    const ciphertext = buf.slice(36);
-    const keyMaterial = await crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode(passphrase),
-      "PBKDF2",
-      false,
-      ["deriveKey"]
-    );
-    const key = await crypto.subtle.deriveKey(
-      { name: "PBKDF2", salt, iterations: PBKDF2_ITERATIONS, hash: "SHA-256" },
-      keyMaterial,
-      { name: "AES-GCM", length: 256 },
-      false,
-      ["decrypt"]
-    );
-    let plain;
-    try {
-      plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
-    } catch (e) {
-      throw new Error("This trace was sealed for another pairing. Pair this desktop again: HopMap \u2192 Settings \u2192 \u201CPair a desktop app\u2026\u201D.");
-    }
-    const text2 = new TextDecoder().decode(plain);
-    try {
-      return JSON.parse(text2);
-    } catch (e) {
-      throw new Error("Decrypted, but the content is not a trace (old format). Update the phone app and pair again.");
-    }
-  }
-  function traceSets(envelope) {
-    if (!envelope || !TRACE_KINDS.includes(envelope.kind)) {
-      throw new Error("Unknown sealed content (kind=" + (envelope && envelope.kind) + ")");
-    }
-    if (Array.isArray(envelope.filtered)) {
-      const hasRaw = Array.isArray(envelope.raw);
-      return { filtered: resolveLabels(envelope.filtered, fileInfo(envelope)), raw: hasRaw ? envelope.raw : [], noRaw: !hasRaw };
-    }
-    if (Array.isArray(envelope.features)) {
-      return { filtered: envelope.features, raw: envelope.features, noRaw: false };
-    }
-    throw new Error("Unknown sealed content (no trace)");
-  }
-
-  // src/watch-request.mjs
-  var enc = new TextEncoder();
-  var dec = new TextDecoder();
-  var MAGIC2 = "HMW1";
-  var KIND_REQUEST = 1;
-  var KIND_STATUS = 2;
-  var WATCH_FILE = "watch.req";
-  var STATUS_FILE = "status.sealed";
-  var HKDF_SALT = "HopMap-watch-v1";
-  var INFO_PREFIX = { [KIND_REQUEST]: "watch.req|", [KIND_STATUS]: "status.sealed|" };
-  var PAD_BLOCK = 256;
-  var LEASE_MS = 6e5;
-  var RENEW_WHEN_LEFT_MS = LEASE_MS / 2;
-  var MIN_WRITE_GAP_MS = 6e4;
-  var SESSION_MAX_MS = 30 * 6e4;
-  var POLL_WATCHING_MS = 3e4;
-  var POLL_IDLE_MS = 6e4;
-  var hexOf = (b) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
-  async function aesKey(passphrase, kind, deviceId, usage, subtle) {
-    const base = await subtle.importKey("raw", enc.encode(passphrase), "HKDF", false, ["deriveKey"]);
-    return subtle.deriveKey(
-      { name: "HKDF", hash: "SHA-256", salt: enc.encode(HKDF_SALT), info: enc.encode(INFO_PREFIX[kind] + deviceId) },
-      base,
-      { name: "AES-GCM", length: 256 },
-      false,
-      [usage]
-    );
-  }
-  function aadOf(kind, deviceId) {
-    const id = enc.encode(deviceId);
-    const out = new Uint8Array(MAGIC2.length + 1 + id.length);
-    out.set(enc.encode(MAGIC2), 0);
-    out[MAGIC2.length] = kind;
-    out.set(id, MAGIC2.length + 1);
-    return out;
-  }
-  function padJson(obj) {
-    const base = JSON.stringify({ ...obj, _pad: "" });
-    const n = enc.encode(base).length;
-    const fill = (PAD_BLOCK - n % PAD_BLOCK) % PAD_BLOCK;
-    return JSON.stringify({ ...obj, _pad: " ".repeat(fill) });
-  }
-  async function sealWatchFile(kind, obj, passphrase, deviceId, { subtle = globalThis.crypto.subtle, random = (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)), pad = true } = {}) {
-    if (!INFO_PREFIX[kind]) throw new Error("unknown kind");
-    const nonce = random(12);
-    const key = await aesKey(passphrase, kind, deviceId, "encrypt", subtle);
-    const text2 = pad ? padJson(obj) : JSON.stringify(obj);
-    const ct = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: aadOf(kind, deviceId) }, key, enc.encode(text2)));
-    const out = new Uint8Array(4 + 1 + 12 + ct.length);
-    out.set(enc.encode(MAGIC2), 0);
-    out[4] = kind;
-    out.set(nonce, 5);
-    out.set(ct, 17);
-    return out;
-  }
-  async function openWatchFile(bytes, kind, passphrase, deviceId, { subtle = globalThis.crypto.subtle } = {}) {
-    try {
-      const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-      if (b.length < 17 + 16) return null;
-      if (dec.decode(b.subarray(0, 4)) !== MAGIC2 || b[4] !== kind) return null;
-      const key = await aesKey(passphrase, kind, deviceId, "decrypt", subtle);
-      const pt = await subtle.decrypt({ name: "AES-GCM", iv: b.subarray(5, 17), additionalData: aadOf(kind, deviceId) }, key, b.subarray(17));
-      const obj = JSON.parse(dec.decode(pt));
-      return obj && typeof obj === "object" && !Array.isArray(obj) ? obj : null;
-    } catch (e) {
-      return null;
-    }
-  }
-  function buildRequest(nowMs, prevIssuedAt, { random = (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)), leaseMs = LEASE_MS } = {}) {
-    const issuedAt = Math.max(nowMs, (Number.isFinite(prevIssuedAt) ? prevIssuedAt : 0) + 1);
-    return { v: 1, kind: "watch", req: hexOf(random(16)), issuedAt, expiresAt: issuedAt + leaseMs, from: "viewer" };
-  }
-  function newLease() {
-    return { active: false, sessionStart: 0, firstSentAt: 0, lastWriteAt: 0, lastIssuedAt: 0, leaseEnd: 0, reqs: [], end: null };
-  }
-  function leaseStart(st, nowMs) {
-    if (st.active) return { st, action: null };
-    if (st.lastWriteAt && nowMs - st.lastWriteAt < MIN_WRITE_GAP_MS) return { st: { ...st }, action: null, tooSoon: true };
-    return { st: { ...st, active: true, sessionStart: nowMs, firstSentAt: 0, reqs: [], end: null }, action: "write" };
-  }
-  function leaseWritten(st, nowMs, req) {
-    return { ...st, lastWriteAt: nowMs, lastIssuedAt: req.issuedAt, leaseEnd: req.expiresAt, firstSentAt: st.firstSentAt || nowMs, reqs: [...st.reqs, req.req].slice(-50) };
-  }
-  function leaseStop(st, reason = "stopped") {
-    if (!st.active) return { st, action: null };
-    return { st: { ...st, active: false, end: reason }, action: "delete" };
-  }
-  function answerFor(st, status) {
-    const w = status && status.watch;
-    if (!w || typeof w !== "object" || typeof w.req !== "string" || !st.reqs.includes(w.req)) return null;
-    return w;
-  }
-  function leaseTick(st, nowMs, answer) {
-    if (!st.active) return { st, action: null };
-    if (answer && answer.state === "refused") return leaseStop(st, "refused");
-    if (answer && answer.state === "rate_limited") return leaseStop(st, "rate_limited");
-    if (nowMs - st.sessionStart >= SESSION_MAX_MS) return leaseStop(st, "session_cap");
-    const answered = !!(answer && (answer.state === "active" || answer.answeredAt));
-    if (!answered && st.firstSentAt && nowMs - st.firstSentAt >= LEASE_MS) return leaseStop(st, "no_answer");
-    const left = st.leaseEnd - nowMs;
-    if (left < RENEW_WHEN_LEFT_MS && nowMs - st.lastWriteAt >= MIN_WRITE_GAP_MS) return { st, action: "write" };
-    return { st, action: null };
-  }
-  function leaseView(st, nowMs, answer) {
-    if (st.active) {
-      if (answer && (answer.state === "active" || answer.answeredAt)) return { name: "answered", answeredAt: answer.answeredAt || null, sentAt: st.firstSentAt, until: st.leaseEnd };
-      return { name: "sent", sentAt: st.firstSentAt, until: st.leaseEnd };
-    }
-    if (!st.end) return { name: "idle" };
-    if (st.end === "refused" || st.end === "rate_limited" || st.end === "no_answer") return { name: st.end, sentAt: st.firstSentAt };
-    if (st.end === "session_cap") return { name: "expired", sentAt: st.firstSentAt };
-    return { name: nowMs > st.leaseEnd ? "expired" : "stopped", sentAt: st.firstSentAt };
-  }
-  function pickStatus(current2, incoming) {
-    if (!incoming || typeof incoming !== "object" || incoming.v !== 1 || incoming.kind !== "status") return current2 || null;
-    if (!Number.isFinite(incoming.seq) || !Number.isFinite(incoming.at)) return current2 || null;
-    if (current2 && Number.isFinite(current2.seq) && incoming.seq < current2.seq) return current2;
-    return incoming;
-  }
-  function watchFix(status) {
-    const w = status && status.watch, f = status && status.fix;
-    if (!w || w.state !== "active" || !f) return null;
-    if (![f.t, f.lat, f.lon].every(Number.isFinite) || Math.abs(f.lat) > 90 || Math.abs(f.lon) > 180) return null;
-    return { t: f.t, lat: f.lat, lon: f.lon, accM: Number.isFinite(f.accM) ? f.accM : null };
-  }
-
-  // src/clock-text.mjs
-  var two = (n) => String(n).padStart(2, "0");
-  function fmtClock(ms, nowMs = Date.now()) {
-    if (!Number.isFinite(ms)) return "";
-    const d = new Date(ms), n = new Date(nowMs);
-    const hm = two(d.getHours()) + ":" + two(d.getMinutes());
-    const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
-    return sameDay ? hm : two(d.getDate()) + "." + two(d.getMonth() + 1) + " " + hm;
-  }
-  function fmtSpan(ms, { approx = false } = {}) {
-    const v = Number.isFinite(ms) && ms > 0 ? ms : 0;
-    const s = Math.round(v / 1e3);
-    let out;
-    if (s < 90) out = s + " s";
-    else if (v < 90 * 6e4) out = Math.round(v / 6e4) + " min";
-    else {
-      const m = Math.round(v / 6e4);
-      out = Math.floor(m / 60) + " h " + two(m % 60);
-    }
-    return (approx ? "~" : "") + out;
-  }
-
   // src/i18n/en.mjs
   var en_default = {
     "pair.err.expired": "The QR code expired before the phone answered. On the phone, open HopMap \u2192 Settings \u2192 \u201CPair a desktop app\u2026\u201D, check that it is signed in to the same Murena account, then try again.",
@@ -585,26 +211,1582 @@
     "gpx_local": ". Nothing was sent anywhere.",
     "gpx_none_day": "No trace points for this day on this computer: nothing to export.",
     "gpx_none_trip": "No trace points for this trip on this computer: nothing to export.",
-    "gpx_none_range": "No trace points in the shown range: nothing to export."
+    "gpx_none_range": "No trace points in the shown range: nothing to export.",
+    // Interface text (French version, FR-2)
+    "ui_doc_title": "HopMap Viewer \u2014 local trace",
+    "ui_brand_sub": "your phone's trace, hop by hop",
+    "ui_collapse_panel": "Collapse panel",
+    "ui_collapse_left": "Collapse left panel",
+    "ui_collapse_right": "Collapse right panel",
+    "ui_show_left": "Show left panel",
+    "ui_show_right": "Show right panel",
+    "ui_tab_live": "\u{1F438} Murena live",
+    "ui_tab_import": "\u{1F4E5} Import backup",
+    "ui_import_summary": "Import phone backup",
+    "ui_import_hint": "Load a <code>hopmap-backup-*.json</code> export from the Android app (Settings \u2192 Export; <code>findme-backup-*.json</code> from the old FindMe app also works), or a plaintext GeoJSON trace. If it contains a trace, it is displayed on the map (filtered + raw layers, \u2190 \u2192 to step through points). Live refresh from the Murena folder is paused while in this mode.",
+    "ui_history_summary": "Recent imports (local paths)",
+    "ui_history_hint": "Desktop app: paths of previously imported files, stored locally. Click one to load it again.",
+    "ui_loading": "loading\u2026",
+    "ui_pair_intro": "Pair once with your phone, then the trace opens by itself. Nothing leaves this computer except map tiles and the calls to your own Murena account.",
+    "pair_button": "\u{1F517} Pair this desktop with my phone",
+    "pair_button_another": "\u{1F517} Pair another phone",
+    "ui_disconnect": "Disconnect",
+    "ui_pair_warning": "\u26A0 This desktop is not paired with your phone yet. If you lose your phone, you won\u2019t be able to see where it is from here. Pair it now, while you still have it.",
+    "ui_rename_label": "Name of this phone (kept on this computer only):",
+    "ui_save": "Save",
+    "ui_cancel": "Cancel",
+    "ui_rename_hint": "Leave empty to use the name the phone sends.",
+    "ui_phones": "Phones",
+    "ui_phones_hint": "The eye shows or hides a phone on the map. Click a phone to select it: its details, \u2190 \u2192 stepping and the phases the phone supplied appear on the right.",
+    "ui_folders": "Folders",
+    "ui_device": "Device:",
+    "ui_rename_btn": "\u270E Rename",
+    "ui_rename_selected_title": "Rename the selected phone (kept on this computer only)",
+    "ui_autorefresh": "Auto-refresh every 30 s.",
+    "ui_refresh": "Refresh",
+    "ui_geojson_summary": "GeoJSON (step through the trace with \u2190 \u2192)",
+    "ui_advanced": "\u2699 Advanced",
+    "ui_forget_phone": "\u{1F5D1} Forget this phone",
+    "ui_forget_phone_title": "Remove the key of the selected phone from this computer (other paired phones stay)",
+    "ui_forget_account": "\u{1F5D1} Forget saved account",
+    "ui_forget_account_title": "Remove the pairing key and the Murena login saved in the OS keychain",
+    "ui_phones_diag_hint": "Phones (copy this if something looks wrong):",
+    "ui_phones_diag_aria": "Phones diagnostic",
+    "ui_compare_phones": "\u2696\uFE0F Compare phones",
+    "ui_compare_hint": "Choose the 2 backup JSON files: the reference (dev phone) and the phone to compare.",
+    "ui_reference": "Reference:",
+    "ui_compared": "Compared:",
+    "ui_view_map": "\u{1F5FA} Map",
+    "ui_view_analysis": "\u{1F4CB} Backup analysis",
+    "ui_view_phases": "\u{1F9ED} Phases",
+    "ui_view_days": "\u{1F4C5} Days",
+    "ui_view_stats": "\u{1F4CA} Stats",
+    "ui_follow_title": "Follow the latest position",
+    "ui_live_title": "Show only the last position of this phone (live view); press again for the whole trace",
+    "ui_live_aria": "Live view: last position only",
+    "ui_fit_title": "Fit the map to the whole trace",
+    "ui_zoom_in": "Zoom in",
+    "ui_zoom_out": "Zoom out",
+    "ui_empty_title": "No trace on the pond yet",
+    "ui_empty_text": "Pair this desktop with your phone once, and its trace shows up here, end-to-end encrypted. If you lose your phone, this is how you find it.",
+    "ui_empty_pair": "\u{1F517} Pair with my phone",
+    "ui_empty_import": "or import a backup file",
+    "ui_play_title": "Play / pause",
+    "ui_play_aria": "Play or pause the replay",
+    "ui_seek_aria": "Replay position",
+    "ui_speed_title": "Playback speed",
+    "ui_show_reference": "\u{1F441} show reference",
+    "ui_show_compared": "\u{1F441} show compared",
+    "ui_right_title": "Trace & point",
+    "mode_badge_live": "\u{1F438} murena live",
+    "ui_watch_button": "\u{1F4CD} Request position now",
+    "ui_filtered": "Filtered trace",
+    "ui_raw": "Raw",
+    "ui_range_aria": "Date range",
+    "ui_from": "From",
+    "ui_to": "To",
+    "ui_range_1h_title": "Last hour of the trace",
+    "ui_range_24h_title": "Last 24 hours of the trace",
+    "ui_range_all": "All",
+    "ui_range_all_title": "Show the whole trace",
+    "ui_color_activity": "\u{1F3A8} Colour hops by activity",
+    "ui_color_activity_title": "Colour each hop by the activity the phone recorded for it",
+    "ui_show_nongps": "Show non-GPS / coarse points",
+    "ui_show_nongps_title": "Also draw the points the phone did not measure with GPS (network, fused) and the coarse ones (accuracy above 100 m). Hidden by default; the point numbers do not change.",
+    "ui_park_title": "Parking flags of the trace view that are closer than this distance to each other are drawn as one flag; its popup lists the times. 0 = never group.",
+    "ui_rejected": "\u26A0 Rejected points",
+    "ui_download_geojson": "\u2B07 Download GeoJSON (decrypted, local)",
+    "ui_export_gpx_range": "\u2B07 Export GPX (shown range)",
+    "ui_export_gpx_range_title": "GPX 1.1 of the points shown on the map (the date range above). A gap starts a new segment. Nothing is sent anywhere.",
+    "ui_kbd_hint": "<kbd>\u2190</kbd> <kbd>\u2192</kbd> (map focused) step through the selected trace's points. The rejected toggle is only available in raw mode.",
+    "point_none": "No point selected yet \u2014 use \u2190 \u2192 or click a map point.",
+    "ui_pair_modal_title": "\u{1F517} Pair this desktop with your phone",
+    "ui_modal_cancel": "\u2716 Cancel",
+    "ui_close": "Close",
+    "not_connected": "(not connected)",
+    "err_workspace": "Cannot read your workspace ({error}). Retrying at the next refresh.",
+    "tree_unlisted": " (not listed: the viewer does not read it)",
+    "tree_show_device": "Click to show this device on the map",
+    "tree_sealed_badge": "sealed for this desktop",
+    "size_kb": "{n} KB",
+    "dev_tag_paired": "  \u2714 paired",
+    "dev_tag_not_paired": "  (not paired)",
+    "dev_tag_copy_missing": "  (no viewer copy: not paired)",
+    "dev_tag_key_stale": "  (key no longer opens the copy)",
+    "snapshot_as_of": "trace as of {at}",
+    "deltas_ignored": " ({n} delta file(s) ignored: this copy has no baseId, so it is updated daily only)",
+    "stale_warning": " \u26A0 last update from the phone {h} h ago (the phone only uploads when it has something new, so it may simply be idle or offline)",
+    "not_paired_yet": "This desktop is not paired yet: pair it with your phone (\u{1F517}) to read the trace.",
+    "not_paired_phone": "{name} is a phone this desktop is not paired with. Use \u201CPair another phone\u201D (\u{1F517}) to add it.",
+    "err_read_trace": "Cannot read the trace of {name}: {error}. Retrying at the next refresh.",
+    "err_copy_incomplete": "The copy of {name} on the server is empty or incomplete. Read again when the phone replaces it.",
+    "err_key_stale": `The saved key no longer opens this phone's trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (\u{1F517}). Not retrying until the file changes.`,
+    "trace_status": "Trace {n} pt(s) / {raw} \u2014 {snapshot}",
+    "trace_raw_on_phone": "raw stays on the phone",
+    "trace_raw_count": "raw {n} pt(s)",
+    "animal_frog": "Frog",
+    "animal_toad": "Toad",
+    "animal_tadpole": "Tadpole",
+    "animal_treefrog": "Tree frog",
+    "animal_frog_red": "Red frog",
+    "animal_toad_teal": "Teal toad",
+    "animal_tadpole_pink": "Pink tadpole",
+    "animal_treefrog_slate": "Slate tree frog",
+    "diag_none": "(no phone folder on the server, no saved pairing)",
+    "phone_not_paired": "not paired",
+    "phone_copy_missing": "paired before, but the folder holds no viewer copy: not paired",
+    "phone_key_stale": "the saved key no longer opens its copy",
+    "phone_gone": "No longer on the server",
+    "btn_pair_short": "\u{1F517} Pair",
+    "btn_pair_short_title": "Pair this desktop with a phone",
+    "btn_forget_short": "\u{1F5D1} Forget",
+    "btn_forget_short_title": "Remove the saved key of this phone from this computer",
+    "rename_title": "Rename this phone (kept on this computer only)",
+    "rename_aria": "Rename {name}",
+    "rename_placeholder": "e.g. Anna phone",
+    "dev_selected": "selected",
+    "dev_as_of": "as of {at}",
+    "dev_show_title": "Show on the map",
+    "dev_hide_title": "Hide on the map",
+    "dev_show_aria": "Show {name} on the map",
+    "dev_hide_aria": "Hide {name} on the map",
+    "dev_pick_title": "Select this phone: details, \u2190 \u2192 stepping, phases",
+    "forgot_unpaired": "Removed the saved key of a phone that is no longer paired.",
+    "forgot_key": "Key of this phone removed from this computer.",
+    "forgot_account": "Saved account forgotten: the pairing key and the Murena login were removed from this computer.",
+    "pad_not_gps": " ({provider}, not GPS)",
+    "pad_coarse": " (coarse)",
+    "popup_accuracy": "accuracy \xB1{m} m",
+    "popup_source": "source: {source}",
+    "popup_newer": "A newer, less precise fix (#{n}, {at}{acc}) is not shown.",
+    "current_position": "Current position",
+    "invalid_time": "invalid time",
+    "seen_last": "last seen {at}",
+    "seen_measured": "position measured {at}",
+    "gj_filtered": "// filtered trace \u2014 {n} pt(s)",
+    "gj_steps_click": " \u2014 \u2190 \u2192 steps here (click a map point to jump here)",
+    "gj_raw": "// raw measurements \u2014 {n} pt(s) (includes rejected points)",
+    "gj_steps": " \u2014 \u2190 \u2192 steps here",
+    "tip_rejected": " \u2014 REJECTED",
+    "tip_provisional": " (+{n} provisional)",
+    "kind_raw": "raw",
+    "kind_filtered": "filtered",
+    "point_status": "Point #{n} ({i}/{total}, {kind}) \u2014 {at}",
+    "point_status_acc": ", accuracy \xB1{m} m",
+    "point_status_rejected": " \u2014 rejected by the filter",
+    "pi_no_props": "(no properties)",
+    "pi_source": "source",
+    "pi_number": "number",
+    "pi_row_phone": "row stored by the phone",
+    "pi_row_time": "by time, 1-based",
+    "pi_activity": "activity: {label}",
+    "pi_prev": "\u2190 prev:",
+    "pi_next": "next \u2192:",
+    "pi_first": "(first point)",
+    "pi_last": "(last point)",
+    "pi_single": "single point \u2014 no prev/next",
+    "pi_rejected_vs": "\u26A0 rejected vs kept point",
+    "pi_distance": " \u2014 distance",
+    "pi_rejected_noref": "\u26A0 rejected \u2014 no previous kept point to compare against",
+    "pi_prov_one": "{n} provisional fix before this final point:",
+    "pi_prov_many": "{n} provisional fixes before this final point:",
+    "pi_from_final": " from final",
+    "pi_prov_rejected": " \xB7 rejected",
+    "pi_head_raw": "Raw point {i}/{n}",
+    "pi_head_filtered": "Filtered point {i}/{n}",
+    "pi_btn_rejected": "\u26A0 rejected by filter",
+    "pi_btn_kept": "\u2714 kept in trace",
+    "pi_lat": "latitude",
+    "pi_lon": "longitude",
+    "raw_on_phone": "Raw measurements stay on the phone: this phone no longer uploads them, so there is nothing to show in the raw view.",
+    "raw_only_provisional": "No final raw points available (only provisional fixes) for this trace",
+    "raw_none": "No raw points available for this trace",
+    "dl_nothing": "Nothing to download \u2014 unlock or import a trace first",
+    "dl_done": "Downloaded {name} \u2014 {n} filtered + {m} raw-only point(s), decrypted locally",
+    "map_raw_tip": "raw {at}",
+    "map_rejected_tip": "rejected {at}",
+    "range_info": "{n} of {total} trace point(s) in this range",
+    "range_info_empty": ": nothing here, widen the range or press All",
+    "imported_points": "{n} point(s) imported from {name}",
+    "imported_skipped": " ({n} skipped: not a point with valid coordinates)",
+    "err_not_backup": "Backup import failed: not a HopMap (or FindMe) backup (missing app.name/exportedAt)",
+    "backup_imported_trace": "Backup imported: {name} \u2014 trace displayed ({filtered} filtered / {raw} raw pts), {events} events",
+    "backup_imported_notrace": "Backup imported: {name} ({version}, {events} events) \u2014 no trace in this export",
+    "err_backup_json": "Backup import failed: not valid JSON ({error})",
+    "err_import_json": "Import failed: not valid JSON ({error})",
+    "history_none": "none yet",
+    "err_history_read": "Cannot read {path} \u2014 moved or deleted?",
+    "badge_import": "\u{1F4E5} import backup",
+    "import_mode_status": "Import mode \u2014 load a backup JSON to display it",
+    "act_walk": "walk",
+    "act_run": "run",
+    "act_bike": "bike",
+    "act_vehicle": "vehicle",
+    "act_rest": "rest",
+    "act_parking": "parking",
+    "act_unknown": "unknown",
+    "phase_distance": "distance {d}",
+    "phase_moving": "moving {time}",
+    "phase_ends_parking": "ends in a parking",
+    "phase_whole_trip": "(for the whole merged trip)",
+    "phase_confidence": "confidence {n} %",
+    "phase_refined": "refined",
+    "phase_user": "set by you",
+    "phases_trace_raw": "raw trace (final points, provisional excluded)",
+    "phases_trace_filtered": "filtered trace (kept points only)",
+    "phases_title": "\u{1F9ED} Phases \u2014 {trace}",
+    "phases_no_points": "No points: unlock the sealed trace or import a backup containing a trace.",
+    "phases_none_note": "This trace has no phases from the app (recorded by an older version)",
+    "phases_pts": "{n} pts",
+    "phases_summary": "{points} point(s) \u2192 {phases} phase(s), chronological, as the phone supplies them: a phase is a run of points with the same phase id. The activity, the confidence and the numbers are the phone's; this page measures nothing.",
+    "phases_summary_days": " Distance and moving time appear when day summaries are on in the app.",
+    "phases_none_in_phase": 'The phone put no point into a phase (all points read as "no phase").',
+    "phases_click_title": "Click to isolate this phase on the map",
+    "phases_dock_title": "\u{1F9ED} Phases",
+    "phases_dock_hint": "(click to isolate on map)",
+    "phase_isolated": "Phase #{n} \u2014 only its {count} point(s) shown on the map (click again to restore)",
+    "phase_detail_title": "\u{1F9ED} Phase #{n}",
+    "phase_reset": "\u21BA Reset \u2014 show all phases",
+    "phase_says": "What the phone says",
+    "phase_period": "Period",
+    "phase_points": "Points",
+    "phase_label": "Label",
+    "phase_numbers": "Phone numbers",
+    "phase_points_of": "Points of this phase ({n})",
+    "col_datetime": "datetime",
+    "col_accuracy": "accuracy",
+    "col_interval": "sampling interval",
+    "col_latlon": "lat, lon",
+    "an_slow": "Slow fixes (avg {avg}): the map updates late after each refresh.",
+    "an_reused": "{pct}% of positions are reused last-known (avg age {age} s): markers can lag behind the real position.",
+    "an_low_acc": "Low accuracy (avg \xB1{m} m): wide uncertainty circles, noisy trace.",
+    "an_gps_off": "GPS off: network-only fixes \u2192 accuracy of several km at cold start.",
+    "an_no_accel": "No accelerometer: movement detection falls back to GPS speed only \u2192 coarser adaptive intervals.",
+    "an_offline": "{n} offline cycle(s): positions were queued locally and sent later (possible gaps).",
+    "an_daemon": "{n} daemon publish(es): recording worked with the app closed.",
+    "an_errors": "{n} error line(s) in the log.",
+    "an_recording_off": "Recording was OFF at export time.",
+    "an_none": "none",
+    "trig_full": "GPS refresh \u2014 full cycle",
+    "trig_on_demand": "GPS refresh \u2014 full cycle (on demand)",
+    "trig_motion": "GPS refresh \u2014 motion cycle (unless debounced)",
+    "trig_label_only": "no GPS \u2014 motion label / interval update only",
+    "trig_recording_only": "recording only \u2014 no GPS",
+    "trig_info_only": "info only \u2014 no trigger",
+    "trig_heartbeat": "no GPS fix \u2014 re-publish of the kept position only",
+    "trig_motion_after": "motion cycle ran \u2014 GPS point recorded after the event",
+    "trig_debounced_before": "debounced \u2014 a cycle ran {s} s before, no GPS point after",
+    "trig_debounced": "no GPS point recorded (debounced or fix failed)",
+    "trig_refresh_after": "GPS refresh \u2014 point recorded after the event",
+    "trig_refresh_none": "no GPS point recorded after the event",
+    "an_pts": "{n} pt(s): ",
+    "an_no_trace": "no trace in backup",
+    "an_title": "\u{1F4CB} Backup analysis \u2014 {name}",
+    "an_device": "Device & app",
+    "an_app": "App",
+    "an_app_value": "{name} {version} (build {code})",
+    "an_exported": "Exported at",
+    "an_phone": "Phone",
+    "an_performance": "Performance",
+    "an_performance_value": "{ram} MB RAM \xB7 {cores} cores \xB7 {sensors} sensors \xB7 accelerometer {accel}",
+    "yes": "yes",
+    "no_upper": "NO",
+    "on": "on",
+    "off_upper": "OFF",
+    "an_providers": "Location providers",
+    "an_providers_value": "GPS {gps} \xB7 network {net}",
+    "an_measured": "Measured positions (from the diagnostic log)",
+    "an_fresh": "Fresh fixes",
+    "an_fresh_value": "{n} \u2014 avg latency {avg} (max {max}), avg accuracy \xB1{acc} m",
+    "an_fix_providers": "Fix providers",
+    "an_reused_label": "Reused last-known",
+    "an_reused_value": "{n} (avg age {age} s, max {max} s)",
+    "an_offline_label": "Offline cycles / daemon / errors",
+    "an_events": "Events",
+    "an_events_title": "Events \u2014 date & type ({n})",
+    "col_date": "Date",
+    "col_type": "Type",
+    "col_triggers": "Triggers",
+    "col_detail": "Detail",
+    "col_points": "Associated point(s)",
+    "an_no_events": 'No events in this backup \u2014 enable the "events" category in the app export.',
+    "an_settings": "App settings at export",
+    "an_retention": "Retention",
+    "an_days": "{n} days",
+    "an_intervals": "Refresh intervals",
+    "an_intervals_value": "vehicle {v} \xB7 walking {w} \xB7 stopped {s}",
+    "an_recording_active": "Recording active",
+    "an_means": "\u2192 What this means for HopMap results",
+    "an_nothing": "Nothing abnormal detected.",
+    "bool_true": "true",
+    "bool_false": "false",
+    "cmp_title": "\u2696\uFE0F Compare: {ref} (reference) vs {cmp}",
+    "cmp_hint": "Cells highlighted in yellow differ between the two phones \u2014 these are the likely causes of different HopMap behavior.",
+    "cmp_metric": "Metric",
+    "cmp_reference": "Reference ({name})",
+    "cmp_compared": "Compared ({name})",
+    "cmp_app_version": "App version",
+    "cmp_device": "Device",
+    "cmp_android": "Android / API",
+    "cmp_ram": "RAM (MB)",
+    "cmp_cores": "CPU cores",
+    "cmp_sensors": "Sensors",
+    "cmp_accel": "Accelerometer",
+    "cmp_gps": "GPS provider on",
+    "cmp_latency": "Avg fix latency",
+    "cmp_accuracy": "Avg accuracy (m)",
+    "cmp_offline": "Offline cycles",
+    "cmp_daemon": "Daemon publishes",
+    "cmp_errors": "Log errors",
+    "cmp_retention": "Retention (days)",
+    "cmp_intervals": "Intervals vehicle/walk/stop",
+    "cmp_pick": "Choose the 2 backup JSON files above (reference = dev phone, compared = other phone).",
+    "role_reference": "reference",
+    "role_compared": "compared",
+    "role_badge": "displaying: {role} \u2014 {name}",
+    "displaying": "Displaying {role}: {name}",
+    "displaying_trace": " (trace {filtered}/{raw} pts)",
+    "displaying_no_trace": " (no trace in this export)",
+    "connecting": "Connecting\u2026",
+    "creds_required": "e-mail and app password required",
+    "connected": "Connected \u2714 \u2014 {login}",
+    "connect_failed": "Connection failed: {error}",
+    "dav_403": "The local viewer refused the request: open the viewer with the link printed by 'npm start' (it holds the key of this launch), or use the desktop app.",
+    "dav_401": "Murena refused the e-mail / app password (wrong, or the app password was revoked). Create a new app password in Murena \u2192 Settings \u2192 Security.",
+    "dav_502": "Murena could not be reached ({error}). Check your connection and retry.",
+    "network_error_word": "network error",
+    "disconnected": "Disconnected.",
+    "pair_step1": "Step 1 of 4 \u2014 Connect to your Murena account",
+    "pair_step1_hint_keychain": "Murena e-mail + <b>app password</b> (Murena \u2192 Settings \u2192 Security). Used only to reach your own workspace over TLS; kept in this computer\u2019s keychain.",
+    "pair_step1_hint_memory": "Murena e-mail + <b>app password</b> (Murena \u2192 Settings \u2192 Security). Used only to reach your own workspace over TLS; kept in memory only.",
+    "ph_email": "Murena e-mail",
+    "ph_password": "App password",
+    "aria_password": "Murena app password",
+    "pair_other_server": "Advanced: another Nextcloud server",
+    "aria_server": "Server URL",
+    "pair_connect": "Connect",
+    "pair_step2": "Step 2 of 4 \u2014 Checking the connection\u2026",
+    "pair_step2_wait": "Contacting Murena and reading your workspace\u2026",
+    "pair_step3": "Step 3 of 4 \u2014 Scan this QR code with your phone",
+    "pair_step3_hint": "On your phone: <b>HopMap \u2192 Settings \u2192 \u201CPair a desktop app\u2026\u201D \u2192 Scan</b>. Use the scanner inside HopMap (not the camera app). The phone must be signed in to the same Murena account.",
+    "pair_qr_aria": "Pairing QR code",
+    "pair_waiting": "Waiting for your phone\u2026",
+    "pair_step4": "Step 4 of 4 \u2014 Compare the codes",
+    "pair_same_code": "Check that your phone shows the same code:",
+    "pair_sas_hint": "Same code \u2192 tap <b>Matches</b> on the phone.<br>Different code \u2192 tap <b>Doesn\u2019t match</b> on the phone, then <b>Codes differ</b> here: another phone may have scanned your QR code. Nothing is shared until you confirm on the phone.",
+    "pair_codes_differ_btn": "\u2716 Codes differ",
+    "pair_wait_publish": "Waiting for your phone to publish the trace for this desktop\u2026",
+    "pair_codes_differ": "Pairing stopped: the codes did not match. Nothing was shared with this desktop. Start again and make sure your own phone scans the QR code.",
+    "pair_done_title": "\u2714 Paired",
+    "pair_done_text": "Your phone sealed its trace for this desktop. The phone refreshes this copy regularly (HopMap \u2192 Settings \u2192 viewer re-seal interval). {keep}",
+    "pair_keep_keychain": "The key is kept in this computer\u2019s keychain, so the trace opens again after a restart.",
+    "pair_keep_memory": "Web version: the key is kept in memory only. Reloading the page means pairing again (the desktop app keeps it in the OS keychain).",
+    "pair_failed_title": "\u2716 Pairing failed",
+    "pair_retry": "Try again",
+    "pair.err.version": "Pairing failed: the phone answered with an unsupported version. Update both apps and try again.",
+    "pair.err.malformed": "Pairing failed: malformed answer from the phone. Try again.",
+    "pair.err.mismatch": "Pairing failed: the answer does not match this QR code (tampered or from another session). Try again.",
+    "pair.err.badKey": "Pairing failed: low-order or invalid public key",
+    "pair.err.lowOrder": "Pairing failed: low-order public key",
+    "err_seal_incomplete": "The sealed file is empty or incomplete ({n} bytes): the phone may still be uploading it.",
+    "err_seal_format": "Unknown sealed file format",
+    "err_other_pairing": "This trace was sealed for another pairing. Pair this desktop again: HopMap \u2192 Settings \u2192 \u201CPair a desktop app\u2026\u201D.",
+    "err_old_format": "Decrypted, but the content is not a trace (old format). Update the phone app and pair again.",
+    "err_unknown_kind": "Unknown sealed content (kind={kind})",
+    "err_no_trace": "Unknown sealed content (no trace)",
+    "err_timeout": "HTTP request timed out after {s} s (network)",
+    "err_network": "network error: {error}",
+    "err_interrupted": "{path} \u2192 download interrupted (network)",
+    "src_own_fresh": "own fresh fix",
+    "src_own_continuous": "own continuous GNSS fix",
+    "src_borrowed": "borrowed from another app",
+    "src_network": "network",
+    "src_fused": "fused",
+    "gap_label": "No data{duration}{movement}{why} between #{a} and #{b}",
+    "gap_for": " for {time}",
+    "gap_move_vehicle": "vehicle",
+    "gap_move_walking": "walking",
+    "dur_days": "{n} days",
+    "under_1_min": "under 1 min",
+    "phone_fallback": "Phone (id {id})",
+    "phone_fallback_plain": "Phone",
+    "namesrc_owner": "owner (set in the viewer)",
+    "namesrc_phone": "phone",
+    "namesrc_remembered": "remembered",
+    "namesrc_none": "none (fallback label)",
+    "diag_line": "{id}  state={state}  pairing={pairing}  copy listed={listed}  copy readable={readable}  name from={source}",
+    "diag_yes": "yes",
+    "diag_no": "no",
+    "diag_unknown": "unknown",
+    "map_parking_alt": "Parking",
+    "stats_period_aria": "Period",
+    "days_guess_mark": "?",
+    "family_walk": "Walk",
+    "family_run": "Run",
+    "family_bike": "Bike",
+    "family_car": "Car",
+    "family_public": "Public transport",
+    "family_other": "Other",
+    "date_wd_0": "Sun",
+    "date_wd_1": "Mon",
+    "date_wd_2": "Tue",
+    "date_wd_3": "Wed",
+    "date_wd_4": "Thu",
+    "date_wd_5": "Fri",
+    "date_wd_6": "Sat",
+    "date_mo_0": "Jan",
+    "date_mo_1": "Feb",
+    "date_mo_2": "Mar",
+    "date_mo_3": "Apr",
+    "date_mo_4": "May",
+    "date_mo_5": "Jun",
+    "date_mo_6": "Jul",
+    "date_mo_7": "Aug",
+    "date_mo_8": "Sep",
+    "date_mo_9": "Oct",
+    "date_mo_10": "Nov",
+    "date_mo_11": "Dec",
+    "date_month_0": "January",
+    "date_month_1": "February",
+    "date_month_2": "March",
+    "date_month_3": "April",
+    "date_month_4": "May",
+    "date_month_5": "June",
+    "date_month_6": "July",
+    "date_month_7": "August",
+    "date_month_8": "September",
+    "date_month_9": "October",
+    "date_month_10": "November",
+    "date_month_11": "December",
+    "dialog_import_title": "Import a HopMap backup or GeoJSON trace",
+    "dialog_import_filter": "HopMap backup / GeoJSON",
+    "menu_file": "File",
+    "menu_quit": "Quit",
+    "menu_edit": "Edit",
+    "menu_undo": "Undo",
+    "menu_redo": "Redo",
+    "menu_cut": "Cut",
+    "menu_copy": "Copy",
+    "menu_paste": "Paste",
+    "menu_select_all": "Select All",
+    "menu_view": "View",
+    "menu_reload": "Reload",
+    "menu_force_reload": "Force Reload",
+    "menu_devtools": "Toggle Developer Tools",
+    "menu_zoom_reset": "Actual Size",
+    "menu_zoom_in": "Zoom In",
+    "menu_zoom_out": "Zoom Out",
+    "menu_fullscreen": "Toggle Full Screen",
+    "menu_window": "Window",
+    "menu_minimize": "Minimize",
+    "menu_close": "Close"
+  };
+
+  // src/i18n/fr.mjs
+  var fr_default = {
+    "pair.err.expired": "Le code QR a expir\xE9 avant que le t\xE9l\xE9phone r\xE9ponde. Sur le t\xE9l\xE9phone, ouvrez HopMap \u2192 R\xE9glages \u2192 \xAB Associer une visionneuse de bureau\u2026 \xBB, v\xE9rifiez qu'il est connect\xE9 au m\xEAme compte Murena, puis r\xE9essayez.",
+    "pair.err.unreadable": "\xC9chec de l'association : r\xE9ponse du t\xE9l\xE9phone illisible. R\xE9essayez.",
+    "pair.err.sealTimeout": "Le t\xE9l\xE9phone n'a pas publi\xE9 la trace pour cet ordinateur au bout de {minutes} minutes. Sur le t\xE9l\xE9phone, touchez \xAB Correspond \xBB quand les deux codes sont identiques, et v\xE9rifiez qu'il est en ligne. Puis r\xE9essayez.",
+    "pair.err.clockAhead": "L'horloge de cet ordinateur avance d'environ {minutes} min sur celle du serveur : le t\xE9l\xE9phone refuse un code avec une heure fausse. Corrigez la date et l'heure (activez l'heure automatique) et r\xE9essayez.",
+    "unpair.autoForgotten": "Ce t\xE9l\xE9phone a dissoci\xE9 cet ordinateur ; ses donn\xE9es ont \xE9t\xE9 supprim\xE9es. Associez-le de nouveau avec le bouton de liaison (\u{1F517}).",
+    "unpair.copyDeleted": "Le t\xE9l\xE9phone a supprim\xE9 sa copie de la trace du serveur (par exemple apr\xE8s \xAB Supprimer toute ma trace \xBB) : rien n'est affich\xE9. L'association est conserv\xE9e ; la trace reviendra quand le t\xE9l\xE9phone enverra une nouvelle copie.",
+    "unpair.missingCopy": "La copie de ce t\xE9l\xE9phone destin\xE9e \xE0 la visionneuse est absente du serveur (la cl\xE9 est conserv\xE9e, la derni\xE8re trace reste \xE0 l'\xE9cran). Si vous avez dissoci\xE9 cet ordinateur sur un t\xE9l\xE9phone avec une ancienne application, utilisez Avanc\xE9 > \xAB Oublier ce t\xE9l\xE9phone \xBB ; sinon le t\xE9l\xE9phone enverra une nouvelle copie.",
+    "pair.err.clockBehind": "L'horloge de cet ordinateur retarde d'environ {minutes} min sur celle du serveur : le t\xE9l\xE9phone refuse un code avec une heure fausse. Corrigez la date et l'heure (activez l'heure automatique) et r\xE9essayez.",
+    "pair.countdown": "Ce code expire dans {time}",
+    "watch_sent": "Demande envoy\xE9e \xE0 {at} ; le t\xE9l\xE9phone v\xE9rifie au plus tard toutes les {every}.",
+    "watch_answered": "R\xE9ponse re\xE7ue \xE0 {at}.",
+    "watch_no_answer": "Aucune r\xE9ponse apr\xE8s {minutes} min. Le t\xE9l\xE9phone est peut-\xEAtre en veille, hors ligne ou utilise une ancienne version.",
+    "watch_refused": "Ce t\xE9l\xE9phone refuse les demandes de position (r\xE9glage sur le t\xE9l\xE9phone).",
+    "watch_rate_limited": "Le t\xE9l\xE9phone limite la dur\xE9e pendant laquelle il peut \xEAtre suivi ; r\xE9essayez plus tard.",
+    "watch_button": "Demander la position maintenant",
+    "watch_button_stop": "Arr\xEAter les demandes",
+    "watch_button_hint": "Demande au t\xE9l\xE9phone des mises \xE0 jour fr\xE9quentes pendant environ 10 minutes (renouvel\xE9es tant que cette fen\xEAtre reste ouverte). Rien n'est envoy\xE9 en clair ; la premi\xE8re r\xE9ponse peut prendre quelques minutes.",
+    "watch_slow": "Des mises \xE0 jour fr\xE9quentes ont \xE9t\xE9 demand\xE9es au t\xE9l\xE9phone ; la premi\xE8re r\xE9ponse peut prendre quelques minutes.",
+    "watch_until": "Mises \xE0 jour fr\xE9quentes jusqu'\xE0 {until}.",
+    "watch_expired": "La demande est termin\xE9e ; le t\xE9l\xE9phone est revenu \xE0 son rythme habituel.",
+    "watch_stopped": "Demande retir\xE9e.",
+    "watch_too_soon": "Attendez une minute avant de redemander.",
+    "watch_write_failed": "Impossible d'envoyer la demande. V\xE9rifiez la connexion et r\xE9essayez.",
+    "watch_fix_title": "Position demand\xE9e au t\xE9l\xE9phone",
+    "watch_fix_popup": "\xC0 {at}{acc}.",
+    "status_here_still": "Ici, immobile depuis {since} ({detail}).",
+    "status_detail_seen": "vu pour la derni\xE8re fois \xE0 {at}",
+    "status_detail_check": "v\xE9rifi\xE9 \xE0 {at}",
+    "status_detail_check_src": "v\xE9rifi\xE9 \xE0 {at}, {source}",
+    "status_src_gps": "GPS",
+    "status_src_approx": "approximative, pas GPS",
+    "status_detail_sent": "\xE9tat envoy\xE9 \xE0 {at}",
+    "status_detail_fix_src": "dernier relev\xE9 {source}",
+    "status_probably_still": "Probablement ici, immobile depuis {since} ; derni\xE8re v\xE9rification \xE0 {at}.",
+    "status_night_quiet": "Ici, immobile depuis {since} (mode nuit, {detail}).",
+    "status_warning": "Attention : {text}",
+    "status_moving": "En mouvement, mis \xE0 jour il y a {ago}.",
+    "status_overdue": "Aucune nouvelle depuis {at} (attendue toutes les {every}). Dernier \xE9tat connu : {laststate}. Le t\xE9l\xE9phone est peut-\xEAtre dans un tunnel ou sans r\xE9seau. Ne supposez pas qu\u2019il s\u2019agit de la position actuelle.",
+    "status_location_off": "La localisation est d\xE9sactiv\xE9e sur ce t\xE9l\xE9phone depuis {since}.",
+    "status_permission_missing": "HopMap n'a pas l'autorisation de localisation sur ce t\xE9l\xE9phone depuis {since}.",
+    "status_recording_disabled": "L'enregistrement est d\xE9sactiv\xE9 sur ce t\xE9l\xE9phone depuis {since}.",
+    "status_battery_saver": "L'\xE9conomiseur de batterie est activ\xE9 depuis {since} : les mises \xE0 jour peuvent \xEAtre en retard.",
+    "status_no_gps_fix": "Pas de signal GPS depuis {since} : le t\xE9l\xE9phone n\u2019obtient que des positions approximatives, le d\xE9placement est donc inconnu. Les positions sont de nouveau gard\xE9es quand il retrouve le signal.",
+    "status_no_network": "Le t\xE9l\xE9phone n\u2019a plus de r\xE9seau depuis {since} ; les positions sont gard\xE9es sur le t\xE9l\xE9phone et envoy\xE9es \xE0 la reconnexion.",
+    "status_upload_failing": "Les envois \xE9chouent depuis {since} ; les positions sont gard\xE9es sur le t\xE9l\xE9phone et envoy\xE9es quand cela refonctionne.",
+    "status_upload_failing_corrupt": "Les envois \xE9chouent depuis {since} : un fichier d\u2019historique sur le serveur est endommag\xE9 ; le t\xE9l\xE9phone le r\xE9pare. Les positions sont gard\xE9es sur le t\xE9l\xE9phone.",
+    "status_upload_failing_refused": "Les envois \xE9chouent depuis {since} : le serveur les a refus\xE9s. Les positions sont gard\xE9es sur le t\xE9l\xE9phone et envoy\xE9es quand cela refonctionne.",
+    "status_last_gasp_battery_low": "Dernier message \xE0 {at} : batterie faible (environ {pct} %). Le t\xE9l\xE9phone s'est peut-\xEAtre \xE9teint.",
+    "status_last_gasp_battery_low_nopct": "Dernier message \xE0 {at} : batterie faible. Le t\xE9l\xE9phone s'est peut-\xEAtre \xE9teint.",
+    "status_last_gasp_shutdown": "Dernier message \xE0 {at} : le t\xE9l\xE9phone s'\xE9teignait.",
+    "status_last_gasp_location_off": "Dernier message \xE0 {at} : la localisation a \xE9t\xE9 d\xE9sactiv\xE9e.",
+    "status_last_gasp_permission_revoked": "Dernier message \xE0 {at} : l'autorisation de localisation a \xE9t\xE9 retir\xE9e.",
+    "status_unknown_old_phone": "Vu pour la derni\xE8re fois \xE0 {at}. (Ce t\xE9l\xE9phone n\u2019annonce pas son \xE9tat.)",
+    "status_state_still": "immobile",
+    "status_state_walking": "\xE0 pied",
+    "status_state_vehicle": "en v\xE9hicule",
+    "status_state_moving": "en mouvement",
+    "status_state_unknown": "inconnu",
+    "status_state_unknown_now": "Derni\xE8res nouvelles {at}. Le mouvement est inconnu : cette position n'est pas forc\xE9ment actuelle.",
+    "status_not_current": "Derni\xE8re position connue (pas forc\xE9ment actuelle)",
+    "days_none": "Ce t\xE9l\xE9phone n'envoie pas de r\xE9sum\xE9s des jours",
+    "days_none_hint": "Vous pouvez toujours afficher n'importe quelle p\xE9riode sur la carte (p\xE9riode dans le panneau de droite) et l'exporter dans un fichier GPX.",
+    "days_no_phone": "S\xE9lectionnez un t\xE9l\xE9phone associ\xE9 (Murena en direct) pour voir ses jours.",
+    "days_empty": "Aucun jour pour l'instant. Les jours apparaissent quand le t\xE9l\xE9phone a enregistr\xE9 un trajet.",
+    "days_today": "Aujourd'hui",
+    "days_yesterday": "Hier",
+    "days_at_least_sp": "au moins ",
+    "days_at_least_no_trip": "au moins : aucun trajet enregistr\xE9",
+    "days_no_trip": "Aucun trajet",
+    "days_place_all_day": "{place}, toute la journ\xE9e",
+    "days_in_transit": "{dist} - {time} en d\xE9placement",
+    "days_steps": "{n} pas",
+    "days_place": "Lieu {n}",
+    "days_place_unnamed": "Lieu",
+    "days_avg": "{v} km/h en moyenne",
+    "days_origin_chosen": "Choisi sur le t\xE9l\xE9phone : {chosen}. Le t\xE9l\xE9phone avait devin\xE9 : {guess}.",
+    "days_origin_guessed": "Devin\xE9 par le t\xE9l\xE9phone : {guess}. Les corrections se font sur le t\xE9l\xE9phone.",
+    "days_gap_day": "Ce jour comporte des interruptions : les totaux sont des minimums (\xAB au moins \xBB).",
+    "days_gap_trip": "L'enregistrement comporte une interruption : la distance et la dur\xE9e sont des minimums (\xAB au moins \xBB). L'export est coup\xE9 \xE0 l'interruption.",
+    "days_merged": "{n} trajets de la m\xEAme activit\xE9 affich\xE9s en un seul",
+    "cal_view_list": "Liste",
+    "cal_view_calendar": "Calendrier",
+    "cal_prev_month": "Mois pr\xE9c\xE9dent",
+    "cal_next_month": "Mois suivant",
+    "cal_grid": "Calendrier de {month}, un point par activit\xE9 et par jour",
+    "cal_no_trip": "aucun trajet",
+    "cal_not_recorded": "rien d'enregistr\xE9",
+    "cal_outside": "hors de la p\xE9riode enregistr\xE9e",
+    "cal_size_1": "moins de 15 min",
+    "cal_size_2": "15 min \xE0 1 h",
+    "cal_size_3": "1 \xE0 3 h",
+    "cal_size_4": "plus de 3 h",
+    "cal_legend_size": "La taille du point indique le temps pass\xE9 :",
+    "cal_legend_ring": "Un anneau vide est un jour enregistr\xE9 sans trajet. Un jour sans marque n'a rien d'enregistr\xE9.",
+    "cal_open_timeline": "Ouvrir la chronologie",
+    "cal_card_hint": "Cliquez de nouveau sur le jour pour ouvrir sa chronologie.",
+    "days_day_empty": "Rien d'enregistr\xE9 ce jour-l\xE0.",
+    "days_back": "Jours",
+    "days_prev": "Jour pr\xE9c\xE9dent",
+    "days_next": "Jour suivant",
+    "days_show_on_map": "Afficher sur la carte",
+    "days_export_gpx": "Exporter en GPX",
+    "days_export_range": "Exporter en GPX la p\xE9riode affich\xE9e",
+    "mode_walk": "\xC0 pied",
+    "mode_run": "Course",
+    "mode_bike": "\xC0 v\xE9lo",
+    "mode_vehicle": "En v\xE9hicule",
+    "mode_car": "En voiture",
+    "mode_train": "En train",
+    "mode_bus": "En bus",
+    "mode_tram": "En tram",
+    "mode_other_vehicle": "Autre v\xE9hicule",
+    "mode_other": "Autre",
+    "gap_reason_location_off": "la localisation \xE9tait d\xE9sactiv\xE9e",
+    "gap_reason_permission_missing": "l'autorisation de localisation manquait",
+    "gap_reason_recording_off": "l'enregistrement \xE9tait d\xE9sactiv\xE9",
+    "gap_reason_process_restarted": "l\u2019application a red\xE9marr\xE9",
+    "gap_reason_alarm_late": "le t\xE9l\xE9phone \xE9tait en veille",
+    "gap_reason_service_overdue": "le t\xE9l\xE9phone \xE9tait en veille",
+    "gap_reason_timer_late": "le t\xE9l\xE9phone \xE9tait en veille",
+    "gap_reason_no_fix": "aucune position trouv\xE9e",
+    "gap_reason_no_gps_fix": "il n'y avait pas de signal GPS",
+    "gap_reason_unknown": "raison inconnue",
+    "stats_title": "Statistiques",
+    "stats_no_phone": "S\xE9lectionnez un t\xE9l\xE9phone associ\xE9 (Murena en direct) pour voir ses statistiques.",
+    "stats_empty": "Rien \xE0 afficher pour l'instant.",
+    "stats_week": "Semaine",
+    "stats_month": "Mois",
+    "stats_all": "Tout",
+    "stats_last_days": "Les {n} derniers jours",
+    "stats_note_gap_one": "{n} jour comportait des interruptions : les totaux sont des minimums (\xAB au moins \xBB).",
+    "stats_note_gap_many": "{n} jours comportaient des interruptions : les totaux sont des minimums (\xAB au moins \xBB).",
+    "stats_note_guess_one": "{n} trajet est devin\xE9.",
+    "stats_note_guess_many": "{n} trajets sont devin\xE9s.",
+    "stats_trips": "Trajets : {n}",
+    "stats_mean": "Vitesse moyenne {v} km/h",
+    "stats_typical": "Habituelle {v} km/h",
+    "stats_fast": "Rapide {v} km/h",
+    "stats_slow": "Lente {v} km/h",
+    "stats_steps_label": "Pas",
+    "stats_steps": "{mean} par jour en moyenne - record {best}",
+    "parking_popup": "Gar\xE9e \xE0 {at} - \xE0 {dist} de la position du t\xE9l\xE9phone",
+    "parking_popup_nodist": "Gar\xE9e \xE0 {at}",
+    "parking_group_popup": "Gar\xE9e ici {n} fois : {times}",
+    "parking_merge_label": "Grouper les stationnements \xE0 moins de",
+    "parking_merge_unit": "m",
+    "busy_opening": "Ouverture de la copie du t\xE9l\xE9phone... (la premi\xE8re fois, cela peut prendre environ 30 secondes)",
+    "busy_opening_n": "Ouverture de la copie du t\xE9l\xE9phone... {done} mises \xE0 jour lues sur {total}",
+    "busy_drawing": "Dessin de la trace ({n} points)...",
+    "busy_days": "Chargement des r\xE9sum\xE9s des jours...",
+    "busy_days_n": "Chargement des r\xE9sum\xE9s des jours... {done} sur {total}",
+    "busy_gpx": "Cr\xE9ation du fichier GPX...",
+    "busy_refresh": "Lecture de votre espace de travail...",
+    "busy_forget": "Oubli de ce t\xE9l\xE9phone...",
+    "busy_import": "Lecture du fichier...",
+    "busy_pairing": "Association : enregistrement de la cl\xE9 et ouverture de la copie du t\xE9l\xE9phone...",
+    "err_drawing": "Impossible de dessiner la trace : {error}",
+    "err_days": "Impossible de charger les r\xE9sum\xE9s des jours ({error}). La trace n'est pas affect\xE9e ; nouvel essai \xE0 la prochaine actualisation.",
+    "err_gpx": "Impossible de cr\xE9er le fichier GPX : {error}",
+    "err_forget": "Impossible d'oublier compl\xE8tement ce t\xE9l\xE9phone : {error}",
+    "err_import": "Impossible de lire le fichier : {error}",
+    "find_moment": "Trouver un moment",
+    "find_moment_button": "Trouver",
+    "find_moment_hint": "Choisissez un jour et une heure dans la p\xE9riode affich\xE9e : la carte va au point enregistr\xE9 le plus proche.",
+    "find_moment_empty": "Aucun point enregistr\xE9 sur cette p\xE9riode",
+    "find_moment_bad_input": "Saisissez un jour et une heure.",
+    "find_moment_outside": "Cette heure est en dehors de la p\xE9riode affich\xE9e. Ce jour-l\xE0, choisissez entre {from} et {to}.",
+    "find_moment_outside_period": "Cette heure est en dehors de la p\xE9riode affich\xE9e. Choisissez un moment entre {from} et {to}.",
+    "find_moment_exact": "Un point a \xE9t\xE9 enregistr\xE9 exactement \xE0 ce moment.",
+    "find_moment_before": "Le point le plus proche est {time} avant le moment demand\xE9.",
+    "find_moment_after": "Le point le plus proche est {time} apr\xE8s le moment demand\xE9.",
+    "find_moment_gap": "Rien n'a \xE9t\xE9 enregistr\xE9 entre {from} (point {n1}) et {to} (point {n2}).",
+    "find_moment_other_side": "De l'autre c\xF4t\xE9 de l'interruption : point {n} \xE0 {time}",
+    "find_moment_no_day": "Aucun point n'a \xE9t\xE9 enregistr\xE9 ce jour-l\xE0.",
+    "find_moment_still": "Le t\xE9l\xE9phone est rest\xE9 ici de {from} \xE0 {to}, il ne manque donc rien.",
+    "find_moment_activity": "Activit\xE9 \xE0 ce moment : {activity}",
+    "find_moment_act_walk": "\xE0 pied",
+    "find_moment_act_run": "course",
+    "find_moment_act_bike": "\xE0 v\xE9lo",
+    "find_moment_act_vehicle": "en v\xE9hicule",
+    "find_moment_act_rest": "au repos",
+    "find_moment_act_parking": "stationnement",
+    "find_moment_popup": "Point {n}, {at}",
+    "find_moment_accuracy": "pr\xE9cision d'environ {m} m",
+    "trace_gap_reason": "Avant ce point : {reason}",
+    "trace_gap_reason_process_restarted": "l'application avait \xE9t\xE9 arr\xEAt\xE9e par le syst\xE8me ou par vous, puis red\xE9marr\xE9e",
+    "trace_gap_reason_alarm_late": "le syst\xE8me a d\xE9livr\xE9 le r\xE9veil en retard (mode veille, mise en veille de l'application ou optimisation de la batterie)",
+    "trace_gap_reason_service_overdue": "le minuteur de l'application ne s'est pas ex\xE9cut\xE9 en veille profonde, le r\xE9veil du syst\xE8me a pris le relais",
+    "trace_gap_reason_timer_late": "le t\xE9l\xE9phone \xE9tait en veille profonde et le minuteur de l'application s'est ex\xE9cut\xE9 en retard",
+    "trace_gap_reason_location_off": "la localisation \xE9tait d\xE9sactiv\xE9e",
+    "trace_gap_reason_permission_missing": "l'autorisation de localisation manquait",
+    "trace_gap_reason_recording_off": "l'enregistrement \xE9tait d\xE9sactiv\xE9",
+    "trace_gap_reason_no_fix": "aucune position exploitable n'a pu \xEAtre mesur\xE9e",
+    "trace_gap_reason_no_gps_fix": "il n'y avait pas de signal GPS",
+    "trace_gap_reason_unknown": "raison inconnue",
+    "gpx_done": "{name} t\xE9l\xE9charg\xE9 : {tracks} trace(s)",
+    "gpx_parts": ", export\xE9 en {parts} parties (l'enregistrement comporte une interruption)",
+    "gpx_local": ". Rien n'a \xE9t\xE9 envoy\xE9.",
+    "gpx_none_day": "Aucun point de trace pour ce jour sur cet ordinateur : rien \xE0 exporter.",
+    "gpx_none_trip": "Aucun point de trace pour ce trajet sur cet ordinateur : rien \xE0 exporter.",
+    "gpx_none_range": "Aucun point de trace dans la p\xE9riode affich\xE9e : rien \xE0 exporter.",
+    "ui_doc_title": "HopMap Viewer \u2014 trace locale",
+    "ui_brand_sub": "la trace de votre t\xE9l\xE9phone, bond apr\xE8s bond",
+    "ui_collapse_panel": "Replier le panneau",
+    "ui_collapse_left": "Replier le panneau de gauche",
+    "ui_collapse_right": "Replier le panneau de droite",
+    "ui_show_left": "Afficher le panneau de gauche",
+    "ui_show_right": "Afficher le panneau de droite",
+    "ui_tab_live": "\u{1F438} Murena en direct",
+    "ui_tab_import": "\u{1F4E5} Importer",
+    "ui_import_summary": "Importer une sauvegarde du t\xE9l\xE9phone",
+    "ui_import_hint": "Chargez un export <code>hopmap-backup-*.json</code> de l'application Android (R\xE9glages \u2192 Exporter une sauvegarde de diagnostic ; un <code>findme-backup-*.json</code> de l'ancienne application FindMe convient aussi), ou une trace GeoJSON en clair. S'il contient une trace, elle est affich\xE9e sur la carte (couches filtr\xE9e et brute, \u2190 \u2192 pour parcourir les points). L'actualisation en direct depuis le dossier Murena est suspendue dans ce mode.",
+    "ui_history_summary": "Imports r\xE9cents (chemins locaux)",
+    "ui_history_hint": "Visionneuse de bureau : chemins des fichiers d\xE9j\xE0 import\xE9s, enregistr\xE9s sur cet ordinateur. Cliquez sur l'un d'eux pour le recharger.",
+    "ui_loading": "chargement\u2026",
+    "ui_pair_intro": "Associez votre t\xE9l\xE9phone une fois, puis la trace s'ouvre toute seule. Rien ne quitte cet ordinateur, hormis les tuiles de la carte et les appels \xE0 votre propre compte Murena.",
+    "pair_button": "\u{1F517} Associer cet ordinateur \xE0 mon t\xE9l\xE9phone",
+    "pair_button_another": "\u{1F517} Associer un autre t\xE9l\xE9phone",
+    "ui_disconnect": "Se d\xE9connecter",
+    "ui_pair_warning": "\u26A0 Cet ordinateur n'est pas encore associ\xE9 \xE0 votre t\xE9l\xE9phone. Si vous perdez votre t\xE9l\xE9phone, vous ne pourrez pas voir d'ici o\xF9 il se trouve. Associez-le maintenant, tant que vous l'avez.",
+    "ui_rename_label": "Nom de ce t\xE9l\xE9phone (conserv\xE9 sur cet ordinateur uniquement) :",
+    "ui_save": "Enregistrer",
+    "ui_cancel": "Annuler",
+    "ui_rename_hint": "Laissez vide pour utiliser le nom envoy\xE9 par le t\xE9l\xE9phone.",
+    "ui_phones": "T\xE9l\xE9phones",
+    "ui_phones_hint": "L'\u0153il affiche ou masque un t\xE9l\xE9phone sur la carte. Cliquez sur un t\xE9l\xE9phone pour le s\xE9lectionner : ses d\xE9tails, le parcours \u2190 \u2192 et les phases fournies par le t\xE9l\xE9phone apparaissent \xE0 droite.",
+    "ui_folders": "Dossiers",
+    "ui_device": "Appareil :",
+    "ui_rename_btn": "\u270E Renommer",
+    "ui_rename_selected_title": "Renommer le t\xE9l\xE9phone s\xE9lectionn\xE9 (conserv\xE9 sur cet ordinateur uniquement)",
+    "ui_autorefresh": "Actualisation automatique toutes les 30 s.",
+    "ui_refresh": "Actualiser",
+    "ui_geojson_summary": "GeoJSON (parcourir la trace avec \u2190 \u2192)",
+    "ui_advanced": "\u2699 Avanc\xE9",
+    "ui_forget_phone": "\u{1F5D1} Oublier ce t\xE9l\xE9phone",
+    "ui_forget_phone_title": "Supprimer de cet ordinateur la cl\xE9 du t\xE9l\xE9phone s\xE9lectionn\xE9 (les autres t\xE9l\xE9phones associ\xE9s restent)",
+    "ui_forget_account": "\u{1F5D1} Oublier le compte enregistr\xE9",
+    "ui_forget_account_title": "Supprimer la cl\xE9 d'association et l'identifiant Murena enregistr\xE9s dans le trousseau du syst\xE8me",
+    "ui_phones_diag_hint": "T\xE9l\xE9phones (copiez ceci si quelque chose semble anormal) :",
+    "ui_phones_diag_aria": "Diagnostic des t\xE9l\xE9phones",
+    "ui_compare_phones": "\u2696\uFE0F Comparer des t\xE9l\xE9phones",
+    "ui_compare_hint": "Choisissez les 2 fichiers JSON de sauvegarde : la r\xE9f\xE9rence (t\xE9l\xE9phone de d\xE9veloppement) et le t\xE9l\xE9phone \xE0 comparer.",
+    "ui_reference": "R\xE9f\xE9rence :",
+    "ui_compared": "Compar\xE9 :",
+    "ui_view_map": "\u{1F5FA} Carte",
+    "ui_view_analysis": "\u{1F4CB} Analyse de la sauvegarde",
+    "ui_view_phases": "\u{1F9ED} Phases",
+    "ui_view_days": "\u{1F4C5} Jours",
+    "ui_view_stats": "\u{1F4CA} Statistiques",
+    "ui_follow_title": "Suivre la derni\xE8re position",
+    "ui_live_title": "N'afficher que la derni\xE8re position de ce t\xE9l\xE9phone (vue en direct) ; appuyez de nouveau pour toute la trace",
+    "ui_live_aria": "Vue en direct : derni\xE8re position uniquement",
+    "ui_fit_title": "Cadrer la carte sur toute la trace",
+    "ui_zoom_in": "Zoom avant",
+    "ui_zoom_out": "Zoom arri\xE8re",
+    "ui_empty_title": "Pas encore de trace sur l'\xE9tang",
+    "ui_empty_text": "Associez une fois cet ordinateur \xE0 votre t\xE9l\xE9phone : sa trace appara\xEEt ici, chiffr\xE9e de bout en bout. Si vous perdez votre t\xE9l\xE9phone, c'est ainsi que vous le retrouvez.",
+    "ui_empty_pair": "\u{1F517} Associer mon t\xE9l\xE9phone",
+    "ui_empty_import": "ou importer un fichier de sauvegarde",
+    "ui_play_title": "Lecture / pause",
+    "ui_play_aria": "Lancer ou mettre en pause la relecture",
+    "ui_seek_aria": "Position de la relecture",
+    "ui_speed_title": "Vitesse de relecture",
+    "ui_show_reference": "\u{1F441} afficher la r\xE9f\xE9rence",
+    "ui_show_compared": "\u{1F441} afficher le compar\xE9",
+    "ui_right_title": "Trace et point",
+    "mode_badge_live": "\u{1F438} murena en direct",
+    "ui_watch_button": "\u{1F4CD} Demander la position maintenant",
+    "ui_filtered": "Trace filtr\xE9e",
+    "ui_raw": "Brute",
+    "ui_range_aria": "P\xE9riode",
+    "ui_from": "Du",
+    "ui_to": "Au",
+    "ui_range_1h_title": "Derni\xE8re heure de la trace",
+    "ui_range_24h_title": "Derni\xE8res 24 heures de la trace",
+    "ui_range_all": "Tout",
+    "ui_range_all_title": "Afficher toute la trace",
+    "ui_color_activity": "\u{1F3A8} Colorer les bonds par activit\xE9",
+    "ui_color_activity_title": "Colorer chaque bond selon l'activit\xE9 enregistr\xE9e par le t\xE9l\xE9phone",
+    "ui_show_nongps": "Afficher les points non GPS / impr\xE9cis",
+    "ui_show_nongps_title": "Dessiner aussi les points que le t\xE9l\xE9phone n'a pas mesur\xE9s par GPS (r\xE9seau, fusionn\xE9e) et les points impr\xE9cis (pr\xE9cision au-del\xE0 de 100 m). Masqu\xE9s par d\xE9faut ; la num\xE9rotation des points ne change pas.",
+    "ui_park_title": "Les rep\xE8res de stationnement de la vue de la trace plus proches les uns des autres que cette distance sont r\xE9unis en un seul ; sa bulle liste les heures. 0 = ne jamais grouper.",
+    "ui_rejected": "\u26A0 Points rejet\xE9s",
+    "ui_download_geojson": "\u2B07 T\xE9l\xE9charger le GeoJSON (d\xE9chiffr\xE9, local)",
+    "ui_export_gpx_range": "\u2B07 Exporter en GPX (p\xE9riode affich\xE9e)",
+    "ui_export_gpx_range_title": "GPX 1.1 des points affich\xE9s sur la carte (p\xE9riode ci-dessus). Une interruption commence un nouveau segment. Rien n'est envoy\xE9.",
+    "ui_kbd_hint": "<kbd>\u2190</kbd> <kbd>\u2192</kbd> (carte active) parcourent les points de la trace s\xE9lectionn\xE9e. Le bouton des points rejet\xE9s n'est disponible qu'en mode brut.",
+    "point_none": "Aucun point s\xE9lectionn\xE9 \u2014 utilisez \u2190 \u2192 ou cliquez sur un point de la carte.",
+    "ui_pair_modal_title": "\u{1F517} Associer cet ordinateur \xE0 votre t\xE9l\xE9phone",
+    "ui_modal_cancel": "\u2716 Annuler",
+    "ui_close": "Fermer",
+    "not_connected": "(non connect\xE9)",
+    "err_workspace": "Impossible de lire votre espace de travail ({error}). Nouvel essai \xE0 la prochaine actualisation.",
+    "tree_unlisted": " (non list\xE9 : la visionneuse ne le lit pas)",
+    "tree_show_device": "Cliquez pour afficher cet appareil sur la carte",
+    "tree_sealed_badge": "scell\xE9 pour cet ordinateur",
+    "size_kb": "{n} Ko",
+    "dev_tag_paired": "  \u2714 associ\xE9",
+    "dev_tag_not_paired": "  (non associ\xE9)",
+    "dev_tag_copy_missing": "  (pas de copie pour la visionneuse : non associ\xE9)",
+    "dev_tag_key_stale": "  (la cl\xE9 n'ouvre plus la copie)",
+    "snapshot_as_of": "trace au {at}",
+    "deltas_ignored": " ({n} fichier(s) delta ignor\xE9(s) : cette copie n'a pas de baseId, elle n'est donc mise \xE0 jour qu'une fois par jour)",
+    "stale_warning": " \u26A0 derni\xE8re mise \xE0 jour du t\xE9l\xE9phone il y a {h} h (le t\xE9l\xE9phone n'envoie que lorsqu'il a du nouveau : il est peut-\xEAtre simplement inactif ou hors ligne)",
+    "not_paired_yet": "Cet ordinateur n'est pas encore associ\xE9 : associez-le \xE0 votre t\xE9l\xE9phone (\u{1F517}) pour lire la trace.",
+    "not_paired_phone": "{name} est un t\xE9l\xE9phone auquel cet ordinateur n'est pas associ\xE9. Utilisez \xAB Associer un autre t\xE9l\xE9phone \xBB (\u{1F517}) pour l'ajouter.",
+    "err_read_trace": "Impossible de lire la trace de {name} : {error}. Nouvel essai \xE0 la prochaine actualisation.",
+    "err_copy_incomplete": "La copie de {name} sur le serveur est vide ou incompl\xE8te. Elle sera relue quand le t\xE9l\xE9phone la remplacera.",
+    "err_key_stale": "La cl\xE9 enregistr\xE9e n'ouvre plus la trace de ce t\xE9l\xE9phone (il a probablement \xE9t\xE9 associ\xE9 \xE0 un autre ordinateur). Utilisez Avanc\xE9 > \xAB Oublier ce t\xE9l\xE9phone \xBB, puis associez-le de nouveau (\u{1F517}). Pas de nouvel essai tant que le fichier ne change pas.",
+    "trace_status": "Trace {n} pt(s) / {raw} \u2014 {snapshot}",
+    "trace_raw_on_phone": "la trace brute reste sur le t\xE9l\xE9phone",
+    "trace_raw_count": "brute {n} pt(s)",
+    "animal_frog": "Grenouille",
+    "animal_toad": "Crapaud",
+    "animal_tadpole": "T\xEAtard",
+    "animal_treefrog": "Rainette",
+    "animal_frog_red": "Grenouille rouge",
+    "animal_toad_teal": "Crapaud turquoise",
+    "animal_tadpole_pink": "T\xEAtard rose",
+    "animal_treefrog_slate": "Rainette ardoise",
+    "diag_none": "(aucun dossier de t\xE9l\xE9phone sur le serveur, aucune association enregistr\xE9e)",
+    "phone_not_paired": "non associ\xE9",
+    "phone_copy_missing": "associ\xE9 auparavant, mais le dossier ne contient aucune copie pour la visionneuse : non associ\xE9",
+    "phone_key_stale": "la cl\xE9 enregistr\xE9e n'ouvre plus sa copie",
+    "phone_gone": "N'est plus sur le serveur",
+    "btn_pair_short": "\u{1F517} Associer",
+    "btn_pair_short_title": "Associer cet ordinateur \xE0 un t\xE9l\xE9phone",
+    "btn_forget_short": "\u{1F5D1} Oublier",
+    "btn_forget_short_title": "Supprimer de cet ordinateur la cl\xE9 enregistr\xE9e de ce t\xE9l\xE9phone",
+    "rename_title": "Renommer ce t\xE9l\xE9phone (conserv\xE9 sur cet ordinateur uniquement)",
+    "rename_aria": "Renommer {name}",
+    "rename_placeholder": "p. ex. T\xE9l\xE9phone d'Anna",
+    "dev_selected": "s\xE9lectionn\xE9",
+    "dev_as_of": "au {at}",
+    "dev_show_title": "Afficher sur la carte",
+    "dev_hide_title": "Masquer sur la carte",
+    "dev_show_aria": "Afficher {name} sur la carte",
+    "dev_hide_aria": "Masquer {name} sur la carte",
+    "dev_pick_title": "S\xE9lectionner ce t\xE9l\xE9phone : d\xE9tails, parcours \u2190 \u2192, phases",
+    "forgot_unpaired": "Cl\xE9 d'un t\xE9l\xE9phone qui n'est plus associ\xE9 supprim\xE9e.",
+    "forgot_key": "Cl\xE9 de ce t\xE9l\xE9phone supprim\xE9e de cet ordinateur.",
+    "forgot_account": "Compte enregistr\xE9 oubli\xE9 : la cl\xE9 d'association et l'identifiant Murena ont \xE9t\xE9 supprim\xE9s de cet ordinateur.",
+    "pad_not_gps": " ({provider}, pas GPS)",
+    "pad_coarse": " (impr\xE9cis)",
+    "popup_accuracy": "pr\xE9cision \xB1{m} m",
+    "popup_source": "source : {source}",
+    "popup_newer": "Un relev\xE9 plus r\xE9cent mais moins pr\xE9cis (#{n}, {at}{acc}) n'est pas affich\xE9.",
+    "current_position": "Position actuelle",
+    "invalid_time": "heure non valide",
+    "seen_last": "vu pour la derni\xE8re fois \xE0 {at}",
+    "seen_measured": "position mesur\xE9e \xE0 {at}",
+    "gj_filtered": "// trace filtr\xE9e \u2014 {n} pt(s)",
+    "gj_steps_click": " \u2014 \u2190 \u2192 parcourt ici (cliquez sur un point de la carte pour y aller)",
+    "gj_raw": "// mesures brutes \u2014 {n} pt(s) (points rejet\xE9s compris)",
+    "gj_steps": " \u2014 \u2190 \u2192 parcourt ici",
+    "tip_rejected": " \u2014 REJET\xC9",
+    "tip_provisional": " (+{n} provisoire(s))",
+    "kind_raw": "brute",
+    "kind_filtered": "filtr\xE9e",
+    "point_status": "Point #{n} ({i}/{total}, {kind}) \u2014 {at}",
+    "point_status_acc": ", pr\xE9cision \xB1{m} m",
+    "point_status_rejected": " \u2014 rejet\xE9 par le filtre",
+    "pi_no_props": "(aucune propri\xE9t\xE9)",
+    "pi_source": "source",
+    "pi_number": "num\xE9ro",
+    "pi_row_phone": "ligne enregistr\xE9e par le t\xE9l\xE9phone",
+    "pi_row_time": "par heure, \xE0 partir de 1",
+    "pi_activity": "activit\xE9 : {label}",
+    "pi_prev": "\u2190 pr\xE9c\xE9dent :",
+    "pi_next": "suivant \u2192 :",
+    "pi_first": "(premier point)",
+    "pi_last": "(dernier point)",
+    "pi_single": "point unique \u2014 ni pr\xE9c\xE9dent ni suivant",
+    "pi_rejected_vs": "\u26A0 rejet\xE9 par rapport au point conserv\xE9",
+    "pi_distance": " \u2014 distance",
+    "pi_rejected_noref": "\u26A0 rejet\xE9 \u2014 aucun point conserv\xE9 pr\xE9c\xE9dent \xE0 comparer",
+    "pi_prov_one": "{n} relev\xE9 provisoire avant ce point final :",
+    "pi_prov_many": "{n} relev\xE9s provisoires avant ce point final :",
+    "pi_from_final": " du point final",
+    "pi_prov_rejected": " \xB7 rejet\xE9",
+    "pi_head_raw": "Point brut {i}/{n}",
+    "pi_head_filtered": "Point filtr\xE9 {i}/{n}",
+    "pi_btn_rejected": "\u26A0 rejet\xE9 par le filtre",
+    "pi_btn_kept": "\u2714 conserv\xE9 dans la trace",
+    "pi_lat": "latitude",
+    "pi_lon": "longitude",
+    "raw_on_phone": "Les mesures brutes restent sur le t\xE9l\xE9phone : ce t\xE9l\xE9phone ne les envoie plus, il n'y a donc rien \xE0 afficher dans la vue brute.",
+    "raw_only_provisional": "Aucun point brut final pour cette trace (seulement des relev\xE9s provisoires)",
+    "raw_none": "Aucun point brut pour cette trace",
+    "dl_nothing": "Rien \xE0 t\xE9l\xE9charger \u2014 ouvrez ou importez d'abord une trace",
+    "dl_done": "{name} t\xE9l\xE9charg\xE9 \u2014 {n} point(s) filtr\xE9s + {m} uniquement bruts, d\xE9chiffr\xE9s sur cet ordinateur",
+    "map_raw_tip": "brut {at}",
+    "map_rejected_tip": "rejet\xE9 {at}",
+    "range_info": "{n} point(s) de trace sur {total} dans cette p\xE9riode",
+    "range_info_empty": ": rien ici, \xE9largissez la p\xE9riode ou appuyez sur Tout",
+    "imported_points": "{n} point(s) import\xE9s de {name}",
+    "imported_skipped": " ({n} ignor\xE9s : pas un point avec des coordonn\xE9es valides)",
+    "err_not_backup": "\xC9chec de l'import : ce n'est pas une sauvegarde HopMap (ou FindMe) (app.name/exportedAt manquant)",
+    "backup_imported_trace": "Sauvegarde import\xE9e : {name} \u2014 trace affich\xE9e ({filtered} pts filtr\xE9s / {raw} bruts), {events} \xE9v\xE9nements",
+    "backup_imported_notrace": "Sauvegarde import\xE9e : {name} ({version}, {events} \xE9v\xE9nements) \u2014 aucune trace dans cet export",
+    "err_backup_json": "\xC9chec de l'import de la sauvegarde : JSON non valide ({error})",
+    "err_import_json": "\xC9chec de l'import : JSON non valide ({error})",
+    "history_none": "aucun pour l'instant",
+    "err_history_read": "Impossible de lire {path} \u2014 d\xE9plac\xE9 ou supprim\xE9 ?",
+    "badge_import": "\u{1F4E5} import de sauvegarde",
+    "import_mode_status": "Mode import \u2014 chargez une sauvegarde JSON pour l'afficher",
+    "act_walk": "\xC0 pied",
+    "act_run": "Course",
+    "act_bike": "\xC0 v\xE9lo",
+    "act_vehicle": "En v\xE9hicule",
+    "act_rest": "Repos",
+    "act_parking": "Stationnement",
+    "act_unknown": "Inconnue",
+    "phase_distance": "distance {d}",
+    "phase_moving": "en mouvement {time}",
+    "phase_ends_parking": "se termine par un stationnement",
+    "phase_whole_trip": "(pour tout le trajet regroup\xE9)",
+    "phase_confidence": "confiance {n} %",
+    "phase_refined": "affin\xE9e",
+    "phase_user": "d\xE9finie par vous",
+    "phases_trace_raw": "trace brute (points finaux, provisoires exclus)",
+    "phases_trace_filtered": "trace filtr\xE9e (points conserv\xE9s uniquement)",
+    "phases_title": "\u{1F9ED} Phases \u2014 {trace}",
+    "phases_no_points": "Aucun point : ouvrez la trace scell\xE9e ou importez une sauvegarde contenant une trace.",
+    "phases_none_note": "Cette trace n'a pas de phases fournies par l'application (enregistr\xE9e par une ancienne version)",
+    "phases_pts": "{n} pts",
+    "phases_summary": "{points} point(s) \u2192 {phases} phase(s), dans l'ordre chronologique, telles que le t\xE9l\xE9phone les fournit : une phase est une suite de points ayant le m\xEAme identifiant de phase. L'activit\xE9, la confiance et les chiffres viennent du t\xE9l\xE9phone ; cette page ne mesure rien.",
+    "phases_summary_days": " La distance et le temps en mouvement apparaissent quand les r\xE9sum\xE9s des jours sont activ\xE9s dans l'application.",
+    "phases_none_in_phase": "Le t\xE9l\xE9phone n'a plac\xE9 aucun point dans une phase (tous les points sont \xAB sans phase \xBB).",
+    "phases_click_title": "Cliquez pour isoler cette phase sur la carte",
+    "phases_dock_title": "\u{1F9ED} Phases",
+    "phases_dock_hint": "(cliquez pour isoler sur la carte)",
+    "phase_isolated": "Phase #{n} \u2014 seuls ses {count} point(s) sont affich\xE9s sur la carte (cliquez de nouveau pour r\xE9tablir)",
+    "phase_detail_title": "\u{1F9ED} Phase #{n}",
+    "phase_reset": "\u21BA R\xE9initialiser \u2014 afficher toutes les phases",
+    "phase_says": "Ce que dit le t\xE9l\xE9phone",
+    "phase_period": "P\xE9riode",
+    "phase_points": "Points",
+    "phase_label": "Libell\xE9",
+    "phase_numbers": "Chiffres du t\xE9l\xE9phone",
+    "phase_points_of": "Points de cette phase ({n})",
+    "col_datetime": "date et heure",
+    "col_accuracy": "pr\xE9cision",
+    "col_interval": "intervalle d'\xE9chantillonnage",
+    "col_latlon": "lat, lon",
+    "an_slow": "Relev\xE9s lents (moyenne {avg}) : la carte se met \xE0 jour avec retard apr\xE8s chaque actualisation.",
+    "an_reused": "{pct} % des positions sont une derni\xE8re position connue r\xE9utilis\xE9e (\xE2ge moyen {age} s) : les rep\xE8res peuvent \xEAtre en retard sur la position r\xE9elle.",
+    "an_low_acc": "Faible pr\xE9cision (moyenne \xB1{m} m) : grands cercles d'incertitude, trace bruit\xE9e.",
+    "an_gps_off": "GPS d\xE9sactiv\xE9 : relev\xE9s par le r\xE9seau seul \u2192 pr\xE9cision de plusieurs km au d\xE9marrage \xE0 froid.",
+    "an_no_accel": "Pas d'acc\xE9l\xE9rom\xE8tre : la d\xE9tection de mouvement se limite \xE0 la vitesse GPS \u2192 intervalles adaptatifs plus grossiers.",
+    "an_offline": "{n} cycle(s) hors ligne : les positions ont \xE9t\xE9 mises en attente puis envoy\xE9es plus tard (interruptions possibles).",
+    "an_daemon": "{n} publication(s) par le service d'arri\xE8re-plan : l'enregistrement a fonctionn\xE9 application ferm\xE9e.",
+    "an_errors": "{n} ligne(s) d'erreur dans le journal.",
+    "an_recording_off": "L'enregistrement \xE9tait D\xC9SACTIV\xC9 au moment de l'export.",
+    "an_none": "aucun",
+    "trig_full": "actualisation GPS \u2014 cycle complet",
+    "trig_on_demand": "actualisation GPS \u2014 cycle complet (\xE0 la demande)",
+    "trig_motion": "actualisation GPS \u2014 cycle de mouvement (sauf anti-rebond)",
+    "trig_label_only": "pas de GPS \u2014 mise \xE0 jour du libell\xE9 de mouvement ou de l'intervalle",
+    "trig_recording_only": "enregistrement uniquement \u2014 pas de GPS",
+    "trig_info_only": "information seule \u2014 aucun d\xE9clenchement",
+    "trig_heartbeat": "pas de relev\xE9 GPS \u2014 nouvelle publication de la position conserv\xE9e",
+    "trig_motion_after": "cycle de mouvement ex\xE9cut\xE9 \u2014 point GPS enregistr\xE9 apr\xE8s l'\xE9v\xE9nement",
+    "trig_debounced_before": "anti-rebond \u2014 un cycle a eu lieu {s} s avant, aucun point GPS apr\xE8s",
+    "trig_debounced": "aucun point GPS enregistr\xE9 (anti-rebond ou relev\xE9 \xE9chou\xE9)",
+    "trig_refresh_after": "actualisation GPS \u2014 point enregistr\xE9 apr\xE8s l'\xE9v\xE9nement",
+    "trig_refresh_none": "aucun point GPS enregistr\xE9 apr\xE8s l'\xE9v\xE9nement",
+    "an_pts": "{n} pt(s) : ",
+    "an_no_trace": "aucune trace dans la sauvegarde",
+    "an_title": "\u{1F4CB} Analyse de la sauvegarde \u2014 {name}",
+    "an_device": "Appareil et application",
+    "an_app": "Application",
+    "an_app_value": "{name} {version} (build {code})",
+    "an_exported": "Export\xE9e le",
+    "an_phone": "T\xE9l\xE9phone",
+    "an_performance": "Performances",
+    "an_performance_value": "{ram} Mo de RAM \xB7 {cores} c\u0153urs \xB7 {sensors} capteurs \xB7 acc\xE9l\xE9rom\xE8tre {accel}",
+    "yes": "oui",
+    "no_upper": "NON",
+    "on": "activ\xE9",
+    "off_upper": "D\xC9SACTIV\xC9",
+    "an_providers": "Sources de localisation",
+    "an_providers_value": "GPS {gps} \xB7 r\xE9seau {net}",
+    "an_measured": "Positions mesur\xE9es (d'apr\xE8s le journal de diagnostic)",
+    "an_fresh": "Relev\xE9s frais",
+    "an_fresh_value": "{n} \u2014 latence moyenne {avg} (max {max}), pr\xE9cision moyenne \xB1{acc} m",
+    "an_fix_providers": "Sources des relev\xE9s",
+    "an_reused_label": "Derni\xE8res positions r\xE9utilis\xE9es",
+    "an_reused_value": "{n} (\xE2ge moyen {age} s, max {max} s)",
+    "an_offline_label": "Cycles hors ligne / arri\xE8re-plan / erreurs",
+    "an_events": "\xC9v\xE9nements",
+    "an_events_title": "\xC9v\xE9nements \u2014 date et type ({n})",
+    "col_date": "Date",
+    "col_type": "Type",
+    "col_triggers": "D\xE9clenche",
+    "col_detail": "D\xE9tail",
+    "col_points": "Point(s) associ\xE9(s)",
+    "an_no_events": "Aucun \xE9v\xE9nement dans cette sauvegarde \u2014 activez la cat\xE9gorie \xAB \xE9v\xE9nements \xBB dans l'export de l'application.",
+    "an_settings": "R\xE9glages de l'application \xE0 l'export",
+    "an_retention": "Conservation",
+    "an_days": "{n} jours",
+    "an_intervals": "Intervalles d'actualisation",
+    "an_intervals_value": "en v\xE9hicule {v} \xB7 \xE0 pied {w} \xB7 \xE0 l'arr\xEAt {s}",
+    "an_recording_active": "Enregistrement actif",
+    "an_means": "\u2192 Ce que cela implique pour les r\xE9sultats de HopMap",
+    "an_nothing": "Rien d'anormal d\xE9tect\xE9.",
+    "bool_true": "oui",
+    "bool_false": "non",
+    "cmp_title": "\u2696\uFE0F Comparaison : {ref} (r\xE9f\xE9rence) et {cmp}",
+    "cmp_hint": "Les cases surlign\xE9es en jaune diff\xE8rent entre les deux t\xE9l\xE9phones \u2014 ce sont les causes probables d'un comportement diff\xE9rent de HopMap.",
+    "cmp_metric": "Mesure",
+    "cmp_reference": "R\xE9f\xE9rence ({name})",
+    "cmp_compared": "Compar\xE9 ({name})",
+    "cmp_app_version": "Version de l'application",
+    "cmp_device": "Appareil",
+    "cmp_android": "Android / API",
+    "cmp_ram": "RAM (Mo)",
+    "cmp_cores": "C\u0153urs du processeur",
+    "cmp_sensors": "Capteurs",
+    "cmp_accel": "Acc\xE9l\xE9rom\xE8tre",
+    "cmp_gps": "Source GPS activ\xE9e",
+    "cmp_latency": "Latence moyenne des relev\xE9s",
+    "cmp_accuracy": "Pr\xE9cision moyenne (m)",
+    "cmp_offline": "Cycles hors ligne",
+    "cmp_daemon": "Publications en arri\xE8re-plan",
+    "cmp_errors": "Erreurs du journal",
+    "cmp_retention": "Conservation (jours)",
+    "cmp_intervals": "Intervalles v\xE9hicule/\xE0 pied/arr\xEAt",
+    "cmp_pick": "Choisissez ci-dessus les 2 fichiers JSON de sauvegarde (r\xE9f\xE9rence = t\xE9l\xE9phone de d\xE9veloppement, compar\xE9 = autre t\xE9l\xE9phone).",
+    "role_reference": "r\xE9f\xE9rence",
+    "role_compared": "compar\xE9",
+    "role_badge": "affich\xE9 : {role} \u2014 {name}",
+    "displaying": "Affichage ({role}) : {name}",
+    "displaying_trace": " (trace {filtered}/{raw} pts)",
+    "displaying_no_trace": " (aucune trace dans cet export)",
+    "connecting": "Connexion\u2026",
+    "creds_required": "adresse e-mail et mot de passe d'application requis",
+    "connected": "Connect\xE9 \u2714 \u2014 {login}",
+    "connect_failed": "\xC9chec de la connexion : {error}",
+    "dav_403": "La visionneuse locale a refus\xE9 la requ\xEAte : ouvrez la visionneuse avec le lien affich\xE9 par \xAB npm start \xBB (il contient la cl\xE9 de ce lancement), ou utilisez la visionneuse de bureau.",
+    "dav_401": "Murena a refus\xE9 l'adresse e-mail ou le mot de passe d'application (erron\xE9 ou r\xE9voqu\xE9). Cr\xE9ez un nouveau mot de passe d'application dans Murena \u2192 R\xE9glages \u2192 S\xE9curit\xE9.",
+    "dav_502": "Impossible de joindre Murena ({error}). V\xE9rifiez votre connexion et r\xE9essayez.",
+    "network_error_word": "erreur r\xE9seau",
+    "disconnected": "D\xE9connect\xE9.",
+    "pair_step1": "\xC9tape 1 sur 4 \u2014 Connectez-vous \xE0 votre compte Murena",
+    "pair_step1_hint_keychain": "Adresse e-mail Murena et <b>mot de passe d'application</b> (Murena \u2192 R\xE9glages \u2192 S\xE9curit\xE9). Utilis\xE9s uniquement pour acc\xE9der \xE0 votre propre espace de travail via TLS ; conserv\xE9s dans le trousseau de cet ordinateur.",
+    "pair_step1_hint_memory": "Adresse e-mail Murena et <b>mot de passe d'application</b> (Murena \u2192 R\xE9glages \u2192 S\xE9curit\xE9). Utilis\xE9s uniquement pour acc\xE9der \xE0 votre propre espace de travail via TLS ; conserv\xE9s en m\xE9moire seulement.",
+    "ph_email": "Adresse e-mail Murena",
+    "ph_password": "Mot de passe d'application",
+    "aria_password": "Mot de passe d'application Murena",
+    "pair_other_server": "Avanc\xE9 : un autre serveur Nextcloud",
+    "aria_server": "URL du serveur",
+    "pair_connect": "Se connecter",
+    "pair_step2": "\xC9tape 2 sur 4 \u2014 V\xE9rification de la connexion\u2026",
+    "pair_step2_wait": "Connexion \xE0 Murena et lecture de votre espace de travail\u2026",
+    "pair_step3": "\xC9tape 3 sur 4 \u2014 Scannez ce code QR avec votre t\xE9l\xE9phone",
+    "pair_step3_hint": "Sur votre t\xE9l\xE9phone : <b>HopMap \u2192 R\xE9glages \u2192 \xAB Associer une visionneuse de bureau\u2026 \xBB \u2192 Scanner</b>. Utilisez le scanner int\xE9gr\xE9 \xE0 HopMap (pas l'appareil photo). Le t\xE9l\xE9phone doit \xEAtre connect\xE9 au m\xEAme compte Murena.",
+    "pair_qr_aria": "Code QR d'association",
+    "pair_waiting": "En attente de votre t\xE9l\xE9phone\u2026",
+    "pair_step4": "\xC9tape 4 sur 4 \u2014 Comparez les codes",
+    "pair_same_code": "V\xE9rifiez que votre t\xE9l\xE9phone affiche le m\xEAme code :",
+    "pair_sas_hint": "M\xEAme code \u2192 touchez <b>Identique</b> sur le t\xE9l\xE9phone.<br>Code diff\xE9rent \u2192 touchez <b>Diff\xE9rent</b> sur le t\xE9l\xE9phone, puis <b>Les codes diff\xE8rent</b> ici : un autre t\xE9l\xE9phone a peut-\xEAtre scann\xE9 votre code QR. Rien n'est partag\xE9 tant que vous n'avez pas confirm\xE9 sur le t\xE9l\xE9phone.",
+    "pair_codes_differ_btn": "\u2716 Les codes diff\xE8rent",
+    "pair_wait_publish": "En attente de la publication de la trace par votre t\xE9l\xE9phone pour cet ordinateur\u2026",
+    "pair_codes_differ": "Association interrompue : les codes ne correspondaient pas. Rien n'a \xE9t\xE9 partag\xE9 avec cet ordinateur. Recommencez et assurez-vous que c'est bien votre t\xE9l\xE9phone qui scanne le code QR.",
+    "pair_done_title": "\u2714 Associ\xE9",
+    "pair_done_text": "Votre t\xE9l\xE9phone a scell\xE9 sa trace pour cet ordinateur. Il actualise r\xE9guli\xE8rement cette copie (HopMap \u2192 R\xE9glages \u2192 intervalle de rescellement pour la visionneuse). {keep}",
+    "pair_keep_keychain": "La cl\xE9 est conserv\xE9e dans le trousseau de cet ordinateur : la trace s'ouvre de nouveau apr\xE8s un red\xE9marrage.",
+    "pair_keep_memory": "Version web : la cl\xE9 n'est conserv\xE9e qu'en m\xE9moire. Recharger la page oblige \xE0 refaire l'association (la visionneuse de bureau la conserve dans le trousseau du syst\xE8me).",
+    "pair_failed_title": "\u2716 \xC9chec de l'association",
+    "pair_retry": "R\xE9essayer",
+    "pair.err.version": "\xC9chec de l'association : le t\xE9l\xE9phone a r\xE9pondu avec une version non prise en charge. Mettez \xE0 jour les deux applications et r\xE9essayez.",
+    "pair.err.malformed": "\xC9chec de l'association : r\xE9ponse mal form\xE9e du t\xE9l\xE9phone. R\xE9essayez.",
+    "pair.err.mismatch": "\xC9chec de l'association : la r\xE9ponse ne correspond pas \xE0 ce code QR (alt\xE9r\xE9e ou issue d'une autre session). R\xE9essayez.",
+    "pair.err.badKey": "\xC9chec de l'association : cl\xE9 publique d'ordre faible ou non valide",
+    "pair.err.lowOrder": "\xC9chec de l'association : cl\xE9 publique d'ordre faible",
+    "err_seal_incomplete": "Le fichier scell\xE9 est vide ou incomplet ({n} octets) : le t\xE9l\xE9phone est peut-\xEAtre encore en train de l'envoyer.",
+    "err_seal_format": "Format de fichier scell\xE9 inconnu",
+    "err_other_pairing": "Cette trace a \xE9t\xE9 scell\xE9e pour une autre association. Associez de nouveau cet ordinateur : HopMap \u2192 R\xE9glages \u2192 \xAB Associer une visionneuse de bureau\u2026 \xBB.",
+    "err_old_format": "D\xE9chiffr\xE9, mais le contenu n'est pas une trace (ancien format). Mettez \xE0 jour l'application du t\xE9l\xE9phone et refaites l'association.",
+    "err_unknown_kind": "Contenu scell\xE9 inconnu (kind={kind})",
+    "err_no_trace": "Contenu scell\xE9 inconnu (aucune trace)",
+    "err_timeout": "Requ\xEAte HTTP expir\xE9e apr\xE8s {s} s (r\xE9seau)",
+    "err_network": "erreur r\xE9seau : {error}",
+    "err_interrupted": "{path} \u2192 t\xE9l\xE9chargement interrompu (r\xE9seau)",
+    "src_own_fresh": "relev\xE9 frais de l'application",
+    "src_own_continuous": "relev\xE9 GNSS continu de l'application",
+    "src_borrowed": "emprunt\xE9 \xE0 une autre application",
+    "src_network": "r\xE9seau",
+    "src_fused": "fusionn\xE9e",
+    "gap_label": "Aucune donn\xE9e{duration}{movement}{why} entre #{a} et #{b}",
+    "gap_for": " pendant {time}",
+    "gap_move_vehicle": "en v\xE9hicule",
+    "gap_move_walking": "\xE0 pied",
+    "dur_days": "{n} j",
+    "under_1_min": "moins de 1 min",
+    "phone_fallback": "T\xE9l\xE9phone (id {id})",
+    "phone_fallback_plain": "T\xE9l\xE9phone",
+    "namesrc_owner": "propri\xE9taire (d\xE9fini dans la visionneuse)",
+    "namesrc_phone": "t\xE9l\xE9phone",
+    "namesrc_remembered": "m\xE9moris\xE9",
+    "namesrc_none": "aucun (libell\xE9 de repli)",
+    "diag_line": "{id}  \xE9tat={state}  association={pairing}  copie list\xE9e={listed}  copie lisible={readable}  nom issu de={source}",
+    "diag_yes": "oui",
+    "diag_no": "non",
+    "diag_unknown": "inconnu",
+    "map_parking_alt": "Stationnement",
+    "stats_period_aria": "P\xE9riode",
+    "days_guess_mark": "?",
+    "family_walk": "\xC0 pied",
+    "family_run": "Course",
+    "family_bike": "\xC0 v\xE9lo",
+    "family_car": "En voiture",
+    "family_public": "Transports en commun",
+    "family_other": "Autre",
+    "date_wd_0": "dim.",
+    "date_wd_1": "lun.",
+    "date_wd_2": "mar.",
+    "date_wd_3": "mer.",
+    "date_wd_4": "jeu.",
+    "date_wd_5": "ven.",
+    "date_wd_6": "sam.",
+    "date_mo_0": "janv.",
+    "date_mo_1": "f\xE9vr.",
+    "date_mo_2": "mars",
+    "date_mo_3": "avr.",
+    "date_mo_4": "mai",
+    "date_mo_5": "juin",
+    "date_mo_6": "juil.",
+    "date_mo_7": "ao\xFBt",
+    "date_mo_8": "sept.",
+    "date_mo_9": "oct.",
+    "date_mo_10": "nov.",
+    "date_mo_11": "d\xE9c.",
+    "date_month_0": "Janvier",
+    "date_month_1": "F\xE9vrier",
+    "date_month_2": "Mars",
+    "date_month_3": "Avril",
+    "date_month_4": "Mai",
+    "date_month_5": "Juin",
+    "date_month_6": "Juillet",
+    "date_month_7": "Ao\xFBt",
+    "date_month_8": "Septembre",
+    "date_month_9": "Octobre",
+    "date_month_10": "Novembre",
+    "date_month_11": "D\xE9cembre",
+    "dialog_import_title": "Importer une sauvegarde HopMap ou une trace GeoJSON",
+    "dialog_import_filter": "Sauvegarde HopMap / GeoJSON",
+    "menu_file": "Fichier",
+    "menu_quit": "Quitter",
+    "menu_edit": "\xC9dition",
+    "menu_undo": "Annuler",
+    "menu_redo": "R\xE9tablir",
+    "menu_cut": "Couper",
+    "menu_copy": "Copier",
+    "menu_paste": "Coller",
+    "menu_select_all": "Tout s\xE9lectionner",
+    "menu_view": "Affichage",
+    "menu_reload": "Actualiser",
+    "menu_force_reload": "Forcer l'actualisation",
+    "menu_devtools": "Outils de d\xE9veloppement",
+    "menu_zoom_reset": "Taille r\xE9elle",
+    "menu_zoom_in": "Zoom avant",
+    "menu_zoom_out": "Zoom arri\xE8re",
+    "menu_fullscreen": "Plein \xE9cran",
+    "menu_window": "Fen\xEAtre",
+    "menu_minimize": "R\xE9duire",
+    "menu_close": "Fermer"
   };
 
   // src/i18n/index.mjs
-  var catalogues = { en: en_default };
+  var catalogues = { en: en_default, fr: fr_default };
   var current = "en";
+  var dateTag;
+  var langOf = (tag) => String(tag).toLowerCase().split(/[-_]/)[0];
   function pickLocale(requested) {
     for (const tag of [].concat(requested || [])) {
-      const lang = String(tag).toLowerCase().split("-")[0];
+      const lang = langOf(tag);
       if (catalogues[lang]) return lang;
     }
     return "en";
   }
   function setLocale(lang) {
     current = catalogues[lang] ? lang : "en";
+    dateTag = current === "en" ? void 0 : current === "fr" ? "fr-FR" : current;
     return current;
   }
+  function useLanguages(requested) {
+    const list = [].concat(requested || []);
+    setLocale(pickLocale(list));
+    if (current !== "en") dateTag = list.find((tag) => langOf(tag) === current) || dateTag;
+    return current;
+  }
+  function getLocale() {
+    return current;
+  }
+  function dateLocale() {
+    return dateTag;
+  }
+  var fill = (msg, params) => String(msg).replace(/\{(\w+)\}/g, (m, name) => params && name in params ? String(params[name]) : m);
   function t(key, params) {
-    const msg = (catalogues[current] && catalogues[current][key]) ?? en_default[key] ?? key;
-    return String(msg).replace(/\{(\w+)\}/g, (m, name) => params && name in params ? String(params[name]) : m);
+    return fill((catalogues[current] && catalogues[current][key]) ?? en_default[key] ?? key, params);
+  }
+  function english(key, params) {
+    return fill(en_default[key] ?? key, params);
+  }
+  function num(x, digits) {
+    const s = digits === void 0 ? String(x) : Number(x).toFixed(digits);
+    return current === "fr" ? s.replace(".", ",") : s;
+  }
+  function int(n) {
+    return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, current === "fr" ? "\u202F" : ",");
+  }
+  function applyStatic(root = document) {
+    root.querySelectorAll("[data-i18n]").forEach((el) => {
+      el.textContent = t(el.dataset.i18n);
+    });
+    root.querySelectorAll("[data-i18n-html]").forEach((el) => {
+      el.innerHTML = t(el.dataset.i18nHtml);
+    });
+    root.querySelectorAll("[data-i18n-title]").forEach((el) => {
+      el.title = t(el.dataset.i18nTitle);
+    });
+    root.querySelectorAll("[data-i18n-aria]").forEach((el) => {
+      el.setAttribute("aria-label", t(el.dataset.i18nAria));
+    });
+    root.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+      el.placeholder = t(el.dataset.i18nPlaceholder);
+    });
+  }
+
+  // src/phases.mjs
+  var ACTIVITIES = ["walk", "run", "bike", "vehicle", "rest", "parking", "unknown"];
+  var NO_PHASES_NOTE = en_default.phases_none_note;
+  var LABEL_KEYS = ["activity", "phase_id", "activity_conf", "refined"];
+  function normActivity(v) {
+    return typeof v === "string" && ACTIVITIES.includes(v) ? v : "unknown";
+  }
+  function fileInfo(env) {
+    const v = env && Number(env.phases_version);
+    const int2 = (x) => Number.isFinite(Number(x)) && x !== null && x !== "" ? Number(x) : null;
+    return {
+      labelled: Number.isFinite(v) && v >= 1,
+      version: Number.isFinite(v) ? v : 0,
+      refineVersion: int2(env && env.refine_version) ?? 0,
+      completeUntilTs: int2(env && env.phases_complete_until_ts),
+      tzOffsetMin: int2(env && env.tz_offset_min)
+    };
+  }
+  var rankOf = /* @__PURE__ */ new WeakMap();
+  function groupOf(props) {
+    const g = {
+      activity: normActivity(props.activity),
+      phase_id: Number.isInteger(props.phase_id) && props.phase_id > 0 ? props.phase_id : 0,
+      refined: props.refined === true
+    };
+    const c = props.activity_conf;
+    if (Number.isInteger(c) && c >= 0 && c <= 100) g.activity_conf = c;
+    return g;
+  }
+  function withGroup(f, g) {
+    const props = { ...f.properties || {} };
+    delete props.activity_conf;
+    Object.assign(props, g);
+    return { ...f, properties: props };
+  }
+  function resolveLabels(features, info) {
+    if (!Array.isArray(features)) return features;
+    if (!info || !info.labelled) return features;
+    let cur = groupOf({});
+    return features.map((f) => {
+      if (!f || typeof f !== "object" || f.geometry == null) return f;
+      const props = f.properties || {};
+      if (LABEL_KEYS.some((k) => Object.prototype.hasOwnProperty.call(props, k))) cur = groupOf(props);
+      const out = withGroup(f, cur);
+      rankOf.set(out, info.refineVersion || 0);
+      return out;
+    });
+  }
+  function pickLabels(a, b) {
+    const ra = rankOf.get(a), rb = rankOf.get(b);
+    if (rb === void 0) return a;
+    if (ra !== void 0 && rb < ra) return a;
+    const pb = b.properties || {};
+    const g = groupOf(pb);
+    const pa = a.properties || {};
+    const same = LABEL_KEYS.every((k) => k === "activity_conf" ? pa[k] === g[k] : pa[k] === g[k]);
+    if (same && ra !== void 0) return a;
+    const out = withGroup(a, g);
+    rankOf.set(out, rb);
+    return out;
+  }
+  function propsOf(p) {
+    return p && p.f && p.f.properties || p && p.properties || {};
+  }
+  function isLabelled(p) {
+    return typeof propsOf(p).activity === "string";
+  }
+  function hasLabels(points) {
+    for (const p of points || []) if (isLabelled(p)) return true;
+    return false;
+  }
+  function activityOf(p) {
+    const a = propsOf(p).activity;
+    return typeof a === "string" ? normActivity(a) : null;
+  }
+  function noPhasesNote(points) {
+    return points && points.length && !hasLabels(points) ? t("phases_none_note") : "";
+  }
+  function phaseIdOf(p) {
+    const id = propsOf(p).phase_id;
+    return Number.isInteger(id) && id > 0 ? id : 0;
+  }
+  function phaseRuns(pts) {
+    const runs = [];
+    let cur = null;
+    for (const p of pts || []) {
+      const id = phaseIdOf(p);
+      if (!id) {
+        cur = null;
+        continue;
+      }
+      if (cur && cur.phase_id === id) {
+        cur.points.push(p);
+        cur.t1 = p.t;
+        continue;
+      }
+      const props = propsOf(p);
+      cur = {
+        phase_id: id,
+        activity: normActivity(props.activity),
+        activity_conf: Number.isInteger(props.activity_conf) ? props.activity_conf : null,
+        refined: props.refined === true,
+        t0: p.t,
+        t1: p.t,
+        points: [p]
+      };
+      runs.push(cur);
+    }
+    return runs.map((r) => ({ ...r, count: r.points.length }));
+  }
+  function recordActivity(rec) {
+    if (!rec) return "unknown";
+    const u = typeof rec.user_activity === "string" ? normActivity(rec.user_activity) : null;
+    return u || normActivity(rec.activity);
+  }
+  function phaseRecords(daysMap) {
+    const out = /* @__PURE__ */ new Map();
+    if (!daysMap) return out;
+    for (const day of daysMap.values()) {
+      for (const r of day && day.phases || []) {
+        if (r && Number.isInteger(r.phase_id) && r.phase_id > 0) out.set(r.phase_id, r);
+      }
+    }
+    return out;
+  }
+  function recordByOverlap(records, t0, t1) {
+    let best = null, bestMs = 0;
+    for (const r of records.values()) {
+      if (!r || typeof r !== "object") continue;
+      const a = Number(r.start_ts), b = Number(r.end_ts);
+      if (!Number.isFinite(a) || !Number.isFinite(b)) continue;
+      const ms = Math.min(b, t1) - Math.max(a, t0);
+      if (ms > bestMs || ms === 0 && !best && a <= t0 && t1 <= b) {
+        best = r;
+        bestMs = ms;
+      }
+    }
+    return best;
+  }
+  function phaseCards(pts, records) {
+    return phaseRuns(pts).map((r) => {
+      let rec = records && records.get(r.phase_id) || null, whole = false;
+      if (rec && typeof rec !== "object") rec = null;
+      if (!rec && records && records.size) {
+        rec = recordByOverlap(records, r.t0, r.t1);
+        whole = !!rec;
+      }
+      const num3 = (v) => Number.isFinite(v) ? v : null;
+      return {
+        phase_id: r.phase_id,
+        activity: rec && !whole ? recordActivity(rec) : rec && typeof rec.user_activity === "string" ? recordActivity(rec) : r.activity,
+        activity_conf: r.activity_conf,
+        refined: r.refined,
+        t0: r.t0,
+        t1: r.t1,
+        count: r.count,
+        points: r.points,
+        distance_m: rec ? num3(rec.distance_m) : null,
+        moving_ms: rec ? num3(rec.moving_ms) : null,
+        parking_ref: rec && typeof rec.parking_ref === "string" ? rec.parking_ref : null,
+        user: !!(rec && typeof rec.user_activity === "string"),
+        wholeTrip: whole
+      };
+    });
+  }
+
+  // src/decrypt.js
+  var MAGIC = "FNDMKEY1";
+  var PBKDF2_ITERATIONS = 6e5;
+  var TRACE_KINDS = ["hopmap-trace", "findme-trace"];
+  function toU8(x) {
+    return x instanceof Uint8Array ? x : new Uint8Array(x);
+  }
+  async function unsealKeystore(sealedBytes, passphrase) {
+    const buf = toU8(sealedBytes);
+    if (buf.length < 8 + 16 + 12 + 16) {
+      const e = new Error(t("err_seal_incomplete", { n: buf.length }));
+      e.name = "TruncatedSealError";
+      throw e;
+    }
+    const magic = new TextDecoder().decode(buf.slice(0, 8));
+    if (magic !== MAGIC) throw new Error(t("err_seal_format"));
+    const salt = buf.slice(8, 24);
+    const iv = buf.slice(24, 36);
+    const ciphertext = buf.slice(36);
+    const keyMaterial = await crypto.subtle.importKey(
+      "raw",
+      new TextEncoder().encode(passphrase),
+      "PBKDF2",
+      false,
+      ["deriveKey"]
+    );
+    const key = await crypto.subtle.deriveKey(
+      { name: "PBKDF2", salt, iterations: PBKDF2_ITERATIONS, hash: "SHA-256" },
+      keyMaterial,
+      { name: "AES-GCM", length: 256 },
+      false,
+      ["decrypt"]
+    );
+    let plain;
+    try {
+      plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+    } catch (e) {
+      throw new Error(t("err_other_pairing"));
+    }
+    const text2 = new TextDecoder().decode(plain);
+    try {
+      return JSON.parse(text2);
+    } catch (e) {
+      throw new Error(t("err_old_format"));
+    }
+  }
+  function traceSets(envelope) {
+    if (!envelope || !TRACE_KINDS.includes(envelope.kind)) {
+      throw new Error(t("err_unknown_kind", { kind: String(envelope && envelope.kind) }));
+    }
+    if (Array.isArray(envelope.filtered)) {
+      const hasRaw = Array.isArray(envelope.raw);
+      return { filtered: resolveLabels(envelope.filtered, fileInfo(envelope)), raw: hasRaw ? envelope.raw : [], noRaw: !hasRaw };
+    }
+    if (Array.isArray(envelope.features)) {
+      return { filtered: envelope.features, raw: envelope.features, noRaw: false };
+    }
+    throw new Error(t("err_no_trace"));
+  }
+
+  // src/watch-request.mjs
+  var enc = new TextEncoder();
+  var dec = new TextDecoder();
+  var MAGIC2 = "HMW1";
+  var KIND_REQUEST = 1;
+  var KIND_STATUS = 2;
+  var WATCH_FILE = "watch.req";
+  var STATUS_FILE = "status.sealed";
+  var HKDF_SALT = "HopMap-watch-v1";
+  var INFO_PREFIX = { [KIND_REQUEST]: "watch.req|", [KIND_STATUS]: "status.sealed|" };
+  var PAD_BLOCK = 256;
+  var LEASE_MS = 6e5;
+  var RENEW_WHEN_LEFT_MS = LEASE_MS / 2;
+  var MIN_WRITE_GAP_MS = 6e4;
+  var SESSION_MAX_MS = 30 * 6e4;
+  var POLL_WATCHING_MS = 3e4;
+  var POLL_IDLE_MS = 6e4;
+  var hexOf = (b) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
+  async function aesKey(passphrase, kind, deviceId, usage, subtle) {
+    const base = await subtle.importKey("raw", enc.encode(passphrase), "HKDF", false, ["deriveKey"]);
+    return subtle.deriveKey(
+      { name: "HKDF", hash: "SHA-256", salt: enc.encode(HKDF_SALT), info: enc.encode(INFO_PREFIX[kind] + deviceId) },
+      base,
+      { name: "AES-GCM", length: 256 },
+      false,
+      [usage]
+    );
+  }
+  function aadOf(kind, deviceId) {
+    const id = enc.encode(deviceId);
+    const out = new Uint8Array(MAGIC2.length + 1 + id.length);
+    out.set(enc.encode(MAGIC2), 0);
+    out[MAGIC2.length] = kind;
+    out.set(id, MAGIC2.length + 1);
+    return out;
+  }
+  function padJson(obj) {
+    const base = JSON.stringify({ ...obj, _pad: "" });
+    const n = enc.encode(base).length;
+    const fill2 = (PAD_BLOCK - n % PAD_BLOCK) % PAD_BLOCK;
+    return JSON.stringify({ ...obj, _pad: " ".repeat(fill2) });
+  }
+  async function sealWatchFile(kind, obj, passphrase, deviceId, { subtle = globalThis.crypto.subtle, random = (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)), pad = true } = {}) {
+    if (!INFO_PREFIX[kind]) throw new Error("unknown kind");
+    const nonce = random(12);
+    const key = await aesKey(passphrase, kind, deviceId, "encrypt", subtle);
+    const text2 = pad ? padJson(obj) : JSON.stringify(obj);
+    const ct = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: aadOf(kind, deviceId) }, key, enc.encode(text2)));
+    const out = new Uint8Array(4 + 1 + 12 + ct.length);
+    out.set(enc.encode(MAGIC2), 0);
+    out[4] = kind;
+    out.set(nonce, 5);
+    out.set(ct, 17);
+    return out;
+  }
+  async function openWatchFile(bytes, kind, passphrase, deviceId, { subtle = globalThis.crypto.subtle } = {}) {
+    try {
+      const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+      if (b.length < 17 + 16) return null;
+      if (dec.decode(b.subarray(0, 4)) !== MAGIC2 || b[4] !== kind) return null;
+      const key = await aesKey(passphrase, kind, deviceId, "decrypt", subtle);
+      const pt = await subtle.decrypt({ name: "AES-GCM", iv: b.subarray(5, 17), additionalData: aadOf(kind, deviceId) }, key, b.subarray(17));
+      const obj = JSON.parse(dec.decode(pt));
+      return obj && typeof obj === "object" && !Array.isArray(obj) ? obj : null;
+    } catch (e) {
+      return null;
+    }
+  }
+  function buildRequest(nowMs, prevIssuedAt, { random = (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)), leaseMs = LEASE_MS } = {}) {
+    const issuedAt = Math.max(nowMs, (Number.isFinite(prevIssuedAt) ? prevIssuedAt : 0) + 1);
+    return { v: 1, kind: "watch", req: hexOf(random(16)), issuedAt, expiresAt: issuedAt + leaseMs, from: "viewer" };
+  }
+  function newLease() {
+    return { active: false, sessionStart: 0, firstSentAt: 0, lastWriteAt: 0, lastIssuedAt: 0, leaseEnd: 0, reqs: [], end: null };
+  }
+  function leaseStart(st, nowMs) {
+    if (st.active) return { st, action: null };
+    if (st.lastWriteAt && nowMs - st.lastWriteAt < MIN_WRITE_GAP_MS) return { st: { ...st }, action: null, tooSoon: true };
+    return { st: { ...st, active: true, sessionStart: nowMs, firstSentAt: 0, reqs: [], end: null }, action: "write" };
+  }
+  function leaseWritten(st, nowMs, req) {
+    return { ...st, lastWriteAt: nowMs, lastIssuedAt: req.issuedAt, leaseEnd: req.expiresAt, firstSentAt: st.firstSentAt || nowMs, reqs: [...st.reqs, req.req].slice(-50) };
+  }
+  function leaseStop(st, reason = "stopped") {
+    if (!st.active) return { st, action: null };
+    return { st: { ...st, active: false, end: reason }, action: "delete" };
+  }
+  function answerFor(st, status) {
+    const w = status && status.watch;
+    if (!w || typeof w !== "object" || typeof w.req !== "string" || !st.reqs.includes(w.req)) return null;
+    return w;
+  }
+  function leaseTick(st, nowMs, answer) {
+    if (!st.active) return { st, action: null };
+    if (answer && answer.state === "refused") return leaseStop(st, "refused");
+    if (answer && answer.state === "rate_limited") return leaseStop(st, "rate_limited");
+    if (nowMs - st.sessionStart >= SESSION_MAX_MS) return leaseStop(st, "session_cap");
+    const answered = !!(answer && (answer.state === "active" || answer.answeredAt));
+    if (!answered && st.firstSentAt && nowMs - st.firstSentAt >= LEASE_MS) return leaseStop(st, "no_answer");
+    const left = st.leaseEnd - nowMs;
+    if (left < RENEW_WHEN_LEFT_MS && nowMs - st.lastWriteAt >= MIN_WRITE_GAP_MS) return { st, action: "write" };
+    return { st, action: null };
+  }
+  function leaseView(st, nowMs, answer) {
+    if (st.active) {
+      if (answer && (answer.state === "active" || answer.answeredAt)) return { name: "answered", answeredAt: answer.answeredAt || null, sentAt: st.firstSentAt, until: st.leaseEnd };
+      return { name: "sent", sentAt: st.firstSentAt, until: st.leaseEnd };
+    }
+    if (!st.end) return { name: "idle" };
+    if (st.end === "refused" || st.end === "rate_limited" || st.end === "no_answer") return { name: st.end, sentAt: st.firstSentAt };
+    if (st.end === "session_cap") return { name: "expired", sentAt: st.firstSentAt };
+    return { name: nowMs > st.leaseEnd ? "expired" : "stopped", sentAt: st.firstSentAt };
+  }
+  function pickStatus(current2, incoming) {
+    if (!incoming || typeof incoming !== "object" || incoming.v !== 1 || incoming.kind !== "status") return current2 || null;
+    if (!Number.isFinite(incoming.seq) || !Number.isFinite(incoming.at)) return current2 || null;
+    if (current2 && Number.isFinite(current2.seq) && incoming.seq < current2.seq) return current2;
+    return incoming;
+  }
+  function watchFix(status) {
+    const w = status && status.watch, f = status && status.fix;
+    if (!w || w.state !== "active" || !f) return null;
+    if (![f.t, f.lat, f.lon].every(Number.isFinite) || Math.abs(f.lat) > 90 || Math.abs(f.lon) > 180) return null;
+    return { t: f.t, lat: f.lat, lon: f.lon, accM: Number.isFinite(f.accM) ? f.accM : null };
+  }
+
+  // src/clock-text.mjs
+  var two = (n) => String(n).padStart(2, "0");
+  function fmtClock(ms, nowMs = Date.now()) {
+    if (!Number.isFinite(ms)) return "";
+    const d = new Date(ms), n = new Date(nowMs);
+    const hm = two(d.getHours()) + ":" + two(d.getMinutes());
+    const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+    return sameDay ? hm : two(d.getDate()) + (getLocale() === "fr" ? "/" : ".") + two(d.getMonth() + 1) + " " + hm;
+  }
+  function fmtSpan(ms, { approx = false } = {}) {
+    const v = Number.isFinite(ms) && ms > 0 ? ms : 0;
+    const s = Math.round(v / 1e3);
+    let out;
+    if (s < 90) out = s + " s";
+    else if (v < 90 * 6e4) out = Math.round(v / 6e4) + " min";
+    else {
+      const m = Math.round(v / 6e4);
+      out = Math.floor(m / 60) + " h " + two(m % 60);
+    }
+    return (approx ? "~" : "") + out;
   }
 
   // src/status-report.mjs
@@ -626,9 +1808,9 @@
   var GASPS = /* @__PURE__ */ new Set(["battery_low", "shutdown", "location_off", "permission_revoked"]);
   var STATE_KEY = { still: "status_state_still", walking: "status_state_walking", vehicle: "status_state_vehicle" };
   var isUnknownState = (state) => typeof state === "string" && !Object.hasOwn(STATE_KEY, state);
-  var SOURCE_LABEL = { gps: "GPS", network: "network", fused: "fused" };
-  var sourceLabel = (src) => typeof src === "string" && Object.hasOwn(SOURCE_LABEL, src) ? SOURCE_LABEL[src] : null;
-  var num = (x) => Number.isFinite(x) ? x : null;
+  var SOURCE_KEY = { gps: "status_src_gps", network: "src_network", fused: "src_fused" };
+  var sourceLabel = (src) => typeof src === "string" && Object.hasOwn(SOURCE_KEY, src) ? t(SOURCE_KEY[src]) : null;
+  var num2 = (x) => Number.isFinite(x) ? x : null;
   var CHECK_SRC_KEY = { gps: "status_src_gps", coarse: "status_src_approx" };
   function lastCheckOf(status) {
     if (!status) return null;
@@ -642,7 +1824,7 @@
   function detailText(status, chk, lastSeenMs, at) {
     const parts = [];
     if (chk) {
-      if (num(lastSeenMs)) parts.push(t("status_detail_seen", { at: at(lastSeenMs) }));
+      if (num2(lastSeenMs)) parts.push(t("status_detail_seen", { at: at(lastSeenMs) }));
       const key = chk.src && CHECK_SRC_KEY[chk.src];
       parts.push(t(key ? "status_detail_check_src" : "status_detail_check", { at: at(chk.ms), source: key ? t(key) : "" }));
     } else {
@@ -653,20 +1835,20 @@
     return parts.join(", ");
   }
   function evaluateStatus(status, { nowMs, lastNewsMs: lastNewsMs2, lastSeenMs } = {}) {
-    const news = num(lastNewsMs2) || 0;
+    const news = num2(lastNewsMs2) || 0;
     const at = (ms) => fmtClock(ms, nowMs);
-    const usable = status && status.v === 1 && num(status.at) !== null;
+    const usable = status && status.v === 1 && num2(status.at) !== null;
     if (!usable) {
       if (!news) return null;
       return { key: "status_unknown_old_phone", params: { at: at(news) }, tone: "info", kind: "old_phone", notCurrent: false, badge: false };
     }
     const statusNewer = status.at >= news;
     const state = typeof status.state === "string" ? status.state : null;
-    const staleGasp = status.reason === "last_gasp" && num(status.lastFixAt) !== null && status.lastFixAt > (num(status.reasonSince) ?? status.at);
+    const staleGasp = status.reason === "last_gasp" && num2(status.lastFixAt) !== null && status.lastFixAt > (num2(status.reasonSince) ?? status.at);
     if (statusNewer && !staleGasp && typeof status.reason === "string" && !CALM.has(status.reason)) {
-      const since = at(num(status.reasonSince) ?? status.at);
+      const since = at(num2(status.reasonSince) ?? status.at);
       if (status.reason === "last_gasp" && GASPS.has(status.gasp)) {
-        const pct = status.battery ? num(status.battery.pct) : null;
+        const pct = status.battery ? num2(status.battery.pct) : null;
         const key = status.gasp === "battery_low" ? pct !== null ? "status_last_gasp_battery_low" : "status_last_gasp_battery_low_nopct" : "status_last_gasp_" + status.gasp;
         return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : "" }, tone: "warn", kind: "reported", notCurrent: true, badge: true };
       }
@@ -677,8 +1859,8 @@
       }
     }
     const lastNews = Math.max(news, status.at);
-    let declared = num(status.declaredMs);
-    let nextBy = num(status.nextNewsBy);
+    let declared = num2(status.declaredMs);
+    let nextBy = num2(status.nextNewsBy);
     if (!statusNewer) {
       if (state === "still" || declared === null) declared = DEFAULT_MOVING_DECLARED_MS;
       nextBy = news + declared + slackFor(declared);
@@ -691,14 +1873,14 @@
     if (nowMs > nextBy + SKEW_MS) {
       const every = fmtSpan(declared ?? DEFAULT_MOVING_DECLARED_MS, { approx: true });
       if (statusNewer && state === "still") {
-        return { key: "status_probably_still", params: { since: at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at), at: at(lastCheckOf(status)?.ms ?? lastNews) }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
+        return { key: "status_probably_still", params: { since: at(num2(status.stillSince) ?? num2(status.reasonSince) ?? status.at), at: at(lastCheckOf(status)?.ms ?? lastNews) }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
       }
       const lastState = statusNewer && state !== null ? Object.hasOwn(STATE_KEY, state) ? STATE_KEY[state] : "status_state_unknown" : "status_state_moving";
       return { key: "status_overdue", params: { at: at(lastNews), every, laststate: lastState }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
     }
     if (statusNewer && state === "still") {
       const night = status.reason === "night_quiet" || status.mode === "night";
-      const since = at(num(status.stillSince) ?? num(status.reasonSince) ?? status.at);
+      const since = at(num2(status.stillSince) ?? num2(status.reasonSince) ?? status.at);
       const chk = lastCheckOf(status);
       return {
         key: night ? "status_night_quiet" : "status_here_still",
@@ -823,9 +2005,9 @@
       const peer = await subtle.importKey("raw", pub, { name: "X25519" }, true, []);
       bits = new Uint8Array(await subtle.deriveBits({ name: "X25519", public: peer }, await importPriv(priv, subtle), 256));
     } catch (e) {
-      throw new Error("Pairing failed: low-order or invalid public key");
+      throw new Error(t("pair.err.badKey"));
     }
-    if (bits.every((b) => b === 0)) throw new Error("Pairing failed: low-order public key");
+    if (bits.every((b) => b === 0)) throw new Error(t("pair.err.lowOrder"));
     return bits;
   }
   async function newSession({ nowSec, ttlSec = 600, vkPriv, id, s, exp, cryptoImpl = globalThis.crypto } = {}) {
@@ -872,17 +2054,17 @@
     return b64u(p);
   }
   async function openResponse(sess, resp, subtle = globalThis.crypto.subtle) {
-    if (!resp || resp.v !== 2) throw new Error("Pairing failed: the phone answered with an unsupported version. Update both apps and try again.");
+    if (!resp || resp.v !== 2) throw new Error(t("pair.err.version"));
     let pk, nonce, ct;
     try {
       pk = unb64(resp.pk);
       nonce = unb64(resp.nonce);
       ct = unb64(resp.ct);
     } catch (e) {
-      throw new Error("Pairing failed: malformed answer from the phone. Try again.");
+      throw new Error(t("pair.err.malformed"));
     }
     if (pk.length !== 32 || nonce.length !== 12 || ct.length !== 32 + 16) {
-      throw new Error("Pairing failed: malformed answer from the phone. Try again.");
+      throw new Error(t("pair.err.malformed"));
     }
     const th = await transcriptHash(sess, pk, subtle);
     const { kEnc, kSas } = await deriveKeys(await x25519(sess.vkPriv, pk, subtle), sess.s, th, subtle);
@@ -891,7 +2073,7 @@
     try {
       p = new Uint8Array(await subtle.decrypt({ name: "AES-GCM", iv: nonce, additionalData: th, tagLength: 128 }, aes, ct));
     } catch (e) {
-      throw new Error("Pairing failed: the answer does not match this QR code (tampered or from another session). Try again.");
+      throw new Error(t("pair.err.mismatch"));
     }
     kEnc.fill(0);
     const sas = await sasOf(kSas, subtle);
@@ -930,11 +2112,11 @@
     });
     return sortedPts;
   }
-  var SRC_WORDS = { own_fresh: "own fresh fix", own_continuous: "own continuous GNSS fix", borrowed: "borrowed from another app" };
+  var SRC_KEYS = { own_fresh: "src_own_fresh", own_continuous: "src_own_continuous", borrowed: "src_borrowed" };
   function pointSourceText(p) {
     const s = p && p.f && p.f.properties && p.f.properties.src;
     if (typeof s !== "string" || !s.trim()) return "";
-    return Object.hasOwn(SRC_WORDS, s) ? SRC_WORDS[s] : s.trim().slice(0, 40);
+    return Object.hasOwn(SRC_KEYS, s) ? t(SRC_KEYS[s]) : s.trim().slice(0, 40);
   }
   function pointClass(p) {
     const props = p && p.f && p.f.properties || {};
@@ -968,8 +2150,8 @@
   function gapLabel(g, a, b, reasonText) {
     const mv = gapMovement(b);
     const why = reasonText ? reasonText(g.code) : "";
-    const dur = g.dtMs > 0 ? ` for ${fmtDuration(g.dtMs)}` : "";
-    return `No data${dur}${mv ? ", " + mv : ""}${why ? " (" + why + ")" : ""} between #${a.num} and #${b.num}`;
+    const dur = g.dtMs > 0 ? t("gap_for", { time: fmtDuration(g.dtMs) }) : "";
+    return t("gap_label", { duration: dur, movement: mv ? ", " + t("gap_move_" + mv) : "", why: why ? " (" + why + ")" : "", a: a.num, b: b.num });
   }
   function splitAtGaps(pts, gaps) {
     const cuts = new Set(gaps.map((g) => g.i));
@@ -992,7 +2174,7 @@
     if (m < 60) return `${m} min`;
     const h2 = Math.floor(m / 60), r = m % 60;
     if (h2 < 48) return r ? `${h2} h ${r} min` : `${h2} h`;
-    return `${Math.round(h2 / 24)} days`;
+    return t("dur_days", { n: Math.round(h2 / 24) });
   }
   function currentPosition(sortedPts, showAll) {
     for (let i = sortedPts.length - 1; i >= 0; i--) {
@@ -1049,13 +2231,14 @@
 
   // src/activity-style.mjs
   var FAMILIES = [
-    { slot: 0, id: "walk", title: "Walk", base: "#009E73", light: "#008662", dark: "#08A177" },
-    { slot: 1, id: "run", title: "Run", base: "#D55E00", light: "#833A00", dark: "#DD7C2F" },
-    { slot: 2, id: "bike", title: "Bike", base: "#0072B2", light: "#004C76", dark: "#7FB8D8" },
-    { slot: 3, id: "car", title: "Car", base: "#E69F00", light: "#A97500", dark: "#ECB73F" },
-    { slot: 4, id: "public", title: "Public transport", base: "#CC79A7", light: "#915677", dark: "#CF80AB" },
-    { slot: 5, id: "other", title: "Other", base: null, light: "#4E4E4E", dark: "#BFBFBF" }
+    { slot: 0, id: "walk", base: "#009E73", light: "#008662", dark: "#08A177" },
+    { slot: 1, id: "run", base: "#D55E00", light: "#833A00", dark: "#DD7C2F" },
+    { slot: 2, id: "bike", base: "#0072B2", light: "#004C76", dark: "#7FB8D8" },
+    { slot: 3, id: "car", base: "#E69F00", light: "#A97500", dark: "#ECB73F" },
+    { slot: 4, id: "public", base: "#CC79A7", light: "#915677", dark: "#CF80AB" },
+    { slot: 5, id: "other", base: null, light: "#4E4E4E", dark: "#BFBFBF" }
   ];
+  for (const f of FAMILIES) Object.defineProperty(f, "title", { enumerable: true, get: () => t("family_" + f.id) });
   var FAMILY_OF = {
     walk: "walk",
     run: "run",
@@ -1191,8 +2374,6 @@
     const nextDate = new Date(dayNum(day.date) * 864e5 + 864e5).toISOString().slice(0, 10);
     return { from: s, to: dayStartMs(nextDate, isNum(nextOffMin) ? nextOffMin : tzOf(day)) - 1 };
   }
-  var WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-  var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   function dayName(date, today) {
     const diff = today ? daysBetween(date, today) : NaN;
     if (diff === 0) return t("days_today");
@@ -1200,7 +2381,7 @@
     const m = DAY_RE.exec(date);
     if (!m) return date;
     const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
-    return `${WEEKDAYS[d.getUTCDay()]} ${+m[3]} ${MONTHS[+m[2] - 1]}`;
+    return `${t("date_wd_" + d.getUTCDay())} ${+m[3]} ${t("date_mo_" + (+m[2] - 1))}`;
   }
   function todayIn(nowMs, offMin) {
     return dateTz(nowMs, offMin);
@@ -1208,7 +2389,7 @@
   function fmtDist(m) {
     if (!isNum(m) || m < 0) return "";
     if (m < 1e3) return Math.round(m) + " m";
-    return (m / 1e3 >= 100 ? Math.round(m / 1e3) : Math.round(m / 100) / 10) + " km";
+    return num(m / 1e3 >= 100 ? Math.round(m / 1e3) : Math.round(m / 100) / 10) + " km";
   }
   function fmtSecs(s) {
     if (!isNum(s) || s < 0) return "";
@@ -1218,9 +2399,7 @@
     const h2 = Math.floor(m / 60), r = m % 60;
     return r ? `${h2} h ${r} min` : `${h2} h`;
   }
-  function fmtInt(n) {
-    return String(Math.round(n)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  }
+  var fmtInt = int;
   var MODE_KEYS = ["walk", "run", "bike", "vehicle", "car", "train", "bus", "tram", "other_vehicle", "other"];
   function modeKey(m) {
     return typeof m === "string" && MODE_KEYS.includes(m) ? m : "other";
@@ -1237,7 +2416,7 @@
   }
   var isGuessed = (trip) => !(trip && typeof trip.mode_user === "string" && trip.mode_user);
   function tripTitle(trip) {
-    return modeLabel(effectiveMode(trip)) + (isGuessed(trip) ? "?" : "");
+    return modeLabel(effectiveMode(trip)) + (isGuessed(trip) ? t("days_guess_mark") : "");
   }
   function isGapOnly(trip) {
     return !!trip && !(trip.moving_s > 0) && !(trip.distance_m > 0) && Array.isArray(trip.gaps) && trip.gaps.length >= 1;
@@ -1441,6 +2620,7 @@
   }
 
   // src/gpx.mjs
+  var modeWord = (trip) => english("mode_" + modeKey(effectiveMode(trip)));
   var GPX_CREATOR = "HopMap Viewer";
   var isNum2 = (x) => typeof x === "number" && Number.isFinite(x);
   function xmlEscape(s) {
@@ -1491,7 +2671,7 @@
     return out.join("\n") + "\n";
   }
   function tripName(trip, offMin) {
-    return `${modeLabel(effectiveMode(trip))} ${dateTz(trip.start, offMin)} ${clockTz(trip.start, offMin)}`;
+    return `${modeWord(trip)} ${dateTz(trip.start, offMin)} ${clockTz(trip.start, offMin)}`;
   }
   function tripTrack(trip, pts, offMin) {
     const inside = pointsBetween(pts, trip.start, trip.end);
@@ -1510,7 +2690,7 @@
     return { name: `Trace ${dateTz(t0, offMin)} ${clockTz(t0, offMin)}`, segments };
   }
   function tripFileName(trip, offMin) {
-    return `hopmap-${modeLabel(effectiveMode(trip)).toLowerCase().replace(/\s+/g, "-")}-${dateTz(trip.start, offMin)}-${clockTz(trip.start, offMin).replace(":", "")}.gpx`;
+    return `hopmap-${modeWord(trip).toLowerCase().replace(/\s+/g, "-")}-${dateTz(trip.start, offMin)}-${clockTz(trip.start, offMin).replace(":", "")}.gpx`;
   }
   var dayFileName = (day) => `hopmap-${day.date}.gpx`;
   function rangeFileName(offMin, t2) {
@@ -1544,12 +2724,11 @@
     const idx = +m[1] * 12 + (+m[2] - 1) + n;
     return Math.floor(idx / 12) + "-" + two3(idx % 12 + 1);
   }
-  var MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
   function monthTitle(ym) {
     const m = MONTH_RE.exec(ym);
-    return m ? MONTH_NAMES[+m[2] - 1] + " " + m[1] : ym;
+    return m ? t("date_month_" + (+m[2] - 1)) + " " + m[1] : ym;
   }
-  var WEEKDAYS2 = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  var weekdays = () => [1, 2, 3, 4, 5, 6, 0].map((i) => t("date_wd_" + i));
   function monthRange(daysMap, today) {
     const dates = [...daysMap.keys()].filter((d) => DATE_RE.test(d)).sort();
     if (!dates.length) return null;
@@ -1566,14 +2745,14 @@
     const first = bounds ? bounds.first : null;
     const last = bounds ? bounds.last : null;
     const name = dayName(date, today);
-    const num2 = +date.slice(8, 10);
+    const num3 = +date.slice(8, 10);
     if (day) {
       const dots = dayActivities(day).map((a) => ({ id: a.id, title: a.title, slot: a.slot, s: a.s, bucket: bucketOf(a.s), size: dotSize(bucketOf(a.s)), label: dotText(a) })).filter((d) => d.bucket > 0);
       const label = name + (name === t("days_today") || name === t("days_yesterday") ? " (" + date + ")" : "") + ": " + (dots.length ? dots.map((d) => d.label).join(", ") : t("cal_no_trip"));
-      return { date, num: num2, inMonth, state: dots.length ? "recorded" : "empty", dots, label };
+      return { date, num: num3, inMonth, state: dots.length ? "recorded" : "empty", dots, label };
     }
     const outside = !!(first && last) && (date < first || date > last);
-    return { date, num: num2, inMonth, state: outside ? "outside" : "none", dots: [], label: name + ": " + t(outside ? "cal_outside" : "cal_not_recorded") };
+    return { date, num: num3, inMonth, state: outside ? "outside" : "none", dots: [], label: name + ": " + t(outside ? "cal_outside" : "cal_not_recorded") };
   }
   function monthGrid(ym, daysMap, today) {
     if (!MONTH_RE.test(ym)) return null;
@@ -1593,7 +2772,7 @@
       }
       weeks.push(week);
     }
-    return { ym, title: monthTitle(ym), weekdays: WEEKDAYS2, weeks };
+    return { ym, title: monthTitle(ym), weekdays: weekdays(), weeks };
   }
   function moveFocus(grid, fromDate, step) {
     const cells = grid.weeks.flat();
@@ -1908,7 +3087,7 @@
         el.append(h("div", { class: "card" }, plainLine(noDaysLine())));
         return;
       }
-      const sel = h("div", { class: "stats-sel", role: "group", "aria-label": "Period" });
+      const sel = h("div", { class: "stats-sel", role: "group", "aria-label": t("stats_period_aria") });
       for (const [k, label] of [["week", t("stats_week")], ["month", t("stats_month")], ["all", t("stats_all")]]) {
         sel.append(h("button", { class: "chip" + (state.period === k ? " on" : ""), type: "button", "aria-pressed": String(state.period === k), onclick: () => {
           state.period = k;
@@ -1949,7 +3128,7 @@
   // src/trace-merge.mjs
   var DELTA_DIR = "viewer-delta";
   var DELTA_KIND = "hopmap-trace-delta";
-  var NO_RAW_MESSAGE = "Raw measurements stay on the phone: this phone no longer uploads them, so there is nothing to show in the raw view.";
+  var NO_RAW_MESSAGE = en_default.raw_on_phone;
   function parseDeltaName(name) {
     const m = /^(\d+)-(\d+)\.sealed$/.exec(String(name || ""));
     return m ? { baseId: m[1], seq: parseInt(m[2], 10) } : null;
@@ -1964,7 +3143,7 @@
     if (!env || env.baseId != null || !storeNode) return "";
     const dir = (storeNode.children || []).find((c) => c.type === "dir" && c.name === DELTA_DIR);
     const n = dir ? (dir.children || []).filter((c) => c.type === "file" && parseDeltaName(c.name)).length : 0;
-    return n ? ` (${n} delta file(s) ignored: this copy has no baseId, so it is updated daily only)` : "";
+    return n ? t("deltas_ignored", { n }) : "";
   }
   function deltaFeatures(env, baseId) {
     if (!env || env.kind !== DELTA_KIND || !Array.isArray(env.filtered)) return null;
@@ -2034,7 +3213,7 @@
     const age = nowMs - lastUpdateMs;
     if (age <= staleLimitMs({ hasBaseId, fromDelta, declaredIntervalMs })) return "";
     const h2 = Math.round(age / 36e5);
-    return ` \u26A0 last update from the phone ${h2} h ago (the phone only uploads when it has something new, so it may simply be idle or offline)`;
+    return t("stale_warning", { h: h2 });
   }
 
   // src/trace-render.mjs
@@ -2262,8 +3441,8 @@
       } catch (e) {
         clearTimeout(timer);
         if (outer && outer.aborted) throw e;
-        if (ctl.signal.aborted) throw new NetworkError(`HTTP request timed out after ${Math.round(timeoutMs / 1e3)} s (network)`);
-        throw new NetworkError(`network error: ${e && e.message ? e.message : e}`);
+        if (ctl.signal.aborted) throw new NetworkError(t("err_timeout", { s: Math.round(timeoutMs / 1e3) }));
+        throw new NetworkError(t("err_network", { error: e && e.message ? e.message : e }));
       }
     };
   }
@@ -2273,7 +3452,7 @@
     try {
       return new Uint8Array(await r.arrayBuffer());
     } catch (e) {
-      throw new NetworkError(p + " \u2192 download interrupted (network)");
+      throw new NetworkError(t("err_interrupted", { path: p }));
     }
   }
 
@@ -2332,16 +3511,16 @@
   var idOf = (dir) => String(dir || "").split("/").filter(Boolean).pop() || String(dir || "");
   function fallbackLabel(dir) {
     const id = idOf(dir).replace(/[^A-Za-z0-9]/g, "");
-    return id ? `Phone (id ${id.slice(0, 4)})` : "Phone";
+    return id ? t("phone_fallback", { id: id.slice(0, 4) }) : t("phone_fallback_plain");
   }
   function displayName(dir, sources, remembered, custom) {
     return text(custom && custom[dir]) || nameFrom(sources) || text(remembered && remembered[dir]) || fallbackLabel(dir);
   }
   function nameSource(dir, sources, remembered, custom) {
-    if (text(custom && custom[dir])) return "owner (set in the viewer)";
-    if (nameFrom(sources)) return "phone";
-    if (text(remembered && remembered[dir])) return "remembered";
-    return "none (fallback label)";
+    if (text(custom && custom[dir])) return t("namesrc_owner");
+    if (nameFrom(sources)) return t("namesrc_phone");
+    if (text(remembered && remembered[dir])) return t("namesrc_remembered");
+    return t("namesrc_none");
   }
   function isUnnamed(dir, sources, remembered, custom) {
     return !(text(custom && custom[dir]) || nameFrom(sources) || text(remembered && remembered[dir]));
@@ -2398,8 +3577,8 @@
     return id.slice(0, 8);
   }
   function diagnosticLine(entry, nameSource2) {
-    const yn = (v) => v === true ? "yes" : v === false ? "no" : "unknown";
-    return `${shortId(entry.dir)}  state=${entry.state}  pairing=${yn(entry.pairing)}  copy listed=${yn(entry.copyListed)}  copy readable=${yn(entry.copyReadable)}  name from=${nameSource2 || "none"}`;
+    const yn = (v) => t(v === true ? "diag_yes" : v === false ? "diag_no" : "diag_unknown");
+    return t("diag_line", { id: shortId(entry.dir), state: entry.state, pairing: yn(entry.pairing), listed: yn(entry.copyListed), readable: yn(entry.copyReadable), source: nameSource2 || "none" });
   }
 
   // src/parking-flags.mjs
@@ -2655,7 +3834,7 @@
   }
   function momentDuration(seconds) {
     const s = Math.floor(seconds);
-    if (s < 60) return "under 1 min";
+    if (s < 60) return t("under_1_min");
     const min = Math.floor(s / 60);
     if (min < 60) return min + " min";
     const h2 = Math.floor(min / 60), r = min % 60;
@@ -2698,10 +3877,12 @@
   }
 
   // src/main.js
-  setLocale(pickLocale(typeof navigator !== "undefined" ? navigator.languages : []));
+  document.documentElement.lang = useLanguages(typeof navigator !== "undefined" ? navigator.languages : []);
+  applyStatic();
   var $ = (id) => document.getElementById(id);
   applyPalette(document.documentElement, "light");
-  var map = L.map("map").setView([48.8566, 2.3522], 5);
+  var map = L.map("map", { zoomControl: false }).setView([48.8566, 2.3522], 5);
+  L.control.zoom({ zoomInTitle: t("ui_zoom_in"), zoomOutTitle: t("ui_zoom_out") }).addTo(map);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
@@ -2751,7 +3932,7 @@
   }
   async function refreshScanNow() {
     if (!davConnected) {
-      scanData = { root: "(not connected)", tree: { name: "", path: ".", type: "dir", children: [] } };
+      scanData = { root: t("not_connected"), tree: { name: "", path: ".", type: "dir", children: [] } };
       $("rootPath").textContent = scanData.root;
       renderTree(scanData.tree);
       renderDeviceSelect();
@@ -2770,7 +3951,7 @@
         return body;
       });
     } catch (e) {
-      setStatus(`Cannot read your workspace (${e.message}). Retrying at the next refresh.`, "err");
+      setStatus(t("err_workspace", { error: e.message }), "err");
       return;
     }
     scanData = j;
@@ -2844,11 +4025,11 @@
       if (node.unlisted) {
         const meta = document.createElement("span");
         meta.className = "meta";
-        meta.textContent = " (not listed: the viewer does not read it)";
+        meta.textContent = t("tree_unlisted");
         label.appendChild(meta);
       }
       if (isStore(node)) {
-        label.title = "Click to show this device on the map";
+        label.title = t("tree_show_device");
         label.onclick = () => selectStore(node.path);
         makeActionable(label);
       }
@@ -2857,9 +4038,9 @@
       label.textContent = "\u{1F4C4} " + node.name;
       const meta = document.createElement("span");
       meta.className = "meta";
-      meta.textContent = ` ${(node.size / 1024).toFixed(1)} KB \xB7 ${fmtTs(node.mtime)}`;
+      meta.textContent = ` ${t("size_kb", { n: num(node.size / 1024, 1) })} \xB7 ${fmtTs(node.mtime)}`;
       label.appendChild(meta);
-      if (node.name === SEALED_NAME) label.insertAdjacentHTML("beforeend", '<span class="badge sealed">sealed for this desktop</span>');
+      if (node.name === SEALED_NAME) label.insertAdjacentHTML("beforeend", `<span class="badge sealed">${escHtml(t("tree_sealed_badge"))}</span>`);
       else if (/\.bin$/.test(node.name)) label.insertAdjacentHTML("beforeend", '<span class="badge enc">MLS</span>');
     }
     li.appendChild(label);
@@ -2957,7 +4138,7 @@
     if (!sel || !scanData) return;
     const stores = collectStores(scanData.tree);
     const byDir = new Map(phoneEntries().map((e) => [e.dir, e]));
-    const tag = { [STATE.PAIRED]: "  \u2714 paired", [STATE.NOT_PAIRED]: "  (not paired)", [STATE.COPY_MISSING]: "  (no viewer copy: not paired)", [STATE.KEY_STALE]: "  (key no longer opens the copy)" };
+    const tag = { [STATE.PAIRED]: t("dev_tag_paired"), [STATE.NOT_PAIRED]: t("dev_tag_not_paired"), [STATE.COPY_MISSING]: t("dev_tag_copy_missing"), [STATE.KEY_STALE]: t("dev_tag_key_stale") };
     sel.innerHTML = stores.map((s) => {
       const n = phoneName(s);
       return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n)}${tag[(byDir.get(s) || {}).state] || ""}</option>`;
@@ -3045,7 +4226,7 @@
     const fromDelta = Number.isFinite(deltaT) && deltaT > baseT;
     const last = fromDelta ? deltaT : baseT;
     const declared = env && Number.isFinite(env.uploadIntervalMs) ? env.uploadIntervalMs : null;
-    return `trace as of ${fromDelta ? fmtTs(last) : at}` + deltasIgnoredNote(env, storeNode) + (hasStatus ? "" : freshnessWarning({
+    return t("snapshot_as_of", { at: fromDelta ? fmtTs(last) : at }) + deltasIgnoredNote(env, storeNode) + (hasStatus ? "" : freshnessWarning({
       lastUpdateMs: last,
       nowMs: Date.now(),
       hasBaseId: env && env.baseId != null,
@@ -3060,7 +4241,7 @@
     if (!storeNode) return;
     const file = findFile(storeNode, SEALED_NAME);
     if (!paired) {
-      setStatus("This desktop is not paired yet: pair it with your phone (\u{1F517}) to read the trace.", "err");
+      setStatus(t("not_paired_yet"), "err");
       return;
     }
     const pr = pairingFor(storePath);
@@ -3073,7 +4254,7 @@
         clearDays();
         setDevTitle("\u{1F438} " + deviceTitle(storePath));
       }
-      setStatus(`${phoneName(storePath)} is a phone this desktop is not paired with. Use \u201CPair another phone\u201D (\u{1F517}) to add it.`, "err");
+      setStatus(t("not_paired_phone", { name: phoneName(storePath) }), "err");
       return;
     }
     if (!file) {
@@ -3111,7 +4292,7 @@
         copyState[storePath] = "bad";
         renderDeviceList();
       }
-      setStatus(isNetworkError(e) ? `Cannot read the trace of ${phoneName(storePath)}: ${e.message}. Retrying at the next refresh.` : e.name === "TruncatedSealError" ? `The copy of ${phoneName(storePath)} on the server is empty or incomplete. Read again when the phone replaces it.` : `The saved key no longer opens this phone's trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (\u{1F517}). Not retrying until the file changes.`, "err");
+      setStatus(isNetworkError(e) ? t("err_read_trace", { name: phoneName(storePath), error: e.message }) : e.name === "TruncatedSealError" ? t("err_copy_incomplete", { name: phoneName(storePath) }) : t("err_key_stale"), "err");
       return;
     }
     if (activeStore !== storePath || appMode !== "murena") return;
@@ -3123,7 +4304,7 @@
     rememberName(storePath, { env: entry.env, deltas: entry.deltas });
     if (changed || !traceLayer) await drawTraceSetsBusy(sealedSets);
     setDevTitle("\u{1F438} " + deviceTitle(storePath));
-    setStatus(`Trace ${sealedSets.filtered.length} pt(s) / ${sealedSets.noRaw ? "raw stays on the phone" : "raw " + sealedSets.raw.length + " pt(s)"} \u2014 ${snapshotText(entry, file, !!statusOf(storePath), storeNode)}`, "ok");
+    setStatus(t("trace_status", { n: sealedSets.filtered.length, raw: sealedSets.noRaw ? t("trace_raw_on_phone") : t("trace_raw_count", { n: sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) }), "ok");
     renderStatusBox();
     await loadDays(storePath, storeNode, pr.passphrase);
   }
@@ -3214,7 +4395,7 @@
     applyVisibility();
   }
   function phoneEntries() {
-    const scanOk = !!(davConnected && scanData && scanData.tree && scanData.root !== "(not connected)");
+    const scanOk = !!(davConnected && scanData && scanData.tree && scanData.root !== t("not_connected"));
     const dirsOf = scanOk ? [.../* @__PURE__ */ new Set([...collectStores(scanData.tree), ...pairings.map((x) => dirOf(x.sealedPath)).filter((d) => {
       const n = findNode(scanData.tree, d);
       return n && n.type === "dir";
@@ -3230,13 +4411,13 @@
     const el = $("phonesDiag");
     if (!el) return;
     const lines = phoneEntries().map((e) => diagnosticLine(e, nameSource(e.dir, nameSources(e.dir), deviceNames, customNames)));
-    el.textContent = lines.length ? lines.join("\n") : "(no phone folder on the server, no saved pairing)";
+    el.textContent = lines.length ? lines.join("\n") : t("diag_none");
   }
   var EXTRA_TEXT = {
-    [STATE.NOT_PAIRED]: "not paired",
-    [STATE.COPY_MISSING]: "paired before, but the folder holds no viewer copy: not paired",
-    [STATE.KEY_STALE]: "the saved key no longer opens its copy",
-    [STATE.GONE]: "No longer on the server"
+    [STATE.NOT_PAIRED]: t("phone_not_paired"),
+    [STATE.COPY_MISSING]: t("phone_copy_missing"),
+    [STATE.KEY_STALE]: t("phone_key_stale"),
+    [STATE.GONE]: t("phone_gone")
   };
   function renderDeviceList() {
     const sec = $("devicesSection"), host = $("deviceList");
@@ -3246,12 +4427,12 @@
     renderPhonesDiag();
     const when = (iso) => {
       const d = new Date(iso);
-      return isNaN(d) ? "" : d.toLocaleString(void 0, { hour12: false, dateStyle: "short", timeStyle: "short" });
+      return isNaN(d) ? "" : d.toLocaleString(dateLocale(), { hour12: false, dateStyle: "short", timeStyle: "short" });
     };
     const extra = entries.filter((e) => !e.paired).map((e) => {
       const label = e.state === STATE.GONE ? phoneName(e.dir) : deviceLabel(e.dir);
-      const action = e.state === STATE.NOT_PAIRED ? '<button class="dev-pair mini" title="Pair this desktop with a phone">\u{1F517} Pair</button>' : '<button class="dev-forget mini" title="Remove the saved key of this phone from this computer">\u{1F5D1} Forget</button>';
-      return `<li class="dev-extra" data-dir="${escHtml(e.dir)}"><span class="dev-txt"><b>${escHtml(label)}</b><small>${escHtml(EXTRA_TEXT[e.state] || "")}</small></span>${action}<button class="dev-rename" title="Rename this phone (kept on this computer only)" aria-label="Rename ${escHtml(label)}">\u270E</button></li>`;
+      const action = e.state === STATE.NOT_PAIRED ? `<button class="dev-pair mini" title="${escHtml(t("btn_pair_short_title"))}">${escHtml(t("btn_pair_short"))}</button>` : `<button class="dev-forget mini" title="${escHtml(t("btn_forget_short_title"))}">${escHtml(t("btn_forget_short"))}</button>`;
+      return `<li class="dev-extra" data-dir="${escHtml(e.dir)}"><span class="dev-txt"><b>${escHtml(label)}</b><small>${escHtml(EXTRA_TEXT[e.state] || "")}</small></span>${action}<button class="dev-rename" title="${escHtml(t("rename_title"))}" aria-label="${escHtml(t("rename_aria", { name: label }))}">\u270E</button></li>`;
     }).join("");
     host.innerHTML = entries.filter((e) => e.paired).map((e) => e.dir).sort().map((dir) => {
       const st = deviceStyle(dir);
@@ -3259,11 +4440,11 @@
       const hidden = hiddenDevices.has(dir);
       const main = dir === activeStore;
       const label = deviceLabel(dir);
-      const sub = [main ? "selected" : "", st.name, env && env.exportedAt ? "as of " + when(env.exportedAt) : ""].filter(Boolean).join(" \xB7 ");
+      const sub = [main ? t("dev_selected") : "", st.name, env && env.exportedAt ? t("dev_as_of", { at: when(env.exportedAt) }) : ""].filter(Boolean).join(" \xB7 ");
       return `<li class="dev-row${hidden ? " off" : ""}${main ? " main" : ""}" data-dir="${escHtml(dir)}">
-      <button class="dev-eye" aria-pressed="${!hidden}" title="${hidden ? "Show" : "Hide"} on the map" aria-label="${hidden ? "Show" : "Hide"} ${escHtml(label)} on the map">${hidden ? "\u{1F648}" : "\u{1F441}"}</button>
-      <button class="dev-rename" title="Rename this phone (kept on this computer only)" aria-label="Rename ${escHtml(label)}">\u270E</button>
-      <button class="dev-pick" title="Select this phone: details, \u2190 \u2192 stepping, phases">${frogSvg(st, 30, 27)}<span class="dev-txt"><b>${escHtml(label)}</b><small>${escHtml(sub)}</small></span></button>
+      <button class="dev-eye" aria-pressed="${!hidden}" title="${escHtml(t(hidden ? "dev_show_title" : "dev_hide_title"))}" aria-label="${escHtml(t(hidden ? "dev_show_aria" : "dev_hide_aria", { name: label }))}">${hidden ? "\u{1F648}" : "\u{1F441}"}</button>
+      <button class="dev-rename" title="${escHtml(t("rename_title"))}" aria-label="${escHtml(t("rename_aria", { name: label }))}">\u270E</button>
+      <button class="dev-pick" title="${escHtml(t("dev_pick_title"))}">${frogSvg(st, 30, 27)}<span class="dev-txt"><b>${escHtml(label)}</b><small>${escHtml(sub)}</small></span></button>
     </li>`;
     }).join("") + extra;
   }
@@ -3271,7 +4452,7 @@
   function openRename(dir) {
     renamingDir = dir;
     $("renameInput").value = customNames[dir] || "";
-    $("renameInput").placeholder = isUnnamed(dir, nameSources(dir), deviceNames, customNames) ? "e.g. Anna phone" : phoneName(dir);
+    $("renameInput").placeholder = isUnnamed(dir, nameSources(dir), deviceNames, customNames) ? t("rename_placeholder") : phoneName(dir);
     $("renameForm").hidden = false;
     $("renameInput").focus();
   }
@@ -3293,7 +4474,7 @@
     const li = e.target.closest(".dev-row, .dev-extra");
     if (!li) return;
     const dir = li.dataset.dir;
-    if (e.target.closest(".dev-forget")) forgetPhone(dir, "Removed the saved key of a phone that is no longer paired.");
+    if (e.target.closest(".dev-forget")) forgetPhone(dir, t("forgot_unpaired"));
     else if (e.target.closest(".dev-pair")) openPairModal();
     else if (e.target.closest(".dev-rename")) openRename(dir);
     else if (e.target.closest(".dev-eye")) setDeviceVisible(dir, hiddenDevices.has(dir));
@@ -3340,15 +4521,15 @@
   var provGroups = /* @__PURE__ */ new Map();
   var rawIdxOf = /* @__PURE__ */ new Map();
   var DEVICE_STYLES = [
-    { kind: "frog", name: "Frog", fill: "#3cb371", stroke: "#1d6b42", arc: "#2e8b57", pad: "#5fae7a" },
-    { kind: "toad", name: "Toad", fill: "#d99a2b", stroke: "#8a5a07", arc: "#b9770e", pad: "#e3b95f" },
-    { kind: "tadpole", name: "Tadpole", fill: "#4a90c2", stroke: "#1f5f8b", arc: "#2b6a96", pad: "#82b6da" },
-    { kind: "treefrog", name: "Tree frog", fill: "#b565d9", stroke: "#6d2f8c", arc: "#8e44ad", pad: "#cb96e2" },
+    { kind: "frog", name: t("animal_frog"), fill: "#3cb371", stroke: "#1d6b42", arc: "#2e8b57", pad: "#5fae7a" },
+    { kind: "toad", name: t("animal_toad"), fill: "#d99a2b", stroke: "#8a5a07", arc: "#b9770e", pad: "#e3b95f" },
+    { kind: "tadpole", name: t("animal_tadpole"), fill: "#4a90c2", stroke: "#1f5f8b", arc: "#2b6a96", pad: "#82b6da" },
+    { kind: "treefrog", name: t("animal_treefrog"), fill: "#b565d9", stroke: "#6d2f8c", arc: "#8e44ad", pad: "#cb96e2" },
     // V-U2: the phone's eight looks (hopmap docs/STATUS-REPORT.md section 10): the same silhouettes again, each in another colour
-    { kind: "frog", name: "Red frog", fill: "#e06c5a", stroke: "#9a3426", arc: "#c4533f", pad: "#eba194" },
-    { kind: "toad", name: "Teal toad", fill: "#2fb5a5", stroke: "#16786d", arc: "#1f9486", pad: "#7fd3c8" },
-    { kind: "tadpole", name: "Pink tadpole", fill: "#e07aa8", stroke: "#9c3d6c", arc: "#c45a8b", pad: "#eda9c8" },
-    { kind: "treefrog", name: "Slate tree frog", fill: "#7b8fa3", stroke: "#3f5266", arc: "#5d7288", pad: "#a9b8c6" }
+    { kind: "frog", name: t("animal_frog_red"), fill: "#e06c5a", stroke: "#9a3426", arc: "#c4533f", pad: "#eba194" },
+    { kind: "toad", name: t("animal_toad_teal"), fill: "#2fb5a5", stroke: "#16786d", arc: "#1f9486", pad: "#7fd3c8" },
+    { kind: "tadpole", name: t("animal_tadpole_pink"), fill: "#e07aa8", stroke: "#9c3d6c", arc: "#c45a8b", pad: "#eda9c8" },
+    { kind: "treefrog", name: t("animal_treefrog_slate"), fill: "#7b8fa3", stroke: "#3f5266", arc: "#5d7288", pad: "#a9b8c6" }
   ];
   var REPLAY_STYLE = { kind: "frog", fill: "#f2b705", stroke: "#a87b00" };
   var payloadLook = /* @__PURE__ */ new Map();
@@ -3452,7 +4633,7 @@
   function padLabel(p) {
     const props = p.f.properties || {};
     const c = pointClass(p);
-    return "#" + p.num + (p.ts ? " " + fmtTs(p.dts || p.ts) : "") + (props.accuracy_m ? ` \xB1${Math.round(props.accuracy_m)} m` : "") + (c.nonGps ? ` (${props.provider}, not GPS)` : "") + (c.coarse ? " (coarse)" : "") + (pointSourceText(p) ? " - " + pointSourceText(p) : "");
+    return "#" + p.num + (p.ts ? " " + fmtTs(p.dts || p.ts) : "") + (props.accuracy_m ? ` \xB1${Math.round(props.accuracy_m)} m` : "") + (c.nonGps ? t("pad_not_gps", { provider: props.provider }) : "") + (c.coarse ? t("pad_coarse") : "") + (pointSourceText(p) ? " - " + pointSourceText(p) : "");
   }
   function addHopTrace2(layer, pts, onPadClick, style = DEVICE_STYLES[0], byActivity = false) {
     return addHopTrace(L, map, layer, drawnPoints(pts, showAllPts), {
@@ -3469,7 +4650,7 @@
     const acc = p.f.properties?.accuracy_m;
     const ni = cur.newerIgnored;
     const src = pointSourceText(p);
-    return `<b>${title}</b> #${p.num}<br>${seenHtml(p)}` + (acc ? `<br>accuracy \xB1${Math.round(acc)} m` : "") + (src ? `<br>source: ${escHtml(src)}` : "") + (ni ? `<br><i>A newer, less precise fix (#${ni.num}, ${fmtTs(ni.dts || ni.ts)}${ni.f.properties?.accuracy_m ? `, \xB1${Math.round(ni.f.properties.accuracy_m)} m` : ""}) is not shown.</i>` : "");
+    return `<b>${title}</b> #${p.num}<br>${seenHtml(p)}` + (acc ? "<br>" + escHtml(t("popup_accuracy", { m: Math.round(acc) })) : "") + (src ? "<br>" + escHtml(t("popup_source", { source: src })) : "") + (ni ? `<br><i>${escHtml(t("popup_newer", { n: ni.num, at: fmtTs(ni.dts || ni.ts), acc: ni.f.properties?.accuracy_m ? `, \xB1${Math.round(ni.f.properties.accuracy_m)} m` : "" }))}</i>` : "");
   }
   function updateEmptyState() {
     const el = $("emptyState");
@@ -3691,12 +4872,12 @@
   var apiFetch = makeApiFetch({ fetchImpl: (u, o) => fetch(u, o), token: API_TOKEN });
   function fmtTs(ts) {
     const d = new Date(ts);
-    if (isNaN(d)) return "invalid time";
+    if (isNaN(d)) return t("invalid_time");
     const utc2 = d.toISOString().slice(0, 19).replace("T", " ") + " UTC";
-    return d.toLocaleString(void 0, { hour12: false }) + "  (" + utc2 + ")";
+    return d.toLocaleString(dateLocale(), { hour12: false }) + "  (" + utc2 + ")";
   }
   function seenHtml(p) {
-    return "last seen " + fmtTs(p.dts || p.ts) + (p.fix ? "<br>position measured " + fmtTs(p.fix) : "");
+    return t("seen_last", { at: fmtTs(p.dts || p.ts) }) + (p.fix ? "<br>" + t("seen_measured", { at: fmtTs(p.fix) }) : "");
   }
   function escHtml(s) {
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
@@ -3750,8 +4931,8 @@ ${rBlocks.join(",\n")}
   function updateGjLabels() {
     const fl = document.querySelector(".gj-label.f-label");
     const rl = document.querySelector(".gj-label.r-label");
-    if (fl) fl.textContent = `// filtered trace \u2014 ${filteredPtsArr.length} pt(s)` + (viewMode === "filtered" ? " \u2014 \u2190 \u2192 steps here (click a map point to jump here)" : "");
-    if (rl) rl.textContent = `// raw measurements \u2014 ${rawPtsArr.length} pt(s) (includes rejected points)` + (viewMode === "raw" ? " \u2014 \u2190 \u2192 steps here" : "");
+    if (fl) fl.textContent = t("gj_filtered", { n: filteredPtsArr.length }) + (viewMode === "filtered" ? t("gj_steps_click") : "");
+    if (rl) rl.textContent = t("gj_raw", { n: rawPtsArr.length }) + (viewMode === "raw" ? t("gj_steps") : "");
   }
   function currentStepPts() {
     return viewMode === "raw" ? rawNavPts : filteredPtsArr;
@@ -3840,7 +5021,7 @@ ${rBlocks.join(",\n")}
       map.removeLayer(stepMarker);
       stepMarker = null;
     }
-    stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: rejected ? "#dc2626" : "#f59e0b", weight: 3, fillColor: rejected ? "#dc2626" : "#f59e0b", fillOpacity: 0.9 }).addTo(map).bindTooltip(`#${p.num} \u2014${fmtTs(p.dts || p.ts)}` + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : "") + (rejected ? " \u2014 REJECTED" : "") + (viewMode === "raw" && provGroups.get(p.ts)?.length ? ` (+${provGroups.get(p.ts).length} provisional)` : ""), { direction: "top" });
+    stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: rejected ? "#dc2626" : "#f59e0b", weight: 3, fillColor: rejected ? "#dc2626" : "#f59e0b", fillOpacity: 0.9 }).addTo(map).bindTooltip(`#${p.num} \u2014${fmtTs(p.dts || p.ts)}` + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : "") + (rejected ? t("tip_rejected") : "") + (viewMode === "raw" && provGroups.get(p.ts)?.length ? t("tip_provisional", { n: provGroups.get(p.ts).length }) : ""), { direction: "top" });
     setSelCircle(p);
     document.querySelectorAll(".gj-point.active").forEach((e) => e.classList.remove("active"));
     const attr = viewMode === "raw" ? "data-ridx" : "data-idx";
@@ -3851,7 +5032,7 @@ ${rBlocks.join(",\n")}
       el.scrollIntoView({ block: "center" });
     }
     renderPointInfo(p, rejected);
-    setStatus(`Point #${p.num} (${stepIdx + 1}/${pts.length}, ${viewMode}) \u2014 ${fmtTs(p.dts || p.ts)}` + (p.f.properties?.accuracy_m ? `, accuracy \xB1${Math.round(p.f.properties.accuracy_m)} m` : "") + (rejected ? " \u2014 rejected by the filter" : ""), rejected ? "err" : "ok");
+    setStatus(t("point_status", { n: p.num, i: stepIdx + 1, total: pts.length, kind: t("kind_" + viewMode), at: fmtTs(p.dts || p.ts) }) + (p.f.properties?.accuracy_m ? t("point_status_acc", { m: Math.round(p.f.properties.accuracy_m) }) : "") + (rejected ? t("point_status_rejected") : ""), rejected ? "err" : "ok");
     if (selCircle) map.flyToBounds(selCircle.getBounds().pad(0.2), { maxZoom: 18 });
     else map.setView([p.lat, p.lon], Math.max(map.getZoom(), 15));
   }
@@ -3859,7 +5040,7 @@ ${rBlocks.join(",\n")}
     const host = $("pointInfo");
     if (!host) return;
     if (!p) {
-      host.innerHTML = '<p class="hint">No point selected yet \u2014 use \u2190 \u2192 or click a map point.</p>';
+      host.innerHTML = `<p class="hint">${escHtml(t("point_none"))}</p>`;
       return;
     }
     const f = p.f || {};
@@ -3867,54 +5048,54 @@ ${rBlocks.join(",\n")}
     const coords = Array.isArray(f.geometry?.coordinates) ? f.geometry.coordinates : [];
     const isTs = (k, v) => /timestamp|time|date/i.test(k) && typeof v === "string" && !isNaN(Date.parse(v));
     const rows = Object.entries(props).map(([k, v]) => `<tr><td>${escHtml(k)}</td><td>${isTs(k, v) ? escHtml(fmtTs(v)) : escHtml(typeof v === "object" ? JSON.stringify(v) : String(v))}</td></tr>`);
-    if (!rows.length) rows.push('<tr><td colspan="2" class="hint">(no properties)</td></tr>');
-    if (pointSourceText(p)) rows.unshift(`<tr><td>source</td><td>${escHtml(pointSourceText(p))}</td></tr>`);
-    if (p.num) rows.unshift(`<tr><td>number</td><td>#${p.num} (${props.row === p.num ? "row stored by the phone" : "by time, 1-based"})</td></tr>`);
+    if (!rows.length) rows.push(`<tr><td colspan="2" class="hint">${escHtml(t("pi_no_props"))}</td></tr>`);
+    if (pointSourceText(p)) rows.unshift(`<tr><td>${escHtml(t("pi_source"))}</td><td>${escHtml(pointSourceText(p))}</td></tr>`);
+    if (p.num) rows.unshift(`<tr><td>${escHtml(t("pi_number"))}</td><td>#${p.num} (${escHtml(t(props.row === p.num ? "pi_row_phone" : "pi_row_time"))})</td></tr>`);
     const pts = currentStepPts();
     let phaseLine = "";
     const act = activityOf(p);
     if (act) {
       const meta = actMeta(act);
-      const extra = [Number.isInteger(props.activity_conf) ? props.activity_conf + " %" : "", props.refined === true ? "refined" : ""].filter(Boolean).join(", ");
-      phaseLine = `<div class="pt-phase cat-${act}">${meta.icon} activity: ${escHtml(meta.label)}${extra ? " (" + extra + ")" : ""}</div>`;
+      const extra = [Number.isInteger(props.activity_conf) ? props.activity_conf + " %" : "", props.refined === true ? t("phase_refined") : ""].filter(Boolean).join(", ");
+      phaseLine = `<div class="pt-phase cat-${act}">${meta.icon} ${escHtml(t("pi_activity", { label: meta.label }))}${extra ? " (" + escHtml(extra) + ")" : ""}</div>`;
     }
     let deltaLine = "";
     if (pts.length > 1 && p.t) {
       const parts = [];
       if (stepIdx > 0) {
         const prev = pts[stepIdx - 1];
-        if (prev.t) parts.push(`\u2190 prev: <b>${fmtSec((p.t - prev.t) / 1e3)}</b>`);
+        if (prev.t) parts.push(`${escHtml(t("pi_prev"))} <b>${fmtSec((p.t - prev.t) / 1e3)}</b>`);
       } else {
-        parts.push("\u2190 prev: <b>\u2014</b> (first point)");
+        parts.push(`${escHtml(t("pi_prev"))} <b>\u2014</b> ${escHtml(t("pi_first"))}`);
       }
       if (stepIdx < pts.length - 1) {
         const next = pts[stepIdx + 1];
-        if (next.t) parts.push(`next \u2192: <b>${fmtSec((next.t - p.t) / 1e3)}</b>`);
+        if (next.t) parts.push(`${escHtml(t("pi_next"))} <b>${fmtSec((next.t - p.t) / 1e3)}</b>`);
       } else {
-        parts.push("next \u2192: <b>\u2014</b> (last point)");
+        parts.push(`${escHtml(t("pi_next"))} <b>\u2014</b> ${escHtml(t("pi_last"))}`);
       }
       deltaLine = `<div class="pt-delta">${parts.join(" &nbsp;\xB7&nbsp; ")}</div>`;
     } else if (pts.length === 1) {
-      deltaLine = '<div class="pt-delta">single point \u2014 no prev/next</div>';
+      deltaLine = `<div class="pt-delta">${escHtml(t("pi_single"))}</div>`;
     }
     let rejectLine = "";
     if (rejected) {
       const cause = rejectionCause(p);
       if (cause && cause.ref) {
         const r = cause.ref;
-        rejectLine = `<div class="pt-reject">\u26A0 rejected vs kept point <b>${escHtml(fmtTs(r.dts || r.ts))}</b>` + (r.f.properties?.accuracy_m ? ` (\xB1${Math.round(r.f.properties.accuracy_m)} m)` : "") + ` \u2014 distance <b>${cause.distM >= 1e3 ? (cause.distM / 1e3).toFixed(2) + " km" : Math.round(cause.distM) + " m"}</b></div>`;
+        rejectLine = `<div class="pt-reject">${escHtml(t("pi_rejected_vs"))} <b>${escHtml(fmtTs(r.dts || r.ts))}</b>` + (r.f.properties?.accuracy_m ? ` (\xB1${Math.round(r.f.properties.accuracy_m)} m)` : "") + `${escHtml(t("pi_distance"))} <b>${fmtMeters(cause.distM)}</b></div>`;
       } else {
-        rejectLine = '<div class="pt-reject">\u26A0 rejected \u2014 no previous kept point to compare against</div>';
+        rejectLine = `<div class="pt-reject">${escHtml(t("pi_rejected_noref"))}</div>`;
       }
     }
     let provLine = "";
     if (viewMode === "raw" && !isProvisional(p)) {
       const provs = provGroups.get(p.ts) || [];
       if (provs.length) {
-        provLine = `<div class="pt-prov"><b>${provs.length} provisional fix${provs.length > 1 ? "es" : ""} before this final point:</b>` + provs.map((q) => `<div class="pt-prov-item">\xB7 ${escHtml(fmtTs(q.dts || q.ts))}` + (q.f.properties?.accuracy_m ? ` \xB1${Math.round(q.f.properties.accuracy_m)} m` : "") + ` \u2014 ${haversineM(q.lat, q.lon, p.lat, p.lon) >= 1e3 ? (haversineM(q.lat, q.lon, p.lat, p.lon) / 1e3).toFixed(2) + " km" : Math.round(haversineM(q.lat, q.lon, p.lat, p.lon)) + " m"} from final` + (isRejected(q) ? " \xB7 rejected" : "") + `</div>`).join("") + `</div>`;
+        provLine = `<div class="pt-prov"><b>${escHtml(t(provs.length > 1 ? "pi_prov_many" : "pi_prov_one", { n: provs.length }))}</b>` + provs.map((q) => `<div class="pt-prov-item">\xB7 ${escHtml(fmtTs(q.dts || q.ts))}` + (q.f.properties?.accuracy_m ? ` \xB1${Math.round(q.f.properties.accuracy_m)} m` : "") + ` \u2014 ${fmtMeters(haversineM(q.lat, q.lon, p.lat, p.lon))}${escHtml(t("pi_from_final"))}` + (isRejected(q) ? escHtml(t("pi_prov_rejected")) : "") + `</div>`).join("") + `</div>`;
       }
     }
-    host.innerHTML = `<div class="pt-head"><b>${viewMode === "raw" ? "Raw" : "Filtered"} point ${stepIdx + 1}/${pts.length}</b><button id="ptRejectedBtn" class="mini ${rejected ? "rej" : "ok"}">${rejected ? "\u26A0 rejected by filter" : "\u2714 kept in trace"}</button></div>` + phaseLine + deltaLine + rejectLine + provLine + `<table class="pt"><tr><td>latitude</td><td>${coords[1]}</td></tr><tr><td>longitude</td><td>${coords[0]}</td></tr>${rows.join("")}</table>`;
+    host.innerHTML = `<div class="pt-head"><b>${escHtml(t(viewMode === "raw" ? "pi_head_raw" : "pi_head_filtered", { i: stepIdx + 1, n: pts.length }))}</b><button id="ptRejectedBtn" class="mini ${rejected ? "rej" : "ok"}">${escHtml(t(rejected ? "pi_btn_rejected" : "pi_btn_kept"))}</button></div>` + phaseLine + deltaLine + rejectLine + provLine + `<table class="pt"><tr><td>${escHtml(t("pi_lat"))}</td><td>${coords[1]}</td></tr><tr><td>${escHtml(t("pi_lon"))}</td><td>${coords[0]}</td></tr>${rows.join("")}</table>`;
     const b = $("ptRejectedBtn");
     if (b) b.onclick = () => {
       if (viewMode === "raw") setRejectedVisible(!rejectedOn);
@@ -3923,12 +5104,12 @@ ${rBlocks.join(",\n")}
   function updateRawButton() {
     const b = $("modeRaw");
     if (!b) return;
-    b.title = noRawOnPhone ? NO_RAW_MESSAGE : "";
+    b.title = noRawOnPhone ? t("raw_on_phone") : "";
     b.style.opacity = noRawOnPhone ? "0.6" : "";
   }
   function setViewMode(mode) {
     if (mode === "raw" && !rawNavPts.length) {
-      setStatus(noRawOnPhone ? NO_RAW_MESSAGE : rawPtsArr.length ? "No final raw points available (only provisional fixes) for this trace" : "No raw points available for this trace", "err");
+      setStatus(t(noRawOnPhone ? "raw_on_phone" : rawPtsArr.length ? "raw_only_provisional" : "raw_none"), "err");
       return;
     }
     viewMode = mode;
@@ -3979,7 +5160,7 @@ ${rBlocks.join(",\n")}
   }
   function downloadGeojson() {
     if (!filteredPtsArr.length && !rawPtsArr.length) {
-      setStatus("Nothing to download \u2014 unlock or import a trace first", "err");
+      setStatus(t("dl_nothing"), "err");
       return;
     }
     const feats = filteredPtsArr.map((p) => p.f);
@@ -3991,7 +5172,7 @@ ${rBlocks.join(",\n")}
     a.download = "hopmap-trace-decrypted.geojson";
     a.click();
     URL.revokeObjectURL(a.href);
-    setStatus(`Downloaded hopmap-trace-decrypted.geojson \u2014 ${feats.length} filtered + ${rawOnly.length} raw-only point(s), decrypted locally`, "ok");
+    setStatus(t("dl_done", { name: "hopmap-trace-decrypted.geojson", n: feats.length, m: rawOnly.length }), "ok");
   }
   document.addEventListener("keydown", (e) => {
     if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT" || e.target.isContentEditable)) return;
@@ -4028,7 +5209,7 @@ ${rBlocks.join(",\n")}
     const last = cur.point;
     const acc = last.f.properties?.accuracy_m;
     const marker = L.marker([last.lat, last.lon], { icon: frogIcon(), keyboard: false }).addTo(traceLayer);
-    marker.bindPopup(currentMarkerHtml(cur, "Current position"));
+    marker.bindPopup(currentMarkerHtml(cur, escHtml(t("current_position"))));
     if (acc) L.circle([last.lat, last.lon], { radius: acc, color: "#2e8b57", opacity: 0.35, fillOpacity: 0.06 }).addTo(traceLayer);
     traceLayer.addTo(map);
     updateEmptyState();
@@ -4117,7 +5298,7 @@ ${rBlocks.join(",\n")}
     if (ri) {
       const active = rangeFrom != null || rangeTo != null;
       ri.hidden = !active;
-      if (active) ri.textContent = `${sets.filtered.length} of ${allSets.filtered.length} trace point(s) in this range` + (sets.filtered.length ? "" : ": nothing here, widen the range or press All");
+      if (active) ri.textContent = t("range_info", { n: sets.filtered.length, total: allSets.filtered.length }) + (sets.filtered.length ? "" : t("range_info_empty"));
     }
     clearTrace();
     lastSets = allSets;
@@ -4140,7 +5321,7 @@ ${rBlocks.join(",\n")}
     const filteredTs = filteredTsSet;
     const rawLayer = L.layerGroup();
     rawPts.forEach((p, i) => {
-      L.circleMarker([p.lat, p.lon], { radius: 3, color: "#d97706", fillOpacity: 0.7 }).bindTooltip(`raw ${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : ""), { direction: "top", offset: [0, -6] }).on("click", () => {
+      L.circleMarker([p.lat, p.lon], { radius: 3, color: "#d97706", fillOpacity: 0.7 }).bindTooltip(t("map_raw_tip", { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : ""), { direction: "top", offset: [0, -6] }).on("click", () => {
         followPosition = false;
         updateFollowBtn();
         selectRaw(i);
@@ -4149,7 +5330,7 @@ ${rBlocks.join(",\n")}
     const rejectedLayer = L.layerGroup();
     rawPts.forEach((p) => {
       if (!filteredTs.has(p.ts)) {
-        L.circleMarker([p.lat, p.lon], { radius: 4, color: "#dc2626", fillOpacity: 0.8 }).bindTooltip(`rejected ${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : ""), { direction: "top", offset: [0, -6] }).addTo(rejectedLayer);
+        L.circleMarker([p.lat, p.lon], { radius: 4, color: "#dc2626", fillOpacity: 0.8 }).bindTooltip(t("map_rejected_tip", { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : ""), { direction: "top", offset: [0, -6] }).addTo(rejectedLayer);
       }
     });
     const filteredLayer = L.layerGroup();
@@ -4164,7 +5345,7 @@ ${rBlocks.join(",\n")}
       const last = cur.point;
       const acc = last.f.properties?.accuracy_m;
       const marker = L.marker([last.lat, last.lon], { icon: frogIcon(st), keyboard: false }).addTo(filteredLayer);
-      marker.bindPopup(currentMarkerHtml(cur, "Current position"));
+      marker.bindPopup(currentMarkerHtml(cur, escHtml(t("current_position"))));
       currentFrog = marker;
       if (acc) L.circle([last.lat, last.lon], { radius: acc, color: st.arc, opacity: 0.35, fillOpacity: 0.06 }).addTo(filteredLayer);
       const camKey = appMode + "|" + (activeStore || "");
@@ -4201,14 +5382,14 @@ ${rBlocks.join(",\n")}
     const dropped = all.length - features.length;
     camera.request("open");
     drawFeatures(features);
-    setStatus(`${features.length} point(s) imported from ${name}` + (dropped ? ` (${dropped} skipped: not a point with valid coordinates)` : ""), features.length ? "ok" : "err");
+    setStatus(t("imported_points", { n: features.length, name }) + (dropped ? t("imported_skipped", { n: dropped }) : ""), features.length ? "ok" : "err");
   }
   function isAppBackup(j) {
     return !!(j && (j.app?.name === "HopMap" || j.app?.name === "FindMe") && j.exportedAt);
   }
   async function importBackupText(name, j) {
     if (!isAppBackup(j)) {
-      setStatus("Backup import failed: not a HopMap (or FindMe) backup (missing app.name/exportedAt)", "err");
+      setStatus(t("err_not_backup"), "err");
       return;
     }
     const events = j.events || [];
@@ -4232,9 +5413,9 @@ ${rBlocks.join(",\n")}
     if (filtered.length || raw.length) {
       camera.request("open");
       await drawTraceSetsBusy({ filtered, raw });
-      setStatus(`Backup imported: ${name} \u2014 trace displayed (${filtered.length} filtered / ${raw.length} raw pts), ${events.length} events`, "ok");
+      setStatus(t("backup_imported_trace", { name, filtered: filtered.length, raw: raw.length, events: events.length }), "ok");
     } else {
-      setStatus(`Backup imported: ${name} (${j.app.version}, ${events.length} events) \u2014 no trace in this export`, "ok");
+      setStatus(t("backup_imported_notrace", { name, version: j.app.version, events: events.length }), "ok");
     }
   }
   async function importBackup(file) {
@@ -4244,7 +5425,7 @@ ${rBlocks.join(",\n")}
       try {
         j = JSON.parse(text2);
       } catch (e) {
-        setStatus("Backup import failed: not valid JSON (" + e.message + ")", "err");
+        setStatus(t("err_backup_json", { error: e.message }), "err");
         return;
       }
       if (isAppBackup(j)) await importBackupText(file.name, j);
@@ -4256,12 +5437,12 @@ ${rBlocks.join(",\n")}
     if (!host || !sec || !window.electronStore) return;
     const h2 = await window.electronStore.historyList();
     sec.hidden = !h2.length;
-    host.innerHTML = h2.length ? h2.map((p) => `<button class="hist-item" data-path="${escHtml(p)}" title="${escHtml(p)}">${escHtml(p)}</button>`).join("") : '<p class="hint">none yet</p>';
+    host.innerHTML = h2.length ? h2.map((p) => `<button class="hist-item" data-path="${escHtml(p)}" title="${escHtml(p)}">${escHtml(p)}</button>`).join("") : `<p class="hint">${escHtml(t("history_none"))}</p>`;
     host.querySelectorAll(".hist-item").forEach((b) => {
       b.onclick = async () => {
         const r = await window.electronStore.readImport(b.dataset.path);
         if (!r) {
-          setStatus("Cannot read " + b.dataset.path + " \u2014 moved or deleted?", "err");
+          setStatus(t("err_history_read", { path: b.dataset.path }), "err");
           return;
         }
         await importElectronFile(r);
@@ -4274,7 +5455,7 @@ ${rBlocks.join(",\n")}
       try {
         j = JSON.parse(r.text);
       } catch (e) {
-        setStatus("Import failed: not valid JSON (" + e.message + ")", "err");
+        setStatus(t("err_import_json", { error: e.message }), "err");
         return;
       }
       if (isAppBackup(j)) await importBackupText(r.name, j);
@@ -4324,27 +5505,27 @@ ${rBlocks.join(",\n")}
       const badge = $("modeBadge");
       if (badge) {
         if (mode === "murena") {
-          badge.textContent = "\u{1F438} murena live";
+          badge.textContent = t("mode_badge_live");
           badge.classList.remove("import");
         } else {
-          badge.textContent = lastImported ? `\u{1F4E5} ${lastImported}` : "\u{1F4E5} import backup";
+          badge.textContent = lastImported ? `\u{1F4E5} ${lastImported}` : t("badge_import");
           badge.classList.add("import");
         }
       }
       const anaTab = $("viewAnalysis");
       if (anaTab) anaTab.style.display = mode === "murena" ? "none" : "";
       if (mode === "murena") {
-        setDevTitle(activeStore ? "\u{1F438} " + deviceTitle(activeStore) : "\u{1F438} murena live");
+        setDevTitle(activeStore ? "\u{1F438} " + deviceTitle(activeStore) : t("mode_badge_live"));
         startLive();
       } else {
         stopLive();
         if (lastImported && backups[lastImported]) displayBackup(lastImported, roleOf(lastImported));
         else {
-          setDevTitle("\u{1F4E5} import backup");
+          setDevTitle(t("badge_import"));
           const gs = $("geojsonSection");
           if (gs) gs.hidden = true;
           renderPhases();
-          setStatus("Import mode \u2014 load a backup JSON to display it", "");
+          setStatus(t("import_mode_status"), "");
         }
       }
     };
@@ -4359,34 +5540,35 @@ ${rBlocks.join(",\n")}
     return 2 * R2 * Math.asin(Math.sqrt(a));
   }
   var fmtSec = (s) => s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`;
+  var fmtMeters = (m) => m >= 1e3 ? num(m / 1e3, 2) + " km" : Math.round(m) + " m";
   var ACT_META = {
-    walk: { icon: "\u{1F6B6}", label: "walk" },
-    run: { icon: "\u{1F3C3}", label: "run" },
-    bike: { icon: "\u{1F6B2}", label: "bike" },
-    vehicle: { icon: "\u{1F697}", label: "vehicle" },
-    rest: { icon: "\u{1F6D1}", label: "rest" },
-    parking: { icon: "\u{1F17F}\uFE0F", label: "parking" },
-    unknown: { icon: "\u2753", label: "unknown" }
+    walk: { icon: "\u{1F6B6}", label: t("act_walk") },
+    run: { icon: "\u{1F3C3}", label: t("act_run") },
+    bike: { icon: "\u{1F6B2}", label: t("act_bike") },
+    vehicle: { icon: "\u{1F697}", label: t("act_vehicle") },
+    rest: { icon: "\u{1F6D1}", label: t("act_rest") },
+    parking: { icon: "\u{1F17F}\uFE0F", label: t("act_parking") },
+    unknown: { icon: "\u2753", label: t("act_unknown") }
   };
   var actMeta = (a) => ACT_META[a] || ACT_META.unknown;
   var lastPhases = [];
   var phaseLayer = null;
   var activePhase = -1;
-  var phaseTimeText = (ms) => new Date(ms).toLocaleTimeString(void 0, { hour12: false });
-  var phasePeriodText = (c) => `${new Date(c.t0).toLocaleString(void 0, { hour12: false })} \u2192 ${phaseTimeText(c.t1)}`;
+  var phaseTimeText = (ms) => new Date(ms).toLocaleTimeString(dateLocale(), { hour12: false });
+  var phasePeriodText = (c) => `${new Date(c.t0).toLocaleString(dateLocale(), { hour12: false })} \u2192 ${phaseTimeText(c.t1)}`;
   function phaseNumbersText(c) {
     const parts = [];
-    if (c.distance_m != null) parts.push(`distance ${c.distance_m >= 1e3 ? (c.distance_m / 1e3).toFixed(2) + " km" : Math.round(c.distance_m) + " m"}`);
-    if (c.moving_ms != null) parts.push(`moving ${fmtSec(c.moving_ms / 1e3)}`);
-    if (c.parking_ref) parts.push("ends in a parking");
-    if (parts.length && c.wholeTrip) parts.push("(for the whole merged trip)");
+    if (c.distance_m != null) parts.push(t("phase_distance", { d: fmtMeters(c.distance_m) }));
+    if (c.moving_ms != null) parts.push(t("phase_moving", { time: fmtSec(c.moving_ms / 1e3) }));
+    if (c.parking_ref) parts.push(t("phase_ends_parking"));
+    if (parts.length && c.wholeTrip) parts.push(t("phase_whole_trip"));
     return parts.join(" \xB7 ");
   }
   function phaseQualityText(c) {
     const parts = [];
-    if (c.activity_conf != null) parts.push(`confidence ${c.activity_conf} %`);
-    if (c.refined) parts.push("refined");
-    if (c.user) parts.push("set by you");
+    if (c.activity_conf != null) parts.push(t("phase_confidence", { n: c.activity_conf }));
+    if (c.refined) parts.push(t("phase_refined"));
+    if (c.user) parts.push(t("phase_user"));
     return parts.join(" \xB7 ");
   }
   function phasePoints() {
@@ -4399,16 +5581,17 @@ ${rBlocks.join(",\n")}
     const host = $("phasesView");
     if (!host) return;
     const pts = phasePoints();
-    const traceLabel = viewMode === "raw" ? "raw trace (final points, provisional excluded)" : "filtered trace (kept points only)";
+    const traceLabel = t(viewMode === "raw" ? "phases_trace_raw" : "phases_trace_filtered");
+    const title = escHtml(t("phases_title", { trace: traceLabel }));
     if (!pts || !pts.length) {
       lastPhases = [];
-      host.innerHTML = `<h2>\u{1F9ED} Phases \u2014 ${traceLabel}</h2><p class="hint">No points: unlock the sealed trace or import a backup containing a trace.</p>`;
+      host.innerHTML = `<h2>${title}</h2><p class="hint">${escHtml(t("phases_no_points"))}</p>`;
       renderPhaseTimeline();
       return;
     }
     if (!hasLabels(pts)) {
       lastPhases = [];
-      host.innerHTML = `<h2>\u{1F9ED} Phases \u2014 ${traceLabel}</h2><p class="hint" id="noPhasesNote">${escHtml(NO_PHASES_NOTE)}</p>`;
+      host.innerHTML = `<h2>${title}</h2><p class="hint" id="noPhasesNote">${escHtml(t("phases_none_note"))}</p>`;
       renderPhaseTimeline();
       return;
     }
@@ -4420,18 +5603,18 @@ ${rBlocks.join(",\n")}
       return `<div class="phase-step cat-${escHtml(c.activity)}">
       <div class="phase-head"><span class="phase-icon">${meta.icon}</span>
         <b>#${n + 1} ${escHtml(meta.label)}</b>
-        <span class="phase-meta">${c.count} pts \xB7 ${escHtml(phasePeriodText(c))}</span>
+        <span class="phase-meta">${escHtml(t("phases_pts", { n: c.count }))} \xB7 ${escHtml(phasePeriodText(c))}</span>
       </div>
       ${q || nums ? `<div class="phase-stats">${q ? `<span>${escHtml(q)}</span>` : ""}${nums ? `<span>${escHtml(nums)}</span>` : ""}</div>` : ""}
     </div>`;
     }).join("");
     host.innerHTML = `
-    <h2>\u{1F9ED} Phases \u2014 ${traceLabel}</h2>
-    <p class="hint">${pts.length} point(s) \u2192 ${cards.length} phase(s), chronological, as the phone supplies them: a phase is a run of points with the same phase id. The activity, the confidence and the numbers are the phone's; this page measures nothing.${daysState.map.size ? "" : " Distance and moving time appear when day summaries are on in the app."}</p>
-    <div class="timeline">${steps || '<p class="hint">The phone put no point into a phase (all points read as "no phase").</p>'}</div>`;
+    <h2>${title}</h2>
+    <p class="hint">${escHtml(t("phases_summary", { points: pts.length, phases: cards.length }) + (daysState.map.size ? "" : t("phases_summary_days")))}</p>
+    <div class="timeline">${steps || `<p class="hint">${escHtml(t("phases_none_in_phase"))}</p>`}</div>`;
     host.querySelectorAll(".phase-step").forEach((el, n) => {
       el.style.cursor = "pointer";
-      el.title = "Click to isolate this phase on the map";
+      el.title = t("phases_click_title");
       el.onclick = () => togglePhase(n);
       makeActionable(el);
     });
@@ -4446,9 +5629,9 @@ ${rBlocks.join(",\n")}
       host.innerHTML = note ? `<p class="hint" id="noPhasesDock">${escHtml(note)}</p>` : "";
       return;
     }
-    host.innerHTML = '<h3>\u{1F9ED} Phases <span class="hint">(click to isolate on map)</span></h3>' + lastPhases.map((c, n) => {
+    host.innerHTML = `<h3>${escHtml(t("phases_dock_title"))} <span class="hint">${escHtml(t("phases_dock_hint"))}</span></h3>` + lastPhases.map((c, n) => {
       const meta = actMeta(c.activity);
-      return `<div class="phase-mini cat-${escHtml(c.activity)}${activePhase === n ? " active" : ""}" data-phase="${n}"><span class="phase-icon">${meta.icon}</span> <b>#${n + 1} ${escHtml(meta.label)}</b><span class="phase-meta">${c.count} pts \xB7 ${phaseTimeText(c.t0)}\u2192${phaseTimeText(c.t1)}</span></div>`;
+      return `<div class="phase-mini cat-${escHtml(c.activity)}${activePhase === n ? " active" : ""}" data-phase="${n}"><span class="phase-icon">${meta.icon}</span> <b>#${n + 1} ${escHtml(meta.label)}</b><span class="phase-meta">${escHtml(t("phases_pts", { n: c.count }))} \xB7 ${phaseTimeText(c.t0)}\u2192${phaseTimeText(c.t1)}</span></div>`;
     }).join("");
     host.querySelectorAll(".phase-mini").forEach((el) => {
       el.onclick = () => togglePhase(+el.dataset.phase);
@@ -4481,7 +5664,7 @@ ${rBlocks.join(",\n")}
     map.fitBounds(phaseLayer.getBounds().pad(0.2));
     renderPhaseTimeline();
     renderPhasesView();
-    setStatus(`Phase #${n + 1} \u2014 only its ${ph.count} point(s) shown on the map (click again to restore)`, "ok");
+    setStatus(t("phase_isolated", { n: n + 1, count: ph.count }), "ok");
   }
   function clearPhase() {
     activePhase = -1;
@@ -4507,19 +5690,19 @@ ${rBlocks.join(",\n")}
     }
     const meta = actMeta(ph.activity);
     const q = phaseQualityText(ph), nums = phaseNumbersText(ph);
-    const ptRows = ph.points.map((p) => `<tr><td style="white-space:nowrap">${escHtml(fmtTs(p.dts || p.ts))}</td><td>${p.f.properties?.accuracy_m != null ? Math.round(p.f.properties.accuracy_m) + " m" : "\u2014"}</td><td>${p.f.properties?.sampling_interval_ms != null ? p.f.properties.sampling_interval_ms / 1e3 + " s" : "\u2014"}</td><td>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</td></tr>`).join("");
+    const ptRows = ph.points.map((p) => `<tr><td style="white-space:nowrap">${escHtml(fmtTs(p.dts || p.ts))}</td><td>${p.f.properties?.accuracy_m != null ? Math.round(p.f.properties.accuracy_m) + " m" : "\u2014"}</td><td>${p.f.properties?.sampling_interval_ms != null ? num(p.f.properties.sampling_interval_ms / 1e3) + " s" : "\u2014"}</td><td>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</td></tr>`).join("");
     host.innerHTML = `
-    <h2>\u{1F9ED} Phase #${n + 1} \u2014 <span class="cat-${escHtml(ph.activity)}">${meta.icon} ${escHtml(meta.label)}</span></h2>
-    <p><button id="phaseResetBtn" class="mini">\u21BA Reset \u2014 show all phases</button></p>
-    <div class="card"><h3>What the phone says</h3><div class="kv">
-      ${kv("Period", phasePeriodText(ph))}
-      ${kv("Points", String(ph.count))}
-      ${q ? kv("Label", q) : ""}
-      ${nums ? kv("Phone numbers", nums) : ""}
+    <h2>${escHtml(t("phase_detail_title", { n: n + 1 }))} \u2014 <span class="cat-${escHtml(ph.activity)}">${meta.icon} ${escHtml(meta.label)}</span></h2>
+    <p><button id="phaseResetBtn" class="mini">${escHtml(t("phase_reset"))}</button></p>
+    <div class="card"><h3>${escHtml(t("phase_says"))}</h3><div class="kv">
+      ${kv(t("phase_period"), phasePeriodText(ph))}
+      ${kv(t("phase_points"), String(ph.count))}
+      ${q ? kv(t("phase_label"), q) : ""}
+      ${nums ? kv(t("phase_numbers"), nums) : ""}
     </div></div>
-    <div class="card"><h3>Points of this phase (${ph.count})</h3>
+    <div class="card"><h3>${escHtml(t("phase_points_of", { n: ph.count }))}</h3>
       <div class="ev-scroll"><table class="cmp">
-        <tr><th>datetime</th><th>accuracy</th><th>sampling interval</th><th>lat, lon</th></tr>${ptRows}
+        <tr>${["col_datetime", "col_accuracy", "col_interval", "col_latlon"].map((k) => `<th>${escHtml(t(k))}</th>`).join("")}</tr>${ptRows}
       </table></div>
     </div>`;
     const rb = $("phaseResetBtn");
@@ -4561,8 +5744,8 @@ ${rBlocks.join(",\n")}
     const events = j.events || [];
     const evByType = {};
     for (const e of events) {
-      const t2 = e.type || e.event || "unknown";
-      evByType[t2] = (evByType[t2] || 0) + 1;
+      const type = e.type || e.event || "unknown";
+      evByType[type] = (evByType[type] || 0) + 1;
     }
     const sensorNames = (j.sensors?.names || []).map((s) => String(s).toLowerCase());
     const hasAccel = sensorNames.some((s) => s.includes("accelerometer") || s.includes("acceleration"));
@@ -4588,8 +5771,9 @@ ${rBlocks.join(",\n")}
     };
   }
   function fmtMs(x) {
-    return x >= 1e3 ? (x / 1e3).toFixed(1) + " s" : Math.round(x) + " ms";
+    return x >= 1e3 ? num(x / 1e3, 1) + " s" : Math.round(x) + " ms";
   }
+  var yesNo = (v) => v === true ? t("bool_true") : v === false ? t("bool_false") : v;
   function showView(v) {
     const mapWrap = $("mapWrap"), rv = $("reportView"), pv = $("phasesView"), cv = $("compareView");
     const bMap = $("viewMap"), bAna = $("viewAnalysis"), bPh = $("viewPhases");
@@ -4628,81 +5812,81 @@ ${rBlocks.join(",\n")}
     const avgReuse = a.reused.count ? a.reused.sumAge / a.reused.count : 0;
     const reusePct = a.fix.count + a.reused.count ? Math.round(100 * a.reused.count / (a.fix.count + a.reused.count)) : 0;
     const implications = [];
-    if (avgFix > 5e3) implications.push(`Slow fixes (avg ${fmtMs(avgFix)}): the map updates late after each refresh.`);
-    if (reusePct > 30) implications.push(`${reusePct}% of positions are reused last-known (avg age ${Math.round(avgReuse)} s): markers can lag behind the real position.`);
-    if (avgAcc > 100) implications.push(`Low accuracy (avg \xB1${Math.round(avgAcc)} m): wide uncertainty circles, noisy trace.`);
-    if (!a.gpsOn && a.netOn) implications.push("GPS off: network-only fixes \u2192 accuracy of several km at cold start.");
-    if (!a.hasAccel) implications.push("No accelerometer: movement detection falls back to GPS speed only \u2192 coarser adaptive intervals.");
-    if (a.offline > 0) implications.push(`${a.offline} offline cycle(s): positions were queued locally and sent later (possible gaps).`);
-    if (a.daemon > 0) implications.push(`${a.daemon} daemon publish(es): recording worked with the app closed.`);
-    if (a.errors > 0) implications.push(`${a.errors} error line(s) in the log.`);
-    if (a.settings.recordingActive === false) implications.push("Recording was OFF at export time.");
-    const provStr = Object.entries(a.fix.byProvider).map(([p, c]) => `${p}: ${c}`).join(", ") || "none";
+    if (avgFix > 5e3) implications.push(t("an_slow", { avg: fmtMs(avgFix) }));
+    if (reusePct > 30) implications.push(t("an_reused", { pct: reusePct, age: Math.round(avgReuse) }));
+    if (avgAcc > 100) implications.push(t("an_low_acc", { m: Math.round(avgAcc) }));
+    if (!a.gpsOn && a.netOn) implications.push(t("an_gps_off"));
+    if (!a.hasAccel) implications.push(t("an_no_accel"));
+    if (a.offline > 0) implications.push(t("an_offline", { n: a.offline }));
+    if (a.daemon > 0) implications.push(t("an_daemon", { n: a.daemon }));
+    if (a.errors > 0) implications.push(t("an_errors", { n: a.errors }));
+    if (a.settings.recordingActive === false) implications.push(t("an_recording_off"));
+    const provStr = Object.entries(a.fix.byProvider).map(([p, c]) => `${p}: ${c}`).join(", ") || t("an_none");
     const EV_ICON = { alarm_wake: "\u23F0", significant_motion: "\u{1F300}", movement_state: "\u{1F501}", recording: "\u23FA", refresh: "\u{1F504}" };
     const EV_TRIGGERS = {
-      alarm_wake: "GPS refresh \u2014 full cycle",
-      manual_refresh: "GPS refresh \u2014 full cycle (on demand)",
-      significant_motion: "GPS refresh \u2014 motion cycle (unless debounced)",
-      movement_state: "no GPS \u2014 motion label / interval update only",
-      recording_on: "recording only \u2014 no GPS",
-      recording_off: "recording only \u2014 no GPS",
-      recording_gap: "info only \u2014 no trigger",
-      pairing_completed: "info only \u2014 no trigger",
-      heartbeat: "no GPS fix \u2014 re-publish of the kept position only"
+      alarm_wake: t("trig_full"),
+      manual_refresh: t("trig_on_demand"),
+      significant_motion: t("trig_motion"),
+      movement_state: t("trig_label_only"),
+      recording_on: t("trig_recording_only"),
+      recording_off: t("trig_recording_only"),
+      recording_gap: t("trig_info_only"),
+      pairing_completed: t("trig_info_only"),
+      heartbeat: t("trig_heartbeat")
     };
-    const trigFor = (t2, et, pts) => {
-      if (t2 === "significant_motion" && et > 0) {
+    const trigFor = (type, et, pts) => {
+      if (type === "significant_motion" && et > 0) {
         const after = pts.filter((p) => p.t > et);
-        if (after.length) return "motion cycle ran \u2014 GPS point recorded after the event";
+        if (after.length) return t("trig_motion_after");
         const before = pts.filter((p) => p.t <= et).pop();
-        if (before) return `debounced \u2014 a cycle ran ${Math.round((et - before.t) / 1e3)} s before, no GPS point after`;
-        return "no GPS point recorded (debounced or fix failed)";
+        if (before) return t("trig_debounced_before", { s: Math.round((et - before.t) / 1e3) });
+        return t("trig_debounced");
       }
-      if ((t2 === "alarm_wake" || t2 === "manual_refresh") && et > 0) {
-        return pts.some((p) => p.t > et) ? "GPS refresh \u2014 point recorded after the event" : "no GPS point recorded after the event";
+      if ((type === "alarm_wake" || type === "manual_refresh") && et > 0) {
+        return t(pts.some((p) => p.t > et) ? "trig_refresh_after" : "trig_refresh_none");
       }
-      return EV_TRIGGERS[t2] || Object.entries(EV_TRIGGERS).find(([k]) => t2.includes(k))?.[1] || "\u2014";
+      return EV_TRIGGERS[type] || Object.entries(EV_TRIGGERS).find(([k]) => type.includes(k))?.[1] || "\u2014";
     };
     const rawPts = (j.traceRaw || []).map((f) => ({ t: Date.parse(f.properties?.timestamp || "") || 0, ts: f.properties?.timestamp || "", acc: f.properties?.accuracy_m, mv: f.properties?.movement })).filter((p) => p.t > 0).sort((a2, b) => a2.t - b.t);
     const assocPts = (t2) => rawPts.filter((p) => p.t >= t2 - 6e4 && p.t <= t2 + 3e5);
-    const fmtPt = (p) => `${new Date(p.t).toLocaleTimeString(void 0, { hour12: false })}` + (p.acc != null ? ` \xB1${Math.round(p.acc)}m` : "") + (p.mv ? ` ${escHtml(p.mv)}` : "");
+    const fmtPt = (p) => `${new Date(p.t).toLocaleTimeString(dateLocale(), { hour12: false })}` + (p.acc != null ? ` \xB1${Math.round(p.acc)}m` : "") + (p.mv ? ` ${escHtml(p.mv)}` : "");
     const evRows = (j.events || []).slice().sort((x, y) => String(x.ts || x.timestamp || "").localeCompare(String(y.ts || y.timestamp || ""))).map((e) => {
-      const t2 = e.type || e.event || "unknown";
-      const icon = Object.entries(EV_ICON).find(([k]) => t2.includes(k))?.[1] || "\u2022";
+      const type = e.type || e.event || "unknown";
+      const icon = Object.entries(EV_ICON).find(([k]) => type.includes(k))?.[1] || "\u2022";
       const et = Date.parse(e.ts || e.timestamp || "") || 0;
       const pts = et > 0 ? assocPts(et) : [];
-      const ptsTxt = pts.length ? `${pts.length} pt(s): ` + pts.slice(0, 3).map(fmtPt).join(" \xB7 ") + (pts.length > 3 ? " \u2026" : "") : rawPts.length ? "\u2014" : "no trace in backup";
-      return `<tr><td style="white-space:nowrap">${escHtml(fmtTs(e.ts || e.timestamp || ""))}</td><td>${icon} <b>${escHtml(t2)}</b></td><td>${escHtml(trigFor(t2, et, pts))}</td><td>${escHtml(e.detail || "")}</td><td>${escHtml(ptsTxt)}</td></tr>`;
+      const ptsTxt = pts.length ? t("an_pts", { n: pts.length }) + pts.slice(0, 3).map(fmtPt).join(" \xB7 ") + (pts.length > 3 ? " \u2026" : "") : rawPts.length ? "\u2014" : t("an_no_trace");
+      return `<tr><td style="white-space:nowrap">${escHtml(fmtTs(e.ts || e.timestamp || ""))}</td><td>${icon} <b>${escHtml(type)}</b></td><td>${escHtml(trigFor(type, et, pts))}</td><td>${escHtml(e.detail || "")}</td><td>${escHtml(ptsTxt)}</td></tr>`;
     }).join("");
     rv.innerHTML = `
-    <h2>\u{1F4CB} Backup analysis \u2014 ${escHtml(name)}</h2>
-    <div class="card"><h3>Device &amp; app</h3><div class="kv">
-      ${kv("App", `${a.app?.name || "HopMap"} ${a.app?.version || "?"} (build ${a.app?.versionCode ?? "?"})`)}
-      ${kv("Exported at", a.exportedAt)}
-      ${kv("Phone", `${a.device.manufacturer || "?"} ${a.device.model || "?"} \u2014 Android ${a.device.android || "?"} (API ${a.device.sdkInt ?? "?"})`)}
-      ${kv("Performance", `${a.device.totalRamMb ?? "?"} MB RAM \xB7 ${a.device.cores ?? "?"} cores \xB7 ${a.sensorCount} sensors \xB7 accelerometer ${a.hasAccel ? "yes" : "NO"}`)}
-      ${kv("Location providers", `GPS ${a.gpsOn ? "on" : "OFF"} \xB7 network ${a.netOn ? "on" : "OFF"}`)}
+    <h2>${escHtml(t("an_title", { name }))}</h2>
+    <div class="card"><h3>${escHtml(t("an_device"))}</h3><div class="kv">
+      ${kv(t("an_app"), t("an_app_value", { name: a.app?.name || "HopMap", version: a.app?.version || "?", code: a.app?.versionCode ?? "?" }))}
+      ${kv(t("an_exported"), a.exportedAt)}
+      ${kv(t("an_phone"), `${a.device.manufacturer || "?"} ${a.device.model || "?"} \u2014 Android ${a.device.android || "?"} (API ${a.device.sdkInt ?? "?"})`)}
+      ${kv(t("an_performance"), t("an_performance_value", { ram: a.device.totalRamMb ?? "?", cores: a.device.cores ?? "?", sensors: a.sensorCount, accel: t(a.hasAccel ? "yes" : "no_upper") }))}
+      ${kv(t("an_providers"), t("an_providers_value", { gps: t(a.gpsOn ? "on" : "off_upper"), net: t(a.netOn ? "on" : "off_upper") }))}
     </div></div>
-    <div class="card"><h3>Measured positions (from the diagnostic log)</h3><div class="kv">
-      ${kv("Fresh fixes", `${a.fix.count} \u2014 avg latency ${fmtMs(avgFix)} (max ${fmtMs(a.fix.maxMs)}), avg accuracy \xB1${Math.round(avgAcc)} m`)}
-      ${kv("Fix providers", provStr)}
-      ${kv("Reused last-known", `${a.reused.count} (avg age ${Math.round(avgReuse)} s, max ${a.reused.maxAge} s)`)}
-      ${kv("Offline cycles / daemon / errors", `${a.offline} / ${a.daemon} / ${a.errors}`)}
-      ${kv("Events", `${a.eventCount} (${Object.entries(a.evByType).map(([t2, c]) => `${t2}\xD7${c}`).join(", ") || "none"})`)}
+    <div class="card"><h3>${escHtml(t("an_measured"))}</h3><div class="kv">
+      ${kv(t("an_fresh"), t("an_fresh_value", { n: a.fix.count, avg: fmtMs(avgFix), max: fmtMs(a.fix.maxMs), acc: Math.round(avgAcc) }))}
+      ${kv(t("an_fix_providers"), provStr)}
+      ${kv(t("an_reused_label"), t("an_reused_value", { n: a.reused.count, age: Math.round(avgReuse), max: a.reused.maxAge }))}
+      ${kv(t("an_offline_label"), `${a.offline} / ${a.daemon} / ${a.errors}`)}
+      ${kv(t("an_events"), `${a.eventCount} (${Object.entries(a.evByType).map(([type, c]) => `${type}\xD7${c}`).join(", ") || t("an_none")})`)}
     </div></div>
-    <div class="card"><h3>Events \u2014 date &amp; type (${a.eventCount})</h3>
+    <div class="card"><h3>${escHtml(t("an_events_title", { n: a.eventCount }))}</h3>
       <div class="ev-scroll"><table class="cmp">
-        <tr><th>Date</th><th>Type</th><th>Triggers</th><th>Detail</th><th>Associated point(s)</th></tr>
-        ${evRows || '<tr><td colspan="5">No events in this backup \u2014 enable the "events" category in the app export.</td></tr>'}
+        <tr>${["col_date", "col_type", "col_triggers", "col_detail", "col_points"].map((k) => `<th>${escHtml(t(k))}</th>`).join("")}</tr>
+        ${evRows || `<tr><td colspan="5">${escHtml(t("an_no_events"))}</td></tr>`}
       </table></div>
     </div>
-    <div class="card"><h3>App settings at export</h3><div class="kv">
-      ${kv("Retention", `${a.settings.retentionDays} days`)}
-      ${kv("Refresh intervals", `vehicle ${a.settings.intervalVehicle} \xB7 walking ${a.settings.intervalWalking} \xB7 stopped ${a.settings.intervalStopped}`)}
-      ${kv("Recording active", a.settings.recordingActive)}
+    <div class="card"><h3>${escHtml(t("an_settings"))}</h3><div class="kv">
+      ${kv(t("an_retention"), t("an_days", { n: a.settings.retentionDays }))}
+      ${kv(t("an_intervals"), t("an_intervals_value", { v: a.settings.intervalVehicle, w: a.settings.intervalWalking, s: a.settings.intervalStopped }))}
+      ${kv(t("an_recording_active"), yesNo(a.settings.recordingActive))}
     </div></div>
-    <div class="card implications"><h3>\u2192 What this means for HopMap results</h3><ul>
-      ${implications.length ? implications.map((s) => `<li>${escHtml(s)}</li>`).join("") : "<li>Nothing abnormal detected.</li>"}
+    <div class="card implications"><h3>${escHtml(t("an_means"))}</h3><ul>
+      ${implications.length ? implications.map((s) => `<li>${escHtml(s)}</li>`).join("") : `<li>${escHtml(t("an_nothing"))}</li>`}
     </ul></div>`;
     showView("analysis");
   }
@@ -4734,8 +5918,9 @@ ${rBlocks.join(",\n")}
     if (filtered.length || raw.length) camera.request("open"), drawTraceSets({ filtered, raw });
     else clearTrace();
     const badge = $("roleBadge");
-    if (badge) badge.textContent = `displaying: ${role || roleOf(name)} \u2014 ${name}`;
-    setStatus(`Displaying ${role || roleOf(name)}: ${name}${filtered.length || raw.length ? ` (trace ${filtered.length}/${raw.length} pts)` : " (no trace in this export)"}`, "ok");
+    const roleText = t("role_" + (role || roleOf(name)));
+    if (badge) badge.textContent = t("role_badge", { role: roleText, name });
+    setStatus(t("displaying", { role: roleText, name }) + (filtered.length || raw.length ? t("displaying_trace", { filtered: filtered.length, raw: raw.length }) : t("displaying_no_trace")), "ok");
   }
   function renderCompare() {
     const refName = $("refSelect")?.value;
@@ -4751,28 +5936,28 @@ ${rBlocks.join(",\n")}
       return `<tr><td>${escHtml(label)}</td><td class="${diff ? "diff" : ""}">${escHtml(String(rv))}</td><td class="${diff ? "diff" : ""}">${escHtml(String(cv))}</td></tr>`;
     };
     host.innerHTML = `
-    <h2>\u2696\uFE0F Compare: ${escHtml(refName)} (reference) vs ${escHtml(cmpName)}</h2>
-    <p class="hint">Cells highlighted in yellow differ between the two phones \u2014 these are the likely causes of different HopMap behavior.</p>
+    <h2>${escHtml(t("cmp_title", { ref: refName, cmp: cmpName }))}</h2>
+    <p class="hint">${escHtml(t("cmp_hint"))}</p>
     <table class="cmp">
-      <tr><th>Metric</th><th>Reference (${escHtml(refName)})</th><th>Compared (${escHtml(cmpName)})</th></tr>
-      ${row("App version", r.app?.version, c.app?.version)}
-      ${row("Device", `${r.device.manufacturer} ${r.device.model}`, `${c.device.manufacturer} ${c.device.model}`)}
-      ${row("Android / API", `${r.device.android}/${r.device.sdkInt}`, `${c.device.android}/${c.device.sdkInt}`)}
-      ${row("RAM (MB)", r.device.totalRamMb, c.device.totalRamMb)}
-      ${row("CPU cores", r.device.cores, c.device.cores)}
-      ${row("Sensors", r.sensorCount, c.sensorCount)}
-      ${row("Accelerometer", r.hasAccel, c.hasAccel)}
-      ${row("GPS provider on", r.gpsOn, c.gpsOn)}
-      ${row("Fresh fixes", r.fix.count, c.fix.count)}
-      ${row("Avg fix latency", fmtMs(avgFix(r)), fmtMs(avgFix(c)))}
-      ${row("Avg accuracy (m)", avgAcc(r), avgAcc(c))}
-      ${row("Reused last-known", r.reused.count, c.reused.count)}
-      ${row("Offline cycles", r.offline, c.offline)}
-      ${row("Daemon publishes", r.daemon, c.daemon)}
-      ${row("Log errors", r.errors, c.errors)}
-      ${row("Events", r.eventCount, c.eventCount)}
-      ${row("Retention (days)", r.settings.retentionDays, c.settings.retentionDays)}
-      ${row("Intervals vehicle/walk/stop", `${r.settings.intervalVehicle}/${r.settings.intervalWalking}/${r.settings.intervalStopped}`, `${c.settings.intervalVehicle}/${c.settings.intervalWalking}/${c.settings.intervalStopped}`)}
+      <tr><th>${escHtml(t("cmp_metric"))}</th><th>${escHtml(t("cmp_reference", { name: refName }))}</th><th>${escHtml(t("cmp_compared", { name: cmpName }))}</th></tr>
+      ${row(t("cmp_app_version"), r.app?.version, c.app?.version)}
+      ${row(t("cmp_device"), `${r.device.manufacturer} ${r.device.model}`, `${c.device.manufacturer} ${c.device.model}`)}
+      ${row(t("cmp_android"), `${r.device.android}/${r.device.sdkInt}`, `${c.device.android}/${c.device.sdkInt}`)}
+      ${row(t("cmp_ram"), r.device.totalRamMb, c.device.totalRamMb)}
+      ${row(t("cmp_cores"), r.device.cores, c.device.cores)}
+      ${row(t("cmp_sensors"), r.sensorCount, c.sensorCount)}
+      ${row(t("cmp_accel"), yesNo(r.hasAccel), yesNo(c.hasAccel))}
+      ${row(t("cmp_gps"), yesNo(r.gpsOn), yesNo(c.gpsOn))}
+      ${row(t("an_fresh"), r.fix.count, c.fix.count)}
+      ${row(t("cmp_latency"), fmtMs(avgFix(r)), fmtMs(avgFix(c)))}
+      ${row(t("cmp_accuracy"), avgAcc(r), avgAcc(c))}
+      ${row(t("an_reused_label"), r.reused.count, c.reused.count)}
+      ${row(t("cmp_offline"), r.offline, c.offline)}
+      ${row(t("cmp_daemon"), r.daemon, c.daemon)}
+      ${row(t("cmp_errors"), r.errors, c.errors)}
+      ${row(t("an_events"), r.eventCount, c.eventCount)}
+      ${row(t("cmp_retention"), r.settings.retentionDays, c.settings.retentionDays)}
+      ${row(t("cmp_intervals"), `${r.settings.intervalVehicle}/${r.settings.intervalWalking}/${r.settings.intervalStopped}`, `${c.settings.intervalVehicle}/${c.settings.intervalWalking}/${c.settings.intervalStopped}`)}
     </table>`;
   }
   function setStatus(msg, cls) {
@@ -4794,7 +5979,7 @@ ${rBlocks.join(",\n")}
     showView("compare");
     if (Object.keys(backups).length < 2) {
       const ct = $("compareTable");
-      if (ct) ct.innerHTML = '<p class="hint">Choose the 2 backup JSON files above (reference = dev phone, compared = other phone).</p>';
+      if (ct) ct.innerHTML = `<p class="hint">${escHtml(t("cmp_pick"))}</p>`;
     }
   };
   async function loadCompareFile(input) {
@@ -4846,12 +6031,12 @@ ${rBlocks.join(",\n")}
       const modalSt = $("pairModalStatus");
       if (modalSt) modalSt.textContent = msg;
     };
-    say("Connecting\u2026");
+    say(t("connecting"));
     try {
       const server = (creds.server || "https://murena.io").trim();
       const login = (creds.login || "").trim();
       const password = creds.password || "";
-      if (!login || !password) throw new Error("e-mail and app password required");
+      if (!login || !password) throw new Error(t("creds_required"));
       const r = await apiFetch("/api/webdav/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -4862,7 +6047,7 @@ ${rBlocks.join(",\n")}
       davConnected = true;
       lastDavCreds = { server, login, password };
       $("davDisconnectBtn").hidden = false;
-      say("Connected \u2714 \u2014 " + login);
+      say(t("connected", { login }));
       if (persist && window.electronWebdav) await window.electronWebdav.set(JSON.stringify(lastDavCreds)).catch(() => {
       });
       updateForgetBtn();
@@ -4870,14 +6055,14 @@ ${rBlocks.join(",\n")}
       if (paired) showFolders();
       return true;
     } catch (e) {
-      say("Connection failed: " + e.message);
+      say(t("connect_failed", { error: e.message }));
       return false;
     }
   }
   function friendlyDavError(status, err) {
-    if (status === 403) return "The local viewer refused the request: open the viewer with the link printed by 'npm start' (it holds the key of this launch), or use the desktop app.";
-    if (status === 401) return "Murena refused the e-mail / app password (wrong, or the app password was revoked). Create a new app password in Murena \u2192 Settings \u2192 Security.";
-    if (status === 502) return "Murena could not be reached (" + (err || "network error") + "). Check your connection and retry.";
+    if (status === 403) return t("dav_403");
+    if (status === 401) return t("dav_401");
+    if (status === 502) return t("dav_502", { error: err || t("network_error_word") });
     return err || "HTTP " + status;
   }
   function showFolders() {
@@ -4899,7 +6084,7 @@ ${rBlocks.join(",\n")}
     updateDeviceButtons();
     renderDeviceList();
     const b = $("pairBtn");
-    if (b) b.textContent = paired && hasLivePair() ? "\u{1F517} Pair another phone" : "\u{1F517} Pair this desktop with my phone";
+    if (b) b.textContent = t(paired && hasLivePair() ? "pair_button_another" : "pair_button");
   }
   function updateForgetBtn() {
     const b = $("forgetSecretBtn");
@@ -4938,21 +6123,20 @@ ${rBlocks.join(",\n")}
       if (window.electronWebdav) window.electronWebdav.clear().catch(() => {
       });
       $("davDisconnectBtn").hidden = true;
-      $("davStatus").textContent = "Disconnected.";
+      $("davStatus").textContent = t("disconnected");
       updateForgetBtn();
     }
   }
   function renderConnectStep(prefill = {}) {
     $("pairModalBody").innerHTML = `
-    <p class="pair-step-title">Step 1 of 4 \u2014 Connect to your Murena account</p>
-    <p class="hint">Murena e-mail + <b>app password</b> (Murena \u2192 Settings \u2192 Security). Used only to
-    reach your own workspace over TLS${window.electronWebdav ? "; kept in this computer\u2019s keychain" : "; kept in memory only"}.</p>
-    <input type="text" id="davEmail" placeholder="Murena e-mail" autocomplete="username" aria-label="Murena e-mail">
-    <input type="password" id="davPassword" placeholder="App password" autocomplete="off" aria-label="Murena app password">
-    <details><summary class="hint">Advanced: another Nextcloud server</summary>
-      <input type="text" id="davServer" placeholder="https://murena.io" autocomplete="off" aria-label="Server URL">
+    <p class="pair-step-title">${escHtml(t("pair_step1"))}</p>
+    <p class="hint">${t(window.electronWebdav ? "pair_step1_hint_keychain" : "pair_step1_hint_memory")}</p>
+    <input type="text" id="davEmail" placeholder="${escHtml(t("ph_email"))}" autocomplete="username" aria-label="${escHtml(t("ph_email"))}">
+    <input type="password" id="davPassword" placeholder="${escHtml(t("ph_password"))}" autocomplete="off" aria-label="${escHtml(t("aria_password"))}">
+    <details><summary class="hint">${escHtml(t("pair_other_server"))}</summary>
+      <input type="text" id="davServer" placeholder="https://murena.io" autocomplete="off" aria-label="${escHtml(t("aria_server"))}">
     </details>
-    <p><button id="pairConnectBtn" class="primary">Connect</button></p>
+    <p><button id="pairConnectBtn" class="primary">${escHtml(t("pair_connect"))}</button></p>
     <span id="pairModalStatus" class="status" role="status"></span>`;
     $("davEmail").value = prefill.login || "";
     $("davServer").value = prefill.server && prefill.server !== "https://murena.io" ? prefill.server : "";
@@ -4983,8 +6167,8 @@ ${rBlocks.join(",\n")}
   }
   function renderCheckStep() {
     setModalBusy(true);
-    $("pairModalBody").innerHTML = `<p class="pair-step-title">Step 2 of 4 \u2014 Checking the connection\u2026</p>
-     <p><span class="spinner"></span><span class="pair-wait-text">Contacting Murena and reading your workspace\u2026</span></p>
+    $("pairModalBody").innerHTML = `<p class="pair-step-title">${escHtml(t("pair_step2"))}</p>
+     <p><span class="spinner"></span><span class="pair-wait-text">${escHtml(t("pair_step2_wait"))}</span></p>
      <span id="pairModalStatus" class="status" role="status"></span>`;
   }
   var pairStartSeq = 0;
@@ -5014,13 +6198,11 @@ ${rBlocks.join(",\n")}
   function renderQrStep(pr) {
     setModalBusy(false);
     $("pairModalBody").innerHTML = `
-    <p class="pair-step-title">Step 3 of 4 \u2014 Scan this QR code with your phone</p>
-    <p class="hint">On your phone: <b>HopMap \u2192 Settings \u2192 \u201CPair a desktop app\u2026\u201D \u2192 Scan</b>.
-    Use the scanner inside HopMap (not the camera app). The phone must be signed in to the same
-    Murena account.</p>
-    <div id="pairQr" class="pair-qr" role="img" aria-label="Pairing QR code"></div>
+    <p class="pair-step-title">${escHtml(t("pair_step3"))}</p>
+    <p class="hint">${t("pair_step3_hint")}</p>
+    <div id="pairQr" class="pair-qr" role="img" aria-label="${escHtml(t("pair_qr_aria"))}"></div>
     <p class="hint center" id="pairExpiry"></p>
-    <p><span class="spinner"></span><span class="pair-wait-text">Waiting for your phone\u2026</span></p>
+    <p><span class="spinner"></span><span class="pair-wait-text">${escHtml(t("pair_waiting"))}</span></p>
     <span id="pairModalStatus" class="status" role="status"></span>`;
     if (typeof qrcode === "function") {
       const qr = qrcode(0, "M");
@@ -5038,18 +6220,14 @@ ${rBlocks.join(",\n")}
   }
   function renderSasStep(pr) {
     $("pairModalBody").innerHTML = `
-    <p class="pair-step-title">Step 4 of 4 \u2014 Compare the codes</p>
-    <p>Check that your phone shows the same code:</p>
+    <p class="pair-step-title">${escHtml(t("pair_step4"))}</p>
+    <p>${escHtml(t("pair_same_code"))}</p>
     <p class="pair-code" id="pairSas">${escHtml(pr.sas)}</p>
-    <p class="hint">Same code \u2192 tap <b>Matches</b> on the phone.<br>
-    Different code \u2192 tap <b>Doesn\u2019t match</b> on the phone, then <b>Codes differ</b> here: another
-    phone may have scanned your QR code. Nothing is shared until you confirm on the phone.</p>
-    <p class="center"><button id="pairSasMismatch" class="mini">\u2716 Codes differ</button></p>
-    <p><span class="spinner"></span><span class="pair-wait-text">Waiting for your phone to publish the trace for this desktop\u2026</span></p>
+    <p class="hint">${t("pair_sas_hint")}</p>
+    <p class="center"><button id="pairSasMismatch" class="mini">${escHtml(t("pair_codes_differ_btn"))}</button></p>
+    <p><span class="spinner"></span><span class="pair-wait-text">${escHtml(t("pair_wait_publish"))}</span></p>
     <span id="pairModalStatus" class="status" role="status"></span>`;
-    $("pairSasMismatch").onclick = () => renderFailedStep(
-      "Pairing stopped: the codes did not match. Nothing was shared with this desktop. Start again and make sure your own phone scans the QR code."
-    );
+    $("pairSasMismatch").onclick = () => renderFailedStep(t("pair_codes_differ"));
   }
   function renderDoneStep() {
     setModalBusy(false);
@@ -5057,10 +6235,9 @@ ${rBlocks.join(",\n")}
     $("pairModalClose").hidden = false;
     $("pairModalClose").disabled = false;
     showFolders();
-    const keep = window.electronSecret ? "The key is kept in this computer\u2019s keychain, so the trace opens again after a restart." : "Web version: the key is kept in memory only. Reloading the page means pairing again (the desktop app keeps it in the OS keychain).";
-    $("pairModalBody").innerHTML = `<p class="pair-step-title">\u2714 Paired</p>
-     <p class="pair-wait-text">Your phone sealed its trace for this desktop. The phone refreshes this copy
-     regularly (HopMap \u2192 Settings \u2192 viewer re-seal interval). ${keep}</p>`;
+    const keep = t(window.electronSecret ? "pair_keep_keychain" : "pair_keep_memory");
+    $("pairModalBody").innerHTML = `<p class="pair-step-title">${escHtml(t("pair_done_title"))}</p>
+     <p class="pair-wait-text">${escHtml(t("pair_done_text", { keep }))}</p>`;
     $("pairModalClose").focus();
   }
   function renderFailedStep(msg) {
@@ -5070,9 +6247,9 @@ ${rBlocks.join(",\n")}
     $("pairModalCancel").hidden = true;
     $("pairModalClose").hidden = false;
     $("pairModalClose").disabled = false;
-    $("pairModalBody").innerHTML = `<p class="pair-step-title">\u2716 Pairing failed</p>
+    $("pairModalBody").innerHTML = `<p class="pair-step-title">${escHtml(t("pair_failed_title"))}</p>
      <p class="pair-wait-text">${escHtml(msg)}</p>
-     <p><button id="pairRetryBtn">Try again</button></p>`;
+     <p><button id="pairRetryBtn">${escHtml(t("pair_retry"))}</button></p>`;
     $("pairRetryBtn").onclick = () => {
       $("pairModalCancel").hidden = false;
       $("pairModalClose").hidden = true;
@@ -5241,8 +6418,8 @@ ${rBlocks.join(",\n")}
     if (window.electronWebdav) await window.electronWebdav.clear().catch(() => {
     });
     $("davDisconnectBtn").hidden = true;
-    setDevTitle("\u{1F438} murena live");
-    $("davStatus").textContent = "Disconnected.";
+    setDevTitle(t("mode_badge_live"));
+    $("davStatus").textContent = t("disconnected");
     updateForgetBtn();
     hideFolders();
     await refreshScan();
@@ -5356,7 +6533,7 @@ ${rBlocks.join(",\n")}
     setStatus(doneMessage, "ok");
   }
   $("forgetDeviceBtn").onclick = () => {
-    if (activeStore) return forgetPhone(activeStore, "Key of this phone removed from this computer.");
+    if (activeStore) return forgetPhone(activeStore, t("forgot_key"));
   };
   $("forgetSecretBtn").onclick = async () => {
     stopPairing();
@@ -5385,7 +6562,7 @@ ${rBlocks.join(",\n")}
     $("davDisconnectBtn").hidden = true;
     updateForgetBtn();
     await refreshScan();
-    setStatus("Saved account forgotten: the pairing key and the Murena login were removed from this computer.", "ok");
+    setStatus(t("forgot_account"), "ok");
   };
   var deviceIdOf = (dir) => dir.split("/").pop();
   var watch = { dir: null, lease: newLease(), lastTryAt: 0, notice: "" };
@@ -5426,7 +6603,7 @@ ${rBlocks.join(",\n")}
     const pop = m.getPopup && m.getPopup();
     if (pop) {
       if (m._origPopup === void 0) m._origPopup = pop.getContent();
-      const base = notCurrent && typeof m._origPopup === "string" ? m._origPopup.replace("Current position", escHtml(t("status_not_current"))) : m._origPopup;
+      const base = notCurrent && typeof m._origPopup === "string" ? m._origPopup.replace(escHtml(t("current_position")), escHtml(t("status_not_current"))) : m._origPopup;
       pop.setContent(typeof base === "string" && sentence ? `${base}<p class="popup-status ${escHtml(ev.tone)}">${escHtml(sentence)}</p>` : base);
     }
   }
@@ -5723,7 +6900,7 @@ ${rBlocks.join(",\n")}
     for (const g of groupFlags(flags, viewPrefs.parkingMergeM)) {
       const n = g.items.length;
       const icon = L.divIcon({ className: "parking-icon", html: '<span aria-hidden="true">P' + (n > 1 ? "<sup>" + n + "</sup>" : "") + "</span>", iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] });
-      const m = L.marker([g.lat, g.lon], { icon, keyboard: false, alt: "Parking" }).addTo(parkingMarker);
+      const m = L.marker([g.lat, g.lon], { icon, keyboard: false, alt: t("map_parking_alt") }).addTo(parkingMarker);
       const only = n === 1 && g.items[0].exact ? rec : null;
       m.bindPopup(() => escHtml(only ? parkingPopup(only, daysState.phonePos, (ms) => fmtClock(ms)) : groupPopupText(g, (ms) => fmtClock(ms))));
     }

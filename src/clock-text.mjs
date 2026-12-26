@@ -3,15 +3,17 @@
  * Pure: the local time zone of the process is used, as everywhere else in the viewer.
  */
 
+import { getLocale } from './i18n/index.mjs';
+
 const two = (n) => String(n).padStart(2, '0');
 
-/** "02:10" for a time of today, "11.12 02:10" (day.month) for another day. Empty text for a non-finite input. */
+/** "02:10" for a time of today, "11.12 02:10" (day.month; "11/12" in French) for another day. Empty text for a non-finite input. */
 export function fmtClock(ms, nowMs = Date.now()) {
   if (!Number.isFinite(ms)) return '';
   const d = new Date(ms), n = new Date(nowMs);
   const hm = two(d.getHours()) + ':' + two(d.getMinutes());
   const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
-  return sameDay ? hm : two(d.getDate()) + '.' + two(d.getMonth() + 1) + ' ' + hm;
+  return sameDay ? hm : two(d.getDate()) + (getLocale() === 'fr' ? '/' : '.') + two(d.getMonth() + 1) + ' ' + hm;
 }
 
 /** "20 s", "4 min", "2 h 05"; `approx` puts "~" in front ("~15 min"). Negative or non-finite: "0 s". */

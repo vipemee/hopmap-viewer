@@ -29,6 +29,7 @@
     "files": [
       "electron/",
       "public/",
+      "src/i18n/",
       "server.js",
       "package.json"
     ],

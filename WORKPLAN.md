@@ -7,6 +7,11 @@ and the shared TODO file (`C:\share-murena\Notes\perso\informatique\FindMe TODO.
 
 Legend: `[ ]` open · `[~]` partly done · `[x]` done · **(user)** needs the owner, not the agent.
 
+## French version (owner decision 2026-12-26, branch feat/viewer-french)
+- [x] FR-1 French catalogue src/i18n/fr.mjs with every key; French when the computer / browser language is French, English otherwise; no setting.
+- [x] FR-2 Remaining user-visible text (HTML, renderer, modules, Electron import dialog and menu) moved into the catalogue; dates, times and numbers follow the language. Unchanged in English: file formats, contract values, exported file contents and names, server.js console and API error details, coordinates (decimal point).
+- [x] FR-3 Unit test failing on a missing French key, placeholder or edge space; unit tests and e2e (with a French step) pass; French screens checked on screenshots.
+
 > **ORDER OF WORK (owner decision, 2026-12-20, via the manager):** 1. CR-X4 (stale `last_gasp` sentence), then CR-X1 and CR-X2 (delta diagnostics, drop delta cache on unpair). 2. Then wait for the phases contract (hopmap PH-1 to PH-4, written after the app's BF1-BF3); V-C1 to V-C10 start only after it exists. Nothing else is scheduled.
 
 > **Plan (branch feat/viewer-cr-x, 2026-12-20, viewer agent; one commit per item, in this order):**

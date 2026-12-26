@@ -22,6 +22,9 @@ const path = require('path');
 const { pathToFileURL } = require('url');
 const AUDIT = require('./contrast-audit.cjs');
 
+// The assertions below read the English texts, whatever the language of the computer (French: last step).
+app.commandLine.appendSwitch('lang', 'en-US');
+
 // CI on Linux (see .github/workflows/ci.yml): no SUID sandbox, and a real keyring backend for safeStorage.
 if (process.platform === 'linux' && process.env.CI) {
   app.commandLine.appendSwitch('no-sandbox');
@@ -922,6 +925,15 @@ async function run() {
   await js(`void (Date.now = window.__realNow)`);
   await closeModal();
   ok('unhappy path: expired QR stops the pairing with help text');
+
+  // French: the language of the browser decides, without any setting.
+  win.webContents.debugger.attach('1.3');
+  await win.webContents.debugger.sendCommand('Emulation.setUserAgentOverride', { userAgent: win.webContents.getUserAgent(), acceptLanguage: 'fr-FR' });
+  win.webContents.reload();
+  await waitFor(`document.documentElement.lang === 'fr' && document.getElementById('viewDays').textContent.includes('Jours')`, 'French interface');
+  const fr = await js(`[document.title, document.getElementById('modeFiltered').textContent, document.getElementById('pairBtn').textContent].join(' | ')`);
+  if (!/trace locale.*Trace filtrée.*Associer/.test(fr)) throw new Error('French texts missing: ' + fr);
+  ok('French browser language: French interface');
 
   dav.close();
 }

@@ -7,6 +7,8 @@
  * CR-B6: every failure to GET a file (no answer, time-out, HTTP error status) is a NetworkError, so the
  * callers tell "retry at the next refresh" from "this file is bad" by its class, not by matching text.
  */
+import { t } from './i18n/index.mjs';
+
 export const API_TIMEOUT_MS = 60000;
 
 /** A transient failure to reach a file: retry later, never cache it as a bad file. */
@@ -37,8 +39,8 @@ export function makeApiFetch({ fetchImpl, token, timeoutMs = API_TIMEOUT_MS }) {
     } catch (e) {
       clearTimeout(timer);
       if (outer && outer.aborted) throw e; // the caller's own abort passes through unchanged
-      if (ctl.signal.aborted) throw new NetworkError(`HTTP request timed out after ${Math.round(timeoutMs / 1000)} s (network)`);
-      throw new NetworkError(`network error: ${e && e.message ? e.message : e}`);
+      if (ctl.signal.aborted) throw new NetworkError(t('err_timeout', { s: Math.round(timeoutMs / 1000) }));
+      throw new NetworkError(t('err_network', { error: e && e.message ? e.message : e }));
     }
     // On success the timer keeps running: it also bounds the reading of the body (an abort after the body
     // was read does nothing).
@@ -52,6 +54,6 @@ export async function fetchBytes(apiFetch, p) {
   try {
     return new Uint8Array(await r.arrayBuffer());
   } catch (e) {
-    throw new NetworkError(p + ' → download interrupted (network)');
+    throw new NetworkError(t('err_interrupted', { path: p }));
   }
 }

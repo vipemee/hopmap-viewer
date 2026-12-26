@@ -11,7 +11,11 @@
  * Points are { lat, lon, t (epoch ms), f (GeoJSON feature), num? }, sorted by time (src/trace-display.mjs).
  */
 import { findGaps, splitAtGaps } from './trace-display.mjs';
-import { clockTz, dateTz, effectiveMode, modeLabel, isGapOnly, tzOf } from './days.mjs';
+import { clockTz, dateTz, effectiveMode, modeKey, isGapOnly, tzOf } from './days.mjs';
+import { english } from './i18n/index.mjs';
+
+/* The exported file (track names, file names) stays in English: it is a file format, read by other programs. */
+const modeWord = (trip) => english('mode_' + modeKey(effectiveMode(trip)));
 
 export const GPX_CREATOR = 'HopMap Viewer';
 
@@ -79,7 +83,7 @@ export function buildGpx(tracks) {
 
 /** "Walk 2026-12-11 08:42" in the zone of the phone (effective activity, no "?"). */
 export function tripName(trip, offMin) {
-  return `${modeLabel(effectiveMode(trip))} ${dateTz(trip.start, offMin)} ${clockTz(trip.start, offMin)}`;
+  return `${modeWord(trip)} ${dateTz(trip.start, offMin)} ${clockTz(trip.start, offMin)}`;
 }
 
 /** The track of one trip: the trace points between its start and end, cut at its flagged gaps. null when it has no point. */
@@ -110,7 +114,7 @@ export function rangeTrack(pts, from, to, offMin) {
 
 /** File names: "hopmap-walk-2026-12-11-0842.gpx", "hopmap-2026-12-11.gpx", "hopmap-trace-2026-12-11-0842.gpx". */
 export function tripFileName(trip, offMin) {
-  return `hopmap-${modeLabel(effectiveMode(trip)).toLowerCase().replace(/\s+/g, '-')}-${dateTz(trip.start, offMin)}-${clockTz(trip.start, offMin).replace(':', '')}.gpx`;
+  return `hopmap-${modeWord(trip).toLowerCase().replace(/\s+/g, '-')}-${dateTz(trip.start, offMin)}-${clockTz(trip.start, offMin).replace(':', '')}.gpx`;
 }
 export const dayFileName = (day) => `hopmap-${day.date}.gpx`;
 export function rangeFileName(offMin, t) {

@@ -223,7 +223,7 @@ export function createStatsView({ el, model }) {
     el.append(h('h2', { class: 'days-title' }, t('stats_title')));
     if (!m.days) { el.append(h('p', { class: 'hint' }, t('stats_no_phone'))); return; }
     if (m.noFiles) { el.append(h('div', { class: 'card' }, plainLine(noDaysLine()))); return; }
-    const sel = h('div', { class: 'stats-sel', role: 'group', 'aria-label': 'Period' });
+    const sel = h('div', { class: 'stats-sel', role: 'group', 'aria-label': t('stats_period_aria') });
     for (const [k, label] of [['week', t('stats_week')], ['month', t('stats_month')], ['all', t('stats_all')]]) {
       sel.append(h('button', { class: 'chip' + (state.period === k ? ' on' : ''), type: 'button', 'aria-pressed': String(state.period === k), onclick: () => { state.period = k; state.open = null; render(); } }, label));
     }

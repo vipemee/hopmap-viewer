@@ -16,11 +16,38 @@
  */
 'use strict';
 
-const { app, BrowserWindow, ipcMain, safeStorage, dialog, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, safeStorage, dialog, shell, Menu } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { startServer } = require('../server.js');
 const crypto = require('crypto');
+
+const { pathToFileURL } = require('url');
+
+/* The same catalogues as the renderer (src/i18n/), in the language of the app (OS language). */
+let i18nModule = null;
+function i18n() {
+  if (!i18nModule) {
+    i18nModule = import(pathToFileURL(path.join(__dirname, '..', 'src', 'i18n', 'index.mjs')).href)
+      .then((m) => { m.useLanguages([app.getLocale()]); return m; });
+  }
+  return i18nModule;
+}
+
+/* Electron's default menu is English: in another language, replace it (the bar stays hidden, Alt shows it). */
+async function localizeMenu() {
+  const { t, getLocale } = await i18n();
+  if (getLocale() === 'en') return;
+  const role = (r, key) => ({ role: r, label: t(key) });
+  const sep = { type: 'separator' };
+  Menu.setApplicationMenu(Menu.buildFromTemplate([
+    ...(process.platform === 'darwin' ? [{ role: 'appMenu' }] : []),
+    { label: t('menu_file'), submenu: [process.platform === 'darwin' ? role('close', 'menu_close') : role('quit', 'menu_quit')] },
+    { label: t('menu_edit'), submenu: [role('undo', 'menu_undo'), role('redo', 'menu_redo'), sep, role('cut', 'menu_cut'), role('copy', 'menu_copy'), role('paste', 'menu_paste'), role('selectAll', 'menu_select_all')] },
+    { label: t('menu_view'), submenu: [role('reload', 'menu_reload'), role('forceReload', 'menu_force_reload'), role('toggleDevTools', 'menu_devtools'), sep, role('resetZoom', 'menu_zoom_reset'), role('zoomIn', 'menu_zoom_in'), role('zoomOut', 'menu_zoom_out'), sep, role('togglefullscreen', 'menu_fullscreen')] },
+    { label: t('menu_window'), submenu: [role('minimize', 'menu_minimize'), role('close', 'menu_close')] },
+  ]));
+}
 
 const MAX_IMPORT_BYTES = 50 * 1024 * 1024; // a backup export is a few MB at most
 const IMPORT_EXT = /\.(json|geojson)$/i;
@@ -155,10 +182,11 @@ handle('hopmap-history-list', () => readHistory());
 
 /* The user picks a backup/GeoJSON file in a native dialog opened by the main process. */
 handle('hopmap-import-pick', async () => {
+  const { t } = await i18n();
   const res = await dialog.showOpenDialog(mainWindow, {
-    title: 'Import a HopMap backup or GeoJSON trace',
+    title: t('dialog_import_title'),
     properties: ['openFile'],
-    filters: [{ name: 'HopMap backup / GeoJSON', extensions: ['json', 'geojson'] }],
+    filters: [{ name: t('dialog_import_filter'), extensions: ['json', 'geojson'] }],
   });
   if (res.canceled || !res.filePaths.length) return null;
   const p = res.filePaths[0];
@@ -225,7 +253,9 @@ async function createWindow() {
 }
 
 app.whenReady().then(() => {
-  if (gotLock) createWindow();
+  if (!gotLock) return;
+  localizeMenu().catch((e) => console.error('menu:', e.message)); // the default menu stays
+  createWindow();
 });
 
 app.on('window-all-closed', () => {

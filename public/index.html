@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>HopMap Viewer — local trace</title>
+  <title data-i18n="ui_doc_title">HopMap Viewer — local trace</title>
   <link rel="icon" type="image/png" href="/icon.png">
   <link rel="stylesheet" href="/vendor/leaflet.css">
   <link rel="stylesheet" href="/style.css">
@@ -11,97 +11,97 @@
 <body>
   <aside id="sidebar">
     <div class="dock-head">
-      <div class="brand"><img src="/icon.svg" alt="" width="34" height="34"><h1>HopMap Viewer<small>your phone's trace, hop by hop</small></h1></div>
-      <button id="leftCollapse" class="collapse" title="Collapse panel" aria-label="Collapse left panel">◀</button>
+      <div class="brand"><img src="/icon.svg" alt="" width="34" height="34"><h1>HopMap Viewer<small data-i18n="ui_brand_sub">your phone's trace, hop by hop</small></h1></div>
+      <button id="leftCollapse" class="collapse" title="Collapse panel" aria-label="Collapse left panel" data-i18n-title="ui_collapse_panel" data-i18n-aria="ui_collapse_left">◀</button>
     </div>
     <div class="tabs">
-      <button id="tabMurena" class="tab on">🐸 Murena live</button>
-      <button id="tabImport" class="tab">📥 Import backup</button>
+      <button id="tabMurena" class="tab on" data-i18n="ui_tab_live">🐸 Murena live</button>
+      <button id="tabImport" class="tab" data-i18n="ui_tab_import">📥 Import backup</button>
     </div>
 
     <div id="viewImport" hidden>
       <details open>
-        <summary>Import phone backup</summary>
-        <p class="hint">Load a <code>hopmap-backup-*.json</code> export from the Android app (Settings → Export; <code>findme-backup-*.json</code> from the old FindMe app also works), or a plaintext GeoJSON trace. If it contains a trace, it is displayed on the map (filtered + raw layers, ← → to step through points). Live refresh from the Murena folder is paused while in this mode.</p>
+        <summary data-i18n="ui_import_summary">Import phone backup</summary>
+        <p class="hint" data-i18n-html="ui_import_hint">Load a <code>hopmap-backup-*.json</code> export from the Android app (Settings → Export; <code>findme-backup-*.json</code> from the old FindMe app also works), or a plaintext GeoJSON trace. If it contains a trace, it is displayed on the map (filtered + raw layers, ← → to step through points). Live refresh from the Murena folder is paused while in this mode.</p>
         <input type="file" id="backupFile" accept=".json,.geojson,application/json,application/geo+json">
       </details>
 
       <details id="historySection" hidden>
-        <summary>Recent imports (local paths)</summary>
-        <p class="hint">Desktop app: paths of previously imported files, stored locally. Click one to load it again.</p>
+        <summary data-i18n="ui_history_summary">Recent imports (local paths)</summary>
+        <p class="hint" data-i18n="ui_history_hint">Desktop app: paths of previously imported files, stored locally. Click one to load it again.</p>
         <div id="importHistory" class="history"></div>
       </details>
 
     </div>
 
     <div id="viewMurena">
-      <p class="root" id="rootPath">loading…</p>
+      <p class="root" id="rootPath" data-i18n="ui_loading">loading…</p>
 
-      <p class="hint">Pair once with your phone, then the trace opens by itself. Nothing leaves this
+      <p class="hint" data-i18n="ui_pair_intro">Pair once with your phone, then the trace opens by itself. Nothing leaves this
       computer except map tiles and the calls to your own Murena account.</p>
       <div class="actions">
-        <button id="pairBtn">🔗 Pair this desktop with my phone</button>
-        <button id="davDisconnectBtn" class="mini ghost" hidden>Disconnect</button>
+        <button id="pairBtn" data-i18n="pair_button">🔗 Pair this desktop with my phone</button>
+        <button id="davDisconnectBtn" class="mini ghost" hidden data-i18n="ui_disconnect">Disconnect</button>
       </div>
-      <p id="pairHint" class="warn-box" hidden>⚠ This desktop is not paired with your phone yet. If you lose your phone, you won’t be able to see where it is from here. Pair it now, while you still have it.</p>
+      <p id="pairHint" class="warn-box" hidden data-i18n="ui_pair_warning">⚠ This desktop is not paired with your phone yet. If you lose your phone, you won’t be able to see where it is from here. Pair it now, while you still have it.</p>
       <span id="davStatus" class="status" role="status" aria-live="polite"></span>
 
       <form id="renameForm" class="hint" hidden>
-        <label>Name of this phone (kept on this computer only): <input id="renameInput" type="text" maxlength="60" autocomplete="off"></label>
-        <button type="submit" class="mini">Save</button> <button type="button" id="renameCancel" class="mini ghost">Cancel</button>
-        <span class="hint">Leave empty to use the name the phone sends.</span>
+        <label><span data-i18n="ui_rename_label">Name of this phone (kept on this computer only):</span> <input id="renameInput" type="text" maxlength="60" autocomplete="off"></label>
+        <button type="submit" class="mini" data-i18n="ui_save">Save</button> <button type="button" id="renameCancel" class="mini ghost" data-i18n="ui_cancel">Cancel</button>
+        <span class="hint" data-i18n="ui_rename_hint">Leave empty to use the name the phone sends.</span>
       </form>
 
       <div id="devicesSection" hidden>
-        <h2>Phones</h2>
+        <h2 data-i18n="ui_phones">Phones</h2>
         <ul id="deviceList" class="dev-list"></ul>
-        <p class="hint">The eye shows or hides a phone on the map. Click a phone to select it: its details, ← → stepping and the phases the phone supplied appear on the right.</p>
+        <p class="hint" data-i18n="ui_phones_hint">The eye shows or hides a phone on the map. Click a phone to select it: its details, ← → stepping and the phases the phone supplied appear on the right.</p>
       </div>
 
       <div id="foldersSection" hidden>
-        <h2>Folders</h2>
-        <p class="hint block">Device: <select id="deviceSelect"></select> <button id="renameFolderBtn" class="mini ghost" title="Rename the selected phone (kept on this computer only)">✎ Rename</button></p>
-        <div id="tree" class="tree">loading…</div>
-        <p class="hint">Auto-refresh every 30 s. <button id="refreshBtn" class="mini">Refresh</button></p>
+        <h2 data-i18n="ui_folders">Folders</h2>
+        <p class="hint block"><span data-i18n="ui_device">Device:</span> <select id="deviceSelect"></select> <button id="renameFolderBtn" class="mini ghost" title="Rename the selected phone (kept on this computer only)" data-i18n="ui_rename_btn" data-i18n-title="ui_rename_selected_title">✎ Rename</button></p>
+        <div id="tree" class="tree" data-i18n="ui_loading">loading…</div>
+        <p class="hint"><span data-i18n="ui_autorefresh">Auto-refresh every 30 s.</span> <button id="refreshBtn" class="mini" data-i18n="ui_refresh">Refresh</button></p>
       </div>
     </div>
 
     <details id="geojsonSection" hidden>
-      <summary>GeoJSON (step through the trace with ← →)</summary>
+      <summary data-i18n="ui_geojson_summary">GeoJSON (step through the trace with ← →)</summary>
       <pre id="geojsonRaw" class="raw"></pre>
     </details>
 
     <details id="advancedMenu">
-      <summary>⚙ Advanced</summary>
-      <p><button id="forgetDeviceBtn" class="mini ghost" hidden title="Remove the key of the selected phone from this computer (other paired phones stay)">🗑 Forget this phone</button></p>
-      <p><button id="forgetSecretBtn" class="mini" hidden title="Remove the pairing key and the Murena login saved in the OS keychain">🗑 Forget saved account</button></p>
-      <p class="hint">Phones (copy this if something looks wrong):</p>
-      <pre id="phonesDiag" class="raw" aria-label="Phones diagnostic"></pre>
-      <p><button id="advCompareBtn" class="mini">⚖️ Compare phones</button></p>
+      <summary data-i18n="ui_advanced">⚙ Advanced</summary>
+      <p><button id="forgetDeviceBtn" class="mini ghost" hidden title="Remove the key of the selected phone from this computer (other paired phones stay)" data-i18n="ui_forget_phone" data-i18n-title="ui_forget_phone_title">🗑 Forget this phone</button></p>
+      <p><button id="forgetSecretBtn" class="mini" hidden title="Remove the pairing key and the Murena login saved in the OS keychain" data-i18n="ui_forget_account" data-i18n-title="ui_forget_account_title">🗑 Forget saved account</button></p>
+      <p class="hint" data-i18n="ui_phones_diag_hint">Phones (copy this if something looks wrong):</p>
+      <pre id="phonesDiag" class="raw" aria-label="Phones diagnostic" data-i18n-aria="ui_phones_diag_aria"></pre>
+      <p><button id="advCompareBtn" class="mini" data-i18n="ui_compare_phones">⚖️ Compare phones</button></p>
       <div id="comparePickers" hidden>
-        <p class="hint">Choose the 2 backup JSON files: the reference (dev phone) and the phone to compare.</p>
-        <label class="hint block">Reference: <input type="file" id="refFile" accept=".json,application/json"></label>
-        <label class="hint block">Compared: <input type="file" id="cmpFile" accept=".json,application/json"></label>
+        <p class="hint" data-i18n="ui_compare_hint">Choose the 2 backup JSON files: the reference (dev phone) and the phone to compare.</p>
+        <label class="hint block"><span data-i18n="ui_reference">Reference:</span> <input type="file" id="refFile" accept=".json,application/json"></label>
+        <label class="hint block"><span data-i18n="ui_compared">Compared:</span> <input type="file" id="cmpFile" accept=".json,application/json"></label>
       </div>
     </details>
   </aside>
   <main id="main">
     <div id="topbar">
       <div class="tabs viewtabs">
-        <button id="viewMap" class="tab on">🗺 Map</button>
-        <button id="viewAnalysis" class="tab">📋 Backup analysis</button>
-        <button id="viewPhases" class="tab">🧭 Phases</button>
-        <button id="viewDays" class="tab">📅 Days</button>
-        <button id="viewStats" class="tab">📊 Stats</button>
+        <button id="viewMap" class="tab on" data-i18n="ui_view_map">🗺 Map</button>
+        <button id="viewAnalysis" class="tab" data-i18n="ui_view_analysis">📋 Backup analysis</button>
+        <button id="viewPhases" class="tab" data-i18n="ui_view_phases">🧭 Phases</button>
+        <button id="viewDays" class="tab" data-i18n="ui_view_days">📅 Days</button>
+        <button id="viewStats" class="tab" data-i18n="ui_view_stats">📊 Stats</button>
       </div>
       <div id="devTitle" class="dev-title" hidden></div>
     </div>
     <div id="mapWrap">
     <div id="map">
     <div class="map-controls">
-      <button id="followBtn" class="mapbtn on" title="Follow the latest position" aria-label="Follow the latest position">🎯</button>
-      <button id="liveBtn" class="mapbtn" aria-pressed="false" title="Show only the last position of this phone (live view); press again for the whole trace" aria-label="Live view: last position only">📍</button>
-      <button id="fitBtn" class="mapbtn" title="Fit the map to the whole trace" aria-label="Fit the map to the whole trace">⤢</button>
+      <button id="followBtn" class="mapbtn on" title="Follow the latest position" aria-label="Follow the latest position" data-i18n-title="ui_follow_title" data-i18n-aria="ui_follow_title">🎯</button>
+      <button id="liveBtn" class="mapbtn" aria-pressed="false" title="Show only the last position of this phone (live view); press again for the whole trace" aria-label="Live view: last position only" data-i18n-title="ui_live_title" data-i18n-aria="ui_live_aria">📍</button>
+      <button id="fitBtn" class="mapbtn" title="Fit the map to the whole trace" aria-label="Fit the map to the whole trace" data-i18n-title="ui_fit_title" data-i18n-aria="ui_fit_title">⤢</button>
     </div>
     <div id="busyLine" class="busy-line" role="status" aria-live="polite" hidden></div>
     <div id="emptyState" class="empty-state" hidden>
@@ -113,17 +113,17 @@
           <circle cx="-7" cy="-7" r="2" fill="#fff"/><circle cx="7" cy="-7" r="2" fill="#fff"/>
           <circle cx="-7" cy="-7" r="1" fill="#111"/><circle cx="7" cy="-7" r="1" fill="#111"/>
         </svg>
-        <h2>No trace on the pond yet</h2>
-        <p>Pair this desktop with your phone once, and its trace shows up here, end-to-end encrypted. If you lose your phone, this is how you find it.</p>
-        <button id="emptyPairBtn" class="cta">🔗 Pair with my phone</button>
-        <button id="emptyImportBtn" class="alt">or import a backup file</button>
+        <h2 data-i18n="ui_empty_title">No trace on the pond yet</h2>
+        <p data-i18n="ui_empty_text">Pair this desktop with your phone once, and its trace shows up here, end-to-end encrypted. If you lose your phone, this is how you find it.</p>
+        <button id="emptyPairBtn" class="cta" data-i18n="ui_empty_pair">🔗 Pair with my phone</button>
+        <button id="emptyImportBtn" class="alt" data-i18n="ui_empty_import">or import a backup file</button>
       </div>
     </div>
     <div id="replayBar" hidden>
-      <button id="playBtn" title="Play / pause" aria-label="Play or pause the replay">▶</button>
-      <input type="range" id="seek" aria-label="Replay position" min="0" max="0" value="0" step="1">
+      <button id="playBtn" title="Play / pause" aria-label="Play or pause the replay" data-i18n-title="ui_play_title" data-i18n-aria="ui_play_aria">▶</button>
+      <input type="range" id="seek" aria-label="Replay position" data-i18n-aria="ui_seek_aria" min="0" max="0" value="0" step="1">
       <span id="replayTime" class="replay-time"></span>
-      <select id="speed" title="Playback speed">
+      <select id="speed" title="Playback speed" data-i18n-title="ui_speed_title">
         <option value="1">1×</option>
         <option value="10">10×</option>
         <option value="60" selected>60×</option>
@@ -138,67 +138,67 @@
     <div id="statsView" class="page" hidden></div>
     <div id="compareView" class="page" hidden>
       <p class="hint">
-        Reference: <select id="refSelect"></select> · Compared: <select id="backupSelect"></select>
-        <button id="viewRefBtn" class="mini">👁 show reference</button>
-        <button id="viewCmpBtn" class="mini">👁 show compared</button>
+        <span data-i18n="ui_reference">Reference:</span> <select id="refSelect"></select> · <span data-i18n="ui_compared">Compared:</span> <select id="backupSelect"></select>
+        <button id="viewRefBtn" class="mini" data-i18n="ui_show_reference">👁 show reference</button>
+        <button id="viewCmpBtn" class="mini" data-i18n="ui_show_compared">👁 show compared</button>
         <span id="roleBadge" class="badge role"></span>
       </p>
       <div id="compareTable"></div>
     </div>
   </main>
   <aside id="rightDock">
-    <div class="dock-head"><h2>Trace &amp; point</h2><button id="rightCollapse" class="collapse" title="Collapse panel" aria-label="Collapse right panel">▶</button></div>
-    <div id="modeBadge" class="mode-badge">🐸 murena live</div>
+    <div class="dock-head"><h2 data-i18n="ui_right_title">Trace &amp; point</h2><button id="rightCollapse" class="collapse" title="Collapse panel" aria-label="Collapse right panel" data-i18n-title="ui_collapse_panel" data-i18n-aria="ui_collapse_right">▶</button></div>
+    <div id="modeBadge" class="mode-badge" data-i18n="mode_badge_live">🐸 murena live</div>
     <div id="phoneStatus" class="phone-status" hidden>
       <p id="watchLine" class="watch-line" aria-live="polite"></p>
-      <button id="watchBtn" class="toggle" aria-pressed="false">📍 Request position now</button>
+      <button id="watchBtn" class="toggle" aria-pressed="false" data-i18n="ui_watch_button">📍 Request position now</button>
     </div>
     <div class="dock-body">
       <div class="seg">
-        <button id="modeFiltered" class="on">Filtered trace</button>
-        <button id="modeRaw">Raw</button>
+        <button id="modeFiltered" class="on" data-i18n="ui_filtered">Filtered trace</button>
+        <button id="modeRaw" data-i18n="ui_raw">Raw</button>
       </div>
-      <div class="range" role="group" aria-label="Date range">
+      <div class="range" role="group" aria-label="Date range" data-i18n-aria="ui_range_aria">
         <div class="range-row">
-          <label>From <input type="datetime-local" id="rangeFrom"></label>
-          <label>To <input type="datetime-local" id="rangeTo"></label>
+          <label><span data-i18n="ui_from">From</span> <input type="datetime-local" id="rangeFrom"></label>
+          <label><span data-i18n="ui_to">To</span> <input type="datetime-local" id="rangeTo"></label>
         </div>
         <div class="range-presets">
-          <button id="range1h" class="chip" title="Last hour of the trace">1 h</button>
-          <button id="range24h" class="chip" title="Last 24 hours of the trace">24 h</button>
-          <button id="rangeAll" class="chip" title="Show the whole trace">All</button>
+          <button id="range1h" class="chip" title="Last hour of the trace" data-i18n-title="ui_range_1h_title">1 h</button>
+          <button id="range24h" class="chip" title="Last 24 hours of the trace" data-i18n-title="ui_range_24h_title">24 h</button>
+          <button id="rangeAll" class="chip" title="Show the whole trace" data-i18n="ui_range_all" data-i18n-title="ui_range_all_title">All</button>
         </div>
         <p id="rangeInfo" class="hint" hidden></p>
       </div>
       <div class="moment" role="group" aria-labelledby="momentTitle">
-        <label id="momentTitle" for="momentInput">Find a moment</label>
+        <label id="momentTitle" for="momentInput" data-i18n="find_moment">Find a moment</label>
         <div class="moment-row">
           <input type="datetime-local" id="momentInput" disabled>
-          <button id="momentBtn" class="chip" disabled>Find</button>
+          <button id="momentBtn" class="chip" disabled data-i18n="find_moment_button">Find</button>
         </div>
         <p id="momentInfo" class="hint" role="status" aria-live="polite"></p>
       </div>
-      <button id="motionColorToggle" class="toggle" aria-pressed="false" title="Colour each hop by the activity the phone recorded for it" hidden>🎨 Colour hops by activity</button>
-      <button id="showAllPtsToggle" class="toggle" aria-pressed="false" title="Also draw the points the phone did not measure with GPS (network, fused) and the coarse ones (accuracy above 100 m). Hidden by default; the point numbers do not change.">Show non-GPS / coarse points</button>
-      <label class="field" title="Parking flags of the trace view that are closer than this distance to each other are drawn as one flag; its popup lists the times. 0 = never group."><span>Group parking flags closer than</span> <input id="parkMergeM" type="number" min="0" max="1000" step="5" value="30" style="width:4.5em"> m</label>
+      <button id="motionColorToggle" class="toggle" aria-pressed="false" title="Colour each hop by the activity the phone recorded for it" hidden data-i18n="ui_color_activity" data-i18n-title="ui_color_activity_title">🎨 Colour hops by activity</button>
+      <button id="showAllPtsToggle" class="toggle" aria-pressed="false" title="Also draw the points the phone did not measure with GPS (network, fused) and the coarse ones (accuracy above 100 m). Hidden by default; the point numbers do not change." data-i18n="ui_show_nongps" data-i18n-title="ui_show_nongps_title">Show non-GPS / coarse points</button>
+      <label class="field" title="Parking flags of the trace view that are closer than this distance to each other are drawn as one flag; its popup lists the times. 0 = never group." data-i18n-title="ui_park_title"><span data-i18n="parking_merge_label">Group parking flags closer than</span> <input id="parkMergeM" type="number" min="0" max="1000" step="5" value="30" style="width:4.5em"> <span data-i18n="parking_merge_unit">m</span></label>
       <div id="motionLegend" class="legend" hidden></div>
-      <button id="rejectedToggle" class="toggle on" disabled>⚠ Rejected points</button>
-      <button id="downloadGeojson" class="toggle" disabled>⬇ Download GeoJSON (decrypted, local)</button>
-      <button id="exportGpxRange" class="toggle" title="GPX 1.1 of the points shown on the map (the date range above). A gap starts a new segment. Nothing is sent anywhere.">⬇ Export GPX (shown range)</button>
-      <p class="hint"><kbd>←</kbd> <kbd>→</kbd> (map focused) step through the selected trace's points. The rejected toggle is only available in raw mode.</p>
-      <div id="pointInfo" class="point-info"><p class="hint">No point selected yet — use ← → or click a map point.</p></div>
+      <button id="rejectedToggle" class="toggle on" disabled data-i18n="ui_rejected">⚠ Rejected points</button>
+      <button id="downloadGeojson" class="toggle" disabled data-i18n="ui_download_geojson">⬇ Download GeoJSON (decrypted, local)</button>
+      <button id="exportGpxRange" class="toggle" title="GPX 1.1 of the points shown on the map (the date range above). A gap starts a new segment. Nothing is sent anywhere." data-i18n="ui_export_gpx_range" data-i18n-title="ui_export_gpx_range_title">⬇ Export GPX (shown range)</button>
+      <p class="hint" data-i18n-html="ui_kbd_hint"><kbd>←</kbd> <kbd>→</kbd> (map focused) step through the selected trace's points. The rejected toggle is only available in raw mode.</p>
+      <div id="pointInfo" class="point-info"><p class="hint" data-i18n="point_none">No point selected yet — use ← → or click a map point.</p></div>
       <div id="phaseTimeline" class="phase-timeline"></div>
     </div>
   </aside>
-  <button id="leftTab" class="edge-tab left" title="Show left panel" aria-label="Show left panel">☰</button>
-  <button id="rightTab" class="edge-tab right" title="Show right panel" aria-label="Show right panel">☰</button>
+  <button id="leftTab" class="edge-tab left" title="Show left panel" aria-label="Show left panel" data-i18n-title="ui_show_left" data-i18n-aria="ui_show_left">☰</button>
+  <button id="rightTab" class="edge-tab right" title="Show right panel" aria-label="Show right panel" data-i18n-title="ui_show_right" data-i18n-aria="ui_show_right">☰</button>
   <div id="pairModal" class="modal-overlay" hidden>
     <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="pairModalTitle">
-      <h2 id="pairModalTitle">🔗 Pair this desktop with your phone</h2>
+      <h2 id="pairModalTitle" data-i18n="ui_pair_modal_title">🔗 Pair this desktop with your phone</h2>
       <div id="pairModalBody" aria-live="polite"></div>
       <p class="modal-actions">
-        <button id="pairModalCancel" class="mini">✖ Cancel</button>
-        <button id="pairModalClose" class="mini" hidden>Close</button>
+        <button id="pairModalCancel" class="mini" data-i18n="ui_modal_cancel">✖ Cancel</button>
+        <button id="pairModalClose" class="mini" hidden data-i18n="ui_close">Close</button>
       </p>
     </div>
   </div>

@@ -6,6 +6,8 @@
  * folder-id -> name map: a phone model is not location data). The id is the last resort.
  */
 
+import { t as tx } from './i18n/index.mjs';
+
 const text = (x) => (typeof x === 'string' ? x.trim() : '');
 
 /** "Manufacturer Model" from a device block ({manufacturer, model}); '' when it has neither. */
@@ -42,7 +44,7 @@ export const idOf = (dir) => String(dir || '').split('/').filter(Boolean).pop() 
 /** Last resort, readable: "Phone (id ab12)" (the first 4 characters of the folder id), never the whole folder path. */
 export function fallbackLabel(dir) {
   const id = idOf(dir).replace(/[^A-Za-z0-9]/g, '');
-  return id ? `Phone (id ${id.slice(0, 4)})` : 'Phone';
+  return id ? tx('phone_fallback', { id: id.slice(0, 4) }) : tx('phone_fallback_plain');
 }
 
 /**
@@ -55,10 +57,10 @@ export function displayName(dir, sources, remembered, custom) {
 
 /** Where the shown name comes from, for the Advanced > Phones diagnostic. */
 export function nameSource(dir, sources, remembered, custom) {
-  if (text(custom && custom[dir])) return 'owner (set in the viewer)';
-  if (nameFrom(sources)) return 'phone';
-  if (text(remembered && remembered[dir])) return 'remembered';
-  return 'none (fallback label)';
+  if (text(custom && custom[dir])) return tx('namesrc_owner');
+  if (nameFrom(sources)) return tx('namesrc_phone');
+  if (text(remembered && remembered[dir])) return tx('namesrc_remembered');
+  return tx('namesrc_none');
 }
 
 /** True when no real name is known for `dir` (the label is the fallback). */

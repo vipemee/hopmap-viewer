@@ -12,6 +12,7 @@
  */
 
 import { resolveLabels, fileInfo } from './phases.mjs';
+import { t } from './i18n/index.mjs';
 
 const MAGIC = 'FNDMKEY1';
 const PBKDF2_ITERATIONS = 600000;
@@ -27,12 +28,12 @@ export async function unsealKeystore(sealedBytes, passphrase) {
   // CR-B6: an empty or truncated file is not "sealed for another pairing": say what it is.
   // Smallest sealed file: magic 8 + salt 16 + iv 12 + AES-GCM tag 16 bytes.
   if (buf.length < 8 + 16 + 12 + 16) {
-    const e = new Error(`The sealed file is empty or incomplete (${buf.length} bytes): the phone may still be uploading it.`);
+    const e = new Error(t('err_seal_incomplete', { n: buf.length }));
     e.name = 'TruncatedSealError';
     throw e;
   }
   const magic = new TextDecoder().decode(buf.slice(0, 8));
-  if (magic !== MAGIC) throw new Error('Unknown sealed file format');
+  if (magic !== MAGIC) throw new Error(t('err_seal_format'));
   const salt = buf.slice(8, 24);
   const iv = buf.slice(24, 36);
   const ciphertext = buf.slice(36);
@@ -51,13 +52,13 @@ export async function unsealKeystore(sealedBytes, passphrase) {
   } catch (e) {
     // AES-GCM tag mismatch: this file was sealed for another pairing (another desktop, an
     // older pairing, or the phone unpaired this desktop).
-    throw new Error('This trace was sealed for another pairing. Pair this desktop again: HopMap → Settings → “Pair a desktop app…”.');
+    throw new Error(t('err_other_pairing'));
   }
   const text = new TextDecoder().decode(plain);
   try {
     return JSON.parse(text);
   } catch (e) {
-    throw new Error('Decrypted, but the content is not a trace (old format). Update the phone app and pair again.');
+    throw new Error(t('err_old_format'));
   }
 }
 
@@ -69,7 +70,7 @@ export async function unsealKeystore(sealedBytes, passphrase) {
  */
 export function traceSets(envelope) {
   if (!envelope || !TRACE_KINDS.includes(envelope.kind)) {
-    throw new Error('Unknown sealed content (kind=' + (envelope && envelope.kind) + ')');
+    throw new Error(t('err_unknown_kind', { kind: String(envelope && envelope.kind) }));
   }
   if (Array.isArray(envelope.filtered)) {
     // New phones (hopmap F9-3) no longer upload raw: raw = [] and noRaw tells the UI why it is empty.
@@ -80,5 +81,5 @@ export function traceSets(envelope) {
   if (Array.isArray(envelope.features)) {
     return { filtered: envelope.features, raw: envelope.features, noRaw: false };
   }
-  throw new Error('Unknown sealed content (no trace)');
+  throw new Error(t('err_no_trace'));
 }

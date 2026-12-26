@@ -133,7 +133,7 @@ export function momentBounds(firstMs, lastMs, offsetAt = localOffsetAt) {
 /** The phone's DayText.duration: "under 1 min", "12 min", "2 h", "2 h 5". */
 export function momentDuration(seconds) {
   const s = Math.floor(seconds);
-  if (s < 60) return 'under 1 min';
+  if (s < 60) return tx('under_1_min');
   const min = Math.floor(s / 60);
   if (min < 60) return min + ' min';
   const h = Math.floor(min / 60), r = min % 60;

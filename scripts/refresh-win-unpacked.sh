@@ -20,8 +20,9 @@ fi
 
 A="$D/resources/app"
 mkdir -p "$A"
-rm -rf "$A/electron" "$A/public"
+rm -rf "$A/electron" "$A/public" "$A/src"
 cp -r electron public server.js package.json "$A/"
+mkdir -p "$A/src" && cp -r src/i18n "$A/src/"   # the main process reads the catalogues (dialog, menu)
 rm -f "$D/resources/app.asar"   # would shadow resources/app/ (stale build)
 
 # rcedit ships in electron-builder's cache (downloaded by an earlier `npm run dist`).

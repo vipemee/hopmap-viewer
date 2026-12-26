@@ -8,6 +8,8 @@
  * drawn only where the phone flagged it.
  */
 
+import { t as tx } from './i18n/index.mjs';
+
 export const COARSE_ACCURACY_M = 100;       // accuracy above this: coarse, never a position (display filter, not an analysis)
 export const SIMPLIFY_TOLERANCE_M = 10;
 
@@ -42,11 +44,11 @@ export function numberPoints(sortedPts) {
 }
 
 /** V-I5 / PS1: where a point's position came from (`src`: own_fresh | own_continuous | borrowed). Words for a popup; '' when the point has none (old data). */
-const SRC_WORDS = { own_fresh: 'own fresh fix', own_continuous: 'own continuous GNSS fix', borrowed: 'borrowed from another app' };
+const SRC_KEYS = { own_fresh: 'src_own_fresh', own_continuous: 'src_own_continuous', borrowed: 'src_borrowed' };
 export function pointSourceText(p) {
   const s = p && p.f && p.f.properties && p.f.properties.src;
   if (typeof s !== 'string' || !s.trim()) return '';
-  return Object.hasOwn(SRC_WORDS, s) ? SRC_WORDS[s] : s.trim().slice(0, 40);   // a value of a newer phone is shown as it is
+  return Object.hasOwn(SRC_KEYS, s) ? tx(SRC_KEYS[s]) : s.trim().slice(0, 40);   // a value of a newer phone is shown as it is
 }
 
 /** Point class: coarse = accuracy above COARSE_ACCURACY_M; nonGps = provider network or fused (absent provider = old data, treated as GPS). */
@@ -100,8 +102,8 @@ export function gapMovement(b) {
 export function gapLabel(g, a, b, reasonText) {
   const mv = gapMovement(b);
   const why = reasonText ? reasonText(g.code) : '';
-  const dur = g.dtMs > 0 ? ` for ${fmtDuration(g.dtMs)}` : '';
-  return `No data${dur}${mv ? ', ' + mv : ''}${why ? ' (' + why + ')' : ''} between #${a.num} and #${b.num}`;
+  const dur = g.dtMs > 0 ? tx('gap_for', { time: fmtDuration(g.dtMs) }) : '';
+  return tx('gap_label', { duration: dur, movement: mv ? ', ' + tx('gap_move_' + mv) : '', why: why ? ' (' + why + ')' : '', a: a.num, b: b.num });
 }
 
 /** Splits pts into runs of consecutive points that are joined by a line (gaps are the cuts). */
@@ -125,7 +127,7 @@ export function fmtDuration(ms) {
   if (m < 60) return `${m} min`;
   const h = Math.floor(m / 60), r = m % 60;
   if (h < 48) return r ? `${h} h ${r} min` : `${h} h`;
-  return `${Math.round(h / 24)} days`;
+  return tx('dur_days', { n: Math.round(h / 24) });
 }
 
 /**

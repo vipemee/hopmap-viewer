@@ -15,6 +15,8 @@
  */
 
 
+import { t } from './i18n/index.mjs';
+
 const enc = new TextEncoder();
 const LABEL = enc.encode('HopMap-pair-v2');
 const LABEL_KEYS = enc.encode('HopMap-pair-v2 keys');
@@ -92,9 +94,9 @@ export async function x25519(priv, pub, subtle = globalThis.crypto.subtle) {
     const peer = await subtle.importKey('raw', pub, { name: 'X25519' }, true, []);
     bits = new Uint8Array(await subtle.deriveBits({ name: 'X25519', public: peer }, await importPriv(priv, subtle), 256));
   } catch (e) {
-    throw new Error('Pairing failed: low-order or invalid public key');
+    throw new Error(t('pair.err.badKey'));
   }
-  if (bits.every((b) => b === 0)) throw new Error('Pairing failed: low-order public key');
+  if (bits.every((b) => b === 0)) throw new Error(t('pair.err.lowOrder'));
   return bits;
 }
 
@@ -166,15 +168,15 @@ export function passphraseOf(p) {
  * Returns { p, sas, passphrase }.
  */
 export async function openResponse(sess, resp, subtle = globalThis.crypto.subtle) {
-  if (!resp || resp.v !== 2) throw new Error('Pairing failed: the phone answered with an unsupported version. Update both apps and try again.');
+  if (!resp || resp.v !== 2) throw new Error(t('pair.err.version'));
   let pk, nonce, ct;
   try {
     pk = unb64(resp.pk); nonce = unb64(resp.nonce); ct = unb64(resp.ct);
   } catch (e) {
-    throw new Error('Pairing failed: malformed answer from the phone. Try again.');
+    throw new Error(t('pair.err.malformed'));
   }
   if (pk.length !== 32 || nonce.length !== 12 || ct.length !== 32 + 16) {
-    throw new Error('Pairing failed: malformed answer from the phone. Try again.');
+    throw new Error(t('pair.err.malformed'));
   }
   const th = await transcriptHash(sess, pk, subtle);
   const { kEnc, kSas } = await deriveKeys(await x25519(sess.vkPriv, pk, subtle), sess.s, th, subtle);
@@ -183,7 +185,7 @@ export async function openResponse(sess, resp, subtle = globalThis.crypto.subtle
   try {
     p = new Uint8Array(await subtle.decrypt({ name: 'AES-GCM', iv: nonce, additionalData: th, tagLength: 128 }, aes, ct));
   } catch (e) {
-    throw new Error('Pairing failed: the answer does not match this QR code (tampered or from another session). Try again.');
+    throw new Error(t('pair.err.mismatch'));
   }
   kEnc.fill(0);
   const sas = await sasOf(kSas, subtle);

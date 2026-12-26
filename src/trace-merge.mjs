@@ -10,10 +10,12 @@
  */
 
 import { resolveLabels, fileInfo, pickLabels } from './phases.mjs';
+import { t as tx } from './i18n/index.mjs';
+import en from './i18n/en.mjs';
 
 export const DELTA_DIR = 'viewer-delta';
 export const DELTA_KIND = 'hopmap-trace-delta';
-export const NO_RAW_MESSAGE = 'Raw measurements stay on the phone: this phone no longer uploads them, so there is nothing to show in the raw view.';
+export const NO_RAW_MESSAGE = en.raw_on_phone; // the English text; the viewer shows t('raw_on_phone')
 
 /** "<baseId>-<seq>.sealed" -> { baseId, seq } or null (any other name is ignored). */
 export function parseDeltaName(name) {
@@ -39,7 +41,7 @@ export function deltasIgnoredNote(env, storeNode) {
   if (!env || env.baseId != null || !storeNode) return '';
   const dir = (storeNode.children || []).find((c) => c.type === 'dir' && c.name === DELTA_DIR);
   const n = dir ? (dir.children || []).filter((c) => c.type === 'file' && parseDeltaName(c.name)).length : 0;
-  return n ? ` (${n} delta file(s) ignored: this copy has no baseId, so it is updated daily only)` : '';
+  return n ? tx('deltas_ignored', { n }) : '';
 }
 
 /** A decrypted delta envelope is usable for this base? Returns its filtered list, else null. */
@@ -133,5 +135,5 @@ export function freshnessWarning({ lastUpdateMs, nowMs, hasBaseId = false, fromD
   const age = nowMs - lastUpdateMs;
   if (age <= staleLimitMs({ hasBaseId, fromDelta, declaredIntervalMs })) return '';
   const h = Math.round(age / 3600000);
-  return ` ⚠ last update from the phone ${h} h ago (the phone only uploads when it has something new, so it may simply be idle or offline)`;
+  return tx('stale_warning', { h });
 }

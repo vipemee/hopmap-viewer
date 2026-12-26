@@ -9,6 +9,8 @@
  * the folder AND a copy that its key has not been seen failing to open.
  */
 
+import { t } from './i18n/index.mjs';
+
 export const STATE = {
   PAIRED: 'paired',             // pairing + copy listed + key opens it (or not tried yet)
   NOT_PAIRED: 'not_paired',     // a folder, no saved pairing
@@ -57,7 +59,6 @@ export function shortId(dir) {
 
 /** One plain line per phone for the Advanced > Phones diagnostic (the owner can paste it instead of a screenshot). */
 export function diagnosticLine(entry, nameSource) {
-  const yn = (v) => (v === true ? 'yes' : v === false ? 'no' : 'unknown');
-  return `${shortId(entry.dir)}  state=${entry.state}  pairing=${yn(entry.pairing)}  copy listed=${yn(entry.copyListed)}  ` +
-    `copy readable=${yn(entry.copyReadable)}  name from=${nameSource || 'none'}`;
+  const yn = (v) => t(v === true ? 'diag_yes' : v === false ? 'diag_no' : 'diag_unknown');
+  return t('diag_line', { id: shortId(entry.dir), state: entry.state, pairing: yn(entry.pairing), listed: yn(entry.copyListed), readable: yn(entry.copyReadable), source: nameSource || 'none' });
 }

@@ -39,8 +39,8 @@ const STATE_KEY = { still: 'status_state_still', walking: 'status_state_walking'
 const isUnknownState = (state) => typeof state === 'string' && !Object.hasOwn(STATE_KEY, state);
 
 /** ST1-3: the provider of the last fix (`lastFixSrc`), as the word the sentence shows; absent or unknown value = no source. */
-const SOURCE_LABEL = { gps: 'GPS', network: 'network', fused: 'fused' };
-export const sourceLabel = (src) => (typeof src === 'string' && Object.hasOwn(SOURCE_LABEL, src) ? SOURCE_LABEL[src] : null);
+const SOURCE_KEY = { gps: 'status_src_gps', network: 'src_network', fused: 'src_fused' };
+export const sourceLabel = (src) => (typeof src === 'string' && Object.hasOwn(SOURCE_KEY, src) ? t(SOURCE_KEY[src]) : null);
 
 const num = (x) => (Number.isFinite(x) ? x : null);
 

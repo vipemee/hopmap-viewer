@@ -36,9 +36,9 @@ export function addMonths(ym, n) {
   const idx = +m[1] * 12 + (+m[2] - 1) + n;
   return Math.floor(idx / 12) + '-' + two((idx % 12) + 1);
 }
-const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-export function monthTitle(ym) { const m = MONTH_RE.exec(ym); return m ? MONTH_NAMES[+m[2] - 1] + ' ' + m[1] : ym; }
-export const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+export function monthTitle(ym) { const m = MONTH_RE.exec(ym); return m ? tx('date_month_' + (+m[2] - 1)) + ' ' + m[1] : ym; }
+/** Column headers, Monday first, in the language of the interface. */
+export const weekdays = () => [1, 2, 3, 4, 5, 6, 0].map((i) => tx('date_wd_' + i));
 
 /** First and last month that can be shown: from the month of the first summary to the month of today (or of the last summary). */
 export function monthRange(daysMap, today) {
@@ -98,7 +98,7 @@ export function monthGrid(ym, daysMap, today) {
     for (let k = 0; k < 7; k++) { week.push(cellFor(d, monthOfDate(d) === ym, daysMap, today, bounds)); d = addDays(d, 1); }
     weeks.push(week);
   }
-  return { ym, title: monthTitle(ym), weekdays: WEEKDAYS, weeks };
+  return { ym, title: monthTitle(ym), weekdays: weekdays(), weeks };
 }
 
 /**

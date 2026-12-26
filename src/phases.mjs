@@ -10,9 +10,12 @@
  *  - fileInfo: the file-level keys (section 4); an envelope without phases_version is OLD (section 7)
  */
 
+import { t } from './i18n/index.mjs';
+import en from './i18n/en.mjs';
+
 export const PHASES_VERSION = 1;
 export const ACTIVITIES = ['walk', 'run', 'bike', 'vehicle', 'rest', 'parking', 'unknown'];
-export const NO_PHASES_NOTE = 'This trace has no phases from the app (recorded by an older version)';
+export const NO_PHASES_NOTE = en.phases_none_note; // the English text; noPhasesNote() follows the language
 
 const LABEL_KEYS = ['activity', 'phase_id', 'activity_conf', 'refined'];
 
@@ -117,7 +120,7 @@ export function activityOf(p) {
 
 /** V-C5: the one line to show next to a trace that has points but no labels from the phone (an older recording); '' otherwise. */
 export function noPhasesNote(points) {
-  return points && points.length && !hasLabels(points) ? NO_PHASES_NOTE : '';
+  return points && points.length && !hasLabels(points) ? t('phases_none_note') : '';
 }
 
 /** phase_id of a point (0 = no phase). */

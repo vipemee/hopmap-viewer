@@ -2,6 +2,12 @@
 
 Per-release novelties, by category. Newest first.
 
+## Unreleased
+
+### New features
+
+- The viewer now speaks French when the computer (desktop app) or the browser (web version) is set to French, and English otherwise. There is no setting. Dates, times and numbers follow the language; exported files (GeoJSON, GPX) are unchanged
+
 ## 0.1.0-beta7 (vs 0.1.0-beta6)
 
 ### Fixes

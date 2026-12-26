@@ -19,10 +19,10 @@ import { sortByTime, numberPoints, pointSourceText, pointClass, drawnPoints, cur
 import { dayFilesFor, parkingFileFor, readMonth, syncMonthReads, mergeDays, readParking, parkingPopup, todayIn } from './days.mjs';
 import { buildGpx, dayTracks, tripTrack, rangeTrack, pointsBetween, tripFileName, dayFileName, rangeFileName } from './gpx.mjs';
 import { createDaysView, createStatsView } from './days-view.mjs';
-import { deltaFilesFor, deltasIgnoredNote, deltaFeatures, combineSets, freshnessWarning, NO_RAW_MESSAGE, parseDeltaName, latestFeatureTime, isDrawablePoint } from './trace-merge.mjs';
+import { deltaFilesFor, deltasIgnoredNote, deltaFeatures, combineSets, freshnessWarning, parseDeltaName, latestFeatureTime, isDrawablePoint } from './trace-merge.mjs';
 import { addHopTrace as addHopTraceR } from './trace-render.mjs';
-import { hasLabels, noPhasesNote, activityOf, phaseCards, phaseRecords, NO_PHASES_NOTE } from './phases.mjs';
-import { t, setLocale, pickLocale } from './i18n/index.mjs';
+import { hasLabels, noPhasesNote, activityOf, phaseCards, phaseRecords } from './phases.mjs';
+import { t, num, useLanguages, dateLocale, applyStatic } from './i18n/index.mjs';
 import { UNPAIR_MARKER, checkUnpairMarker, dropDeviceCaches, staleDeltaKeys } from './unpair.mjs';
 import { makeApiFetch, fetchBytes, isNetworkError } from './api-fetch.mjs';
 import { makeSerialRunner, shareInFlight } from './single-flight.mjs';
@@ -35,11 +35,13 @@ import { cameraAction, createCameraState } from './camera.mjs';
 import { applyPalette, colorOf } from './activity-style.mjs';
 import { momentIndex, findInIndex, fromInputValue, momentBounds, outsideText, momentLines, gapReasonWords } from './moment.mjs';
 
-setLocale(pickLocale(typeof navigator !== 'undefined' ? navigator.languages : []));
+document.documentElement.lang = useLanguages(typeof navigator !== 'undefined' ? navigator.languages : []);
+applyStatic(); // the static HTML, before anything below rewrites a part of it
 
 const $ = (id) => document.getElementById(id);
 applyPalette(document.documentElement, 'light'); // V-U0: the activity colours of the light pages (Days, Stats, calendar)
-const map = L.map('map').setView([48.8566, 2.3522], 5);
+const map = L.map('map', { zoomControl: false }).setView([48.8566, 2.3522], 5);
+L.control.zoom({ zoomInTitle: t('ui_zoom_in'), zoomOutTitle: t('ui_zoom_out') }).addTo(map);
 L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   maxZoom: 19,
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
@@ -101,7 +103,7 @@ function refreshScan(opts) { return scanRunner(opts); }
 
 async function refreshScanNow() {
   if (!davConnected) {
-    scanData = { root: '(not connected)', tree: { name: '', path: '.', type: 'dir', children: [] } };
+    scanData = { root: t('not_connected'), tree: { name: '', path: '.', type: 'dir', children: [] } };
     $('rootPath').textContent = scanData.root;
     renderTree(scanData.tree);
     renderDeviceSelect();
@@ -120,7 +122,7 @@ async function refreshScanNow() {
       return body;
     });
   } catch (e) {
-    setStatus(`Cannot read your workspace (${e.message}). Retrying at the next refresh.`, 'err');
+    setStatus(t('err_workspace', { error: e.message }), 'err');
     return;
   }
   scanData = j;
@@ -200,11 +202,11 @@ function treeNode(node, depth) {
       // CR-I1: a folder the viewer does not read (hist/, pos/, pairing/...) is not listed at each refresh.
       const meta = document.createElement('span');
       meta.className = 'meta';
-      meta.textContent = ' (not listed: the viewer does not read it)';
+      meta.textContent = t('tree_unlisted');
       label.appendChild(meta);
     }
     if (isStore(node)) {
-      label.title = 'Click to show this device on the map';
+      label.title = t('tree_show_device');
       label.onclick = () => selectStore(node.path);
       makeActionable(label);
     }
@@ -213,9 +215,9 @@ function treeNode(node, depth) {
     label.textContent = '📄 ' + node.name;
     const meta = document.createElement('span');
     meta.className = 'meta';
-    meta.textContent = ` ${(node.size / 1024).toFixed(1)} KB · ${fmtTs(node.mtime)}`;
+    meta.textContent = ` ${t('size_kb', { n: num(node.size / 1024, 1) })} · ${fmtTs(node.mtime)}`;
     label.appendChild(meta);
-    if (node.name === SEALED_NAME) label.insertAdjacentHTML('beforeend', '<span class="badge sealed">sealed for this desktop</span>');
+    if (node.name === SEALED_NAME) label.insertAdjacentHTML('beforeend', `<span class="badge sealed">${escHtml(t('tree_sealed_badge'))}</span>`);
     else if (/\.bin$/.test(node.name)) label.insertAdjacentHTML('beforeend', '<span class="badge enc">MLS</span>');
   }
   li.appendChild(label);
@@ -309,7 +311,7 @@ function renderDeviceSelect() {
   if (!sel || !scanData) return;
   const stores = collectStores(scanData.tree);
   const byDir = new Map(phoneEntries().map((e) => [e.dir, e]));
-  const tag = { [STATE.PAIRED]: '  ✔ paired', [STATE.NOT_PAIRED]: '  (not paired)', [STATE.COPY_MISSING]: '  (no viewer copy: not paired)', [STATE.KEY_STALE]: '  (key no longer opens the copy)' };
+  const tag = { [STATE.PAIRED]: t('dev_tag_paired'), [STATE.NOT_PAIRED]: t('dev_tag_not_paired'), [STATE.COPY_MISSING]: t('dev_tag_copy_missing'), [STATE.KEY_STALE]: t('dev_tag_key_stale') };
   sel.innerHTML = stores.map((s) => { const n = phoneName(s); return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n)}${tag[(byDir.get(s) || {}).state] || ''}</option>`; }).join('');
   if (activeStore && stores.includes(activeStore)) sel.value = activeStore;
 }
@@ -409,7 +411,7 @@ function snapshotText(entry, file, hasStatus = false, storeNode = null) {
   const fromDelta = Number.isFinite(deltaT) && deltaT > baseT;
   const last = fromDelta ? deltaT : baseT;
   const declared = env && Number.isFinite(env.uploadIntervalMs) ? env.uploadIntervalMs : null;
-  return `trace as of ${fromDelta ? fmtTs(last) : at}` + deltasIgnoredNote(env, storeNode) + (hasStatus ? '' : freshnessWarning({
+  return t('snapshot_as_of', { at: fromDelta ? fmtTs(last) : at }) + deltasIgnoredNote(env, storeNode) + (hasStatus ? '' : freshnessWarning({
     lastUpdateMs: last, nowMs: Date.now(), hasBaseId: env && env.baseId != null, fromDelta, declaredIntervalMs: declared }));
 }
 
@@ -420,7 +422,7 @@ async function showStore(storePath) {
   if (!storeNode) return;
   const file = findFile(storeNode, SEALED_NAME);
   if (!paired) {
-    setStatus('This desktop is not paired yet: pair it with your phone (🔗) to read the trace.', 'err');
+    setStatus(t('not_paired_yet'), 'err');
     return;
   }
   const pr = pairingFor(storePath);
@@ -428,7 +430,7 @@ async function showStore(storePath) {
   if (!pr) {
     // Another phone of the account that this desktop is not paired with: don't leave the previous phone's trace on screen.
     if (activeStore === storePath) { clearTrace(); sealedSets = null; sealedMeta = null; clearDays(); setDevTitle('🐸 ' + deviceTitle(storePath)); }
-    setStatus(`${phoneName(storePath)} is a phone this desktop is not paired with. Use “Pair another phone” (🔗) to add it.`, 'err');
+    setStatus(t('not_paired_phone', { name: phoneName(storePath) }), 'err');
     return;
   }
   if (!file) {
@@ -458,10 +460,10 @@ async function showStore(storePath) {
   } catch (e) {
     if (!isNetworkError(e) && e.name !== 'TruncatedSealError') { copyState[storePath] = 'bad'; renderDeviceList(); }
     setStatus(isNetworkError(e)
-        ? `Cannot read the trace of ${phoneName(storePath)}: ${e.message}. Retrying at the next refresh.`
+        ? t('err_read_trace', { name: phoneName(storePath), error: e.message })
         : e.name === 'TruncatedSealError' // CR-B6: not "another pairing"
-        ? `The copy of ${phoneName(storePath)} on the server is empty or incomplete. Read again when the phone replaces it.`
-        : 'The saved key no longer opens this phone\'s trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (🔗). Not retrying until the file changes.', 'err');
+        ? t('err_copy_incomplete', { name: phoneName(storePath) })
+        : t('err_key_stale'), 'err');
     return;
   }
   if (activeStore !== storePath || appMode !== 'murena') return; // the user moved on meanwhile
@@ -473,7 +475,7 @@ async function showStore(storePath) {
   rememberName(storePath, { env: entry.env, deltas: entry.deltas });
   if (changed || !traceLayer) await drawTraceSetsBusy(sealedSets); // redraw also after a mode switch cleared the map
   setDevTitle('🐸 ' + deviceTitle(storePath));
-  setStatus(`Trace ${sealedSets.filtered.length} pt(s) / ${sealedSets.noRaw ? 'raw stays on the phone' : 'raw ' + sealedSets.raw.length + ' pt(s)'} — ${snapshotText(entry, file, !!statusOf(storePath), storeNode)}`, 'ok');
+  setStatus(t('trace_status', { n: sealedSets.filtered.length, raw: sealedSets.noRaw ? t('trace_raw_on_phone') : t('trace_raw_count', { n: sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) }), 'ok');
   renderStatusBox();
   await loadDays(storePath, storeNode, pr.passphrase); // after the trace: a failure here never hides the trace
 }
@@ -577,7 +579,7 @@ function setDeviceVisible(dir, on) {
 
 /** V-I5: every phone the viewer knows, built from the FOLDERS on the server plus the saved pairings that no longer have one. */
 function phoneEntries() {
-  const scanOk = !!(davConnected && scanData && scanData.tree && scanData.root !== '(not connected)');
+  const scanOk = !!(davConnected && scanData && scanData.tree && scanData.root !== t('not_connected'));
   // the folders that look like a phone, plus any folder that a saved pairing points to and that still exists (an emptied
   // folder holds no copy and no pos.bin any more, but it is not "gone": the server still has it)
   const dirsOf = scanOk ? [...new Set([...collectStores(scanData.tree), ...pairings.map((x) => dirOf(x.sealedPath)).filter((d) => { const n = findNode(scanData.tree, d); return n && n.type === 'dir'; })])] : [];
@@ -591,14 +593,14 @@ function renderPhonesDiag() {
   const el = $('phonesDiag');
   if (!el) return;
   const lines = phoneEntries().map((e) => diagnosticLine(e, nameSource(e.dir, nameSources(e.dir), deviceNames, customNames)));
-  el.textContent = lines.length ? lines.join('\n') : '(no phone folder on the server, no saved pairing)';
+  el.textContent = lines.length ? lines.join('\n') : t('diag_none');
 }
 
 const EXTRA_TEXT = {
-  [STATE.NOT_PAIRED]: 'not paired',
-  [STATE.COPY_MISSING]: 'paired before, but the folder holds no viewer copy: not paired',
-  [STATE.KEY_STALE]: 'the saved key no longer opens its copy',
-  [STATE.GONE]: 'No longer on the server',
+  [STATE.NOT_PAIRED]: t('phone_not_paired'),
+  [STATE.COPY_MISSING]: t('phone_copy_missing'),
+  [STATE.KEY_STALE]: t('phone_key_stale'),
+  [STATE.GONE]: t('phone_gone'),
 };
 
 function renderDeviceList() {
@@ -607,13 +609,13 @@ function renderDeviceList() {
   const entries = phoneEntries();
   sec.hidden = !entries.length;
   renderPhonesDiag();
-  const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString(undefined, { hour12: false, dateStyle: 'short', timeStyle: 'short' }); };
+  const when = (iso) => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleString(dateLocale(), { hour12: false, dateStyle: 'short', timeStyle: 'short' }); };
   const extra = entries.filter((e) => !e.paired).map((e) => {
     const label = e.state === STATE.GONE ? phoneName(e.dir) : deviceLabel(e.dir);
     const action = e.state === STATE.NOT_PAIRED
-      ? '<button class="dev-pair mini" title="Pair this desktop with a phone">🔗 Pair</button>'
-      : '<button class="dev-forget mini" title="Remove the saved key of this phone from this computer">🗑 Forget</button>';
-    return `<li class="dev-extra" data-dir="${escHtml(e.dir)}"><span class="dev-txt"><b>${escHtml(label)}</b><small>${escHtml(EXTRA_TEXT[e.state] || '')}</small></span>${action}<button class="dev-rename" title="Rename this phone (kept on this computer only)" aria-label="Rename ${escHtml(label)}">✎</button></li>`;
+      ? `<button class="dev-pair mini" title="${escHtml(t('btn_pair_short_title'))}">${escHtml(t('btn_pair_short'))}</button>`
+      : `<button class="dev-forget mini" title="${escHtml(t('btn_forget_short_title'))}">${escHtml(t('btn_forget_short'))}</button>`;
+    return `<li class="dev-extra" data-dir="${escHtml(e.dir)}"><span class="dev-txt"><b>${escHtml(label)}</b><small>${escHtml(EXTRA_TEXT[e.state] || '')}</small></span>${action}<button class="dev-rename" title="${escHtml(t('rename_title'))}" aria-label="${escHtml(t('rename_aria', { name: label }))}">✎</button></li>`;
   }).join('');
   host.innerHTML = entries.filter((e) => e.paired).map((e) => e.dir).sort().map((dir) => {
     const st = deviceStyle(dir);
@@ -621,11 +623,11 @@ function renderDeviceList() {
     const hidden = hiddenDevices.has(dir);
     const main = dir === activeStore;
     const label = deviceLabel(dir);
-    const sub = [main ? 'selected' : '', st.name, env && env.exportedAt ? 'as of ' + when(env.exportedAt) : ''].filter(Boolean).join(' · ');
+    const sub = [main ? t('dev_selected') : '', st.name, env && env.exportedAt ? t('dev_as_of', { at: when(env.exportedAt) }) : ''].filter(Boolean).join(' · ');
     return `<li class="dev-row${hidden ? ' off' : ''}${main ? ' main' : ''}" data-dir="${escHtml(dir)}">
-      <button class="dev-eye" aria-pressed="${!hidden}" title="${hidden ? 'Show' : 'Hide'} on the map" aria-label="${hidden ? 'Show' : 'Hide'} ${escHtml(label)} on the map">${hidden ? '🙈' : '👁'}</button>
-      <button class="dev-rename" title="Rename this phone (kept on this computer only)" aria-label="Rename ${escHtml(label)}">✎</button>
-      <button class="dev-pick" title="Select this phone: details, ← → stepping, phases">${frogSvg(st, 30, 27)}<span class="dev-txt"><b>${escHtml(label)}</b><small>${escHtml(sub)}</small></span></button>
+      <button class="dev-eye" aria-pressed="${!hidden}" title="${escHtml(t(hidden ? 'dev_show_title' : 'dev_hide_title'))}" aria-label="${escHtml(t(hidden ? 'dev_show_aria' : 'dev_hide_aria', { name: label }))}">${hidden ? '🙈' : '👁'}</button>
+      <button class="dev-rename" title="${escHtml(t('rename_title'))}" aria-label="${escHtml(t('rename_aria', { name: label }))}">✎</button>
+      <button class="dev-pick" title="${escHtml(t('dev_pick_title'))}">${frogSvg(st, 30, 27)}<span class="dev-txt"><b>${escHtml(label)}</b><small>${escHtml(sub)}</small></span></button>
     </li>`;
   }).join('') + extra;
 }
@@ -635,7 +637,7 @@ let renamingDir = null;
 function openRename(dir) {
   renamingDir = dir;
   $('renameInput').value = customNames[dir] || '';
-  $('renameInput').placeholder = isUnnamed(dir, nameSources(dir), deviceNames, customNames) ? 'e.g. Anna phone' : phoneName(dir);
+  $('renameInput').placeholder = isUnnamed(dir, nameSources(dir), deviceNames, customNames) ? t('rename_placeholder') : phoneName(dir);
   $('renameForm').hidden = false;
   $('renameInput').focus();
 }
@@ -648,7 +650,7 @@ $('deviceList').onclick = (e) => {
   const li = e.target.closest('.dev-row, .dev-extra');
   if (!li) return;
   const dir = li.dataset.dir;
-  if (e.target.closest('.dev-forget')) forgetPhone(dir, 'Removed the saved key of a phone that is no longer paired.');
+  if (e.target.closest('.dev-forget')) forgetPhone(dir, t('forgot_unpaired'));
   else if (e.target.closest('.dev-pair')) openPairModal();
   else if (e.target.closest('.dev-rename')) openRename(dir);
   else if (e.target.closest('.dev-eye')) setDeviceVisible(dir, hiddenDevices.has(dir));
@@ -702,15 +704,15 @@ let rawIdxOf = new Map();    // rawPtsArr point -> its index in rawPtsArr (GeoJS
  * without relying on colour (colour-blind users, small markers). Assigned by the phone's rank in the
  * sorted list of paired folders (stable while the set of paired phones does not change). */
 const DEVICE_STYLES = [
-  { kind: 'frog',     name: 'Frog',      fill: '#3cb371', stroke: '#1d6b42', arc: '#2e8b57', pad: '#5fae7a' },
-  { kind: 'toad',     name: 'Toad',      fill: '#d99a2b', stroke: '#8a5a07', arc: '#b9770e', pad: '#e3b95f' },
-  { kind: 'tadpole',  name: 'Tadpole',   fill: '#4a90c2', stroke: '#1f5f8b', arc: '#2b6a96', pad: '#82b6da' },
-  { kind: 'treefrog', name: 'Tree frog', fill: '#b565d9', stroke: '#6d2f8c', arc: '#8e44ad', pad: '#cb96e2' },
+  { kind: 'frog',     name: t('animal_frog'),      fill: '#3cb371', stroke: '#1d6b42', arc: '#2e8b57', pad: '#5fae7a' },
+  { kind: 'toad',     name: t('animal_toad'),      fill: '#d99a2b', stroke: '#8a5a07', arc: '#b9770e', pad: '#e3b95f' },
+  { kind: 'tadpole',  name: t('animal_tadpole'),   fill: '#4a90c2', stroke: '#1f5f8b', arc: '#2b6a96', pad: '#82b6da' },
+  { kind: 'treefrog', name: t('animal_treefrog'), fill: '#b565d9', stroke: '#6d2f8c', arc: '#8e44ad', pad: '#cb96e2' },
   // V-U2: the phone's eight looks (hopmap docs/STATUS-REPORT.md section 10): the same silhouettes again, each in another colour
-  { kind: 'frog',     name: 'Red frog',       fill: '#e06c5a', stroke: '#9a3426', arc: '#c4533f', pad: '#eba194' },
-  { kind: 'toad',     name: 'Teal toad',      fill: '#2fb5a5', stroke: '#16786d', arc: '#1f9486', pad: '#7fd3c8' },
-  { kind: 'tadpole',  name: 'Pink tadpole',   fill: '#e07aa8', stroke: '#9c3d6c', arc: '#c45a8b', pad: '#eda9c8' },
-  { kind: 'treefrog', name: 'Slate tree frog', fill: '#7b8fa3', stroke: '#3f5266', arc: '#5d7288', pad: '#a9b8c6' },
+  { kind: 'frog',     name: t('animal_frog_red'), fill: '#e06c5a', stroke: '#9a3426', arc: '#c4533f', pad: '#eba194' },
+  { kind: 'toad',     name: t('animal_toad_teal'), fill: '#2fb5a5', stroke: '#16786d', arc: '#1f9486', pad: '#7fd3c8' },
+  { kind: 'tadpole',  name: t('animal_tadpole_pink'), fill: '#e07aa8', stroke: '#9c3d6c', arc: '#c45a8b', pad: '#eda9c8' },
+  { kind: 'treefrog', name: t('animal_treefrog_slate'), fill: '#7b8fa3', stroke: '#3f5266', arc: '#5d7288', pad: '#a9b8c6' },
 ];
 const REPLAY_STYLE = { kind: 'frog', fill: '#f2b705', stroke: '#a87b00' };
 
@@ -834,7 +836,7 @@ function padLabel(p) {
   const props = p.f.properties || {};
   const c = pointClass(p);
   return '#' + p.num + (p.ts ? ' ' + fmtTs(p.dts || p.ts) : '') + (props.accuracy_m ? ` ±${Math.round(props.accuracy_m)} m` : '') +
-    (c.nonGps ? ` (${props.provider}, not GPS)` : '') + (c.coarse ? ' (coarse)' : '') + (pointSourceText(p) ? ' - ' + pointSourceText(p) : '');
+    (c.nonGps ? t('pad_not_gps', { provider: props.provider }) : '') + (c.coarse ? t('pad_coarse') : '') + (pointSourceText(p) ? ' - ' + pointSourceText(p) : '');
 }
 
 /** Draws pts (sorted, numbered) on a layer: hidden points are left out, gaps are not joined, big traces are simplified. */
@@ -850,8 +852,8 @@ function currentMarkerHtml(cur, title) {
   const acc = p.f.properties?.accuracy_m;
   const ni = cur.newerIgnored;
   const src = pointSourceText(p);
-  return `<b>${title}</b> #${p.num}<br>${seenHtml(p)}` + (acc ? `<br>accuracy ±${Math.round(acc)} m` : '') + (src ? `<br>source: ${escHtml(src)}` : '') +
-    (ni ? `<br><i>A newer, less precise fix (#${ni.num}, ${fmtTs(ni.dts || ni.ts)}${ni.f.properties?.accuracy_m ? `, ±${Math.round(ni.f.properties.accuracy_m)} m` : ''}) is not shown.</i>` : '');
+  return `<b>${title}</b> #${p.num}<br>${seenHtml(p)}` + (acc ? '<br>' + escHtml(t('popup_accuracy', { m: Math.round(acc) })) : '') + (src ? '<br>' + escHtml(t('popup_source', { source: src })) : '') +
+    (ni ? `<br><i>${escHtml(t('popup_newer', { n: ni.num, at: fmtTs(ni.dts || ni.ts), acc: ni.f.properties?.accuracy_m ? `, ±${Math.round(ni.f.properties.accuracy_m)} m` : '' }))}</i>` : '');
 }
 
 /** First-run state: until a trace is shown, a card on the map says what to do. */
@@ -1049,16 +1051,16 @@ const apiFetch = makeApiFetch({ fetchImpl: (u, o) => fetch(u, o), token: API_TOK
 /** Formats an ISO-8601 UTC timestamp in the browser's local time (handles UTC+1/+2). */
 function fmtTs(ts) {
   const d = new Date(ts);
-  if (isNaN(d)) return 'invalid time'; // never echo raw input: it can end up in innerHTML / tooltips
+  if (isNaN(d)) return t('invalid_time'); // never echo raw input: it can end up in innerHTML / tooltips
   const utc = d.toISOString().slice(0, 19).replace('T', ' ') + ' UTC';
-  return d.toLocaleString(undefined, { hour12: false }) + '  (' + utc + ')';
+  return d.toLocaleString(dateLocale(), { hour12: false }) + '  (' + utc + ')';
 }
 
 /* ---------- keyboard step-through (← →) over the filtered trace ---------- */
 
 /** Popup lines: last seen + (when the phone sent last_fix_ts) position measured. */
 function seenHtml(p) {
-  return 'last seen ' + fmtTs(p.dts || p.ts) + (p.fix ? '<br>position measured ' + fmtTs(p.fix) : '');
+  return t('seen_last', { at: fmtTs(p.dts || p.ts) }) + (p.fix ? '<br>' + t('seen_measured', { at: fmtTs(p.fix) }) : '');
 }
 
 function escHtml(s) {
@@ -1120,8 +1122,8 @@ function renderGeojsonBrowsable(fPts, rPts) {
 function updateGjLabels() {
   const fl = document.querySelector('.gj-label.f-label');
   const rl = document.querySelector('.gj-label.r-label');
-  if (fl) fl.textContent = `// filtered trace — ${filteredPtsArr.length} pt(s)` + (viewMode === 'filtered' ? ' — ← → steps here (click a map point to jump here)' : '');
-  if (rl) rl.textContent = `// raw measurements — ${rawPtsArr.length} pt(s) (includes rejected points)` + (viewMode === 'raw' ? ' — ← → steps here' : '');
+  if (fl) fl.textContent = t('gj_filtered', { n: filteredPtsArr.length }) + (viewMode === 'filtered' ? t('gj_steps_click') : '');
+  if (rl) rl.textContent = t('gj_raw', { n: rawPtsArr.length }) + (viewMode === 'raw' ? t('gj_steps') : '');
 }
 
 /** Points navigable with ← → in the current mode (raw mode steps through final points only). */
@@ -1219,7 +1221,7 @@ function stepTo(i) {
   if (stepMarker) { map.removeLayer(stepMarker); stepMarker = null; }
   stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: rejected ? '#dc2626' : '#f59e0b', weight: 3, fillColor: rejected ? '#dc2626' : '#f59e0b', fillOpacity: 0.9 })
     .addTo(map)
-    .bindTooltip(`#${p.num} —${fmtTs(p.dts || p.ts)}` + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : '') + (rejected ? ' — REJECTED' : '') + (viewMode === 'raw' && provGroups.get(p.ts)?.length ? ` (+${provGroups.get(p.ts).length} provisional)` : ''), { direction: 'top' });
+    .bindTooltip(`#${p.num} —${fmtTs(p.dts || p.ts)}` + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : '') + (rejected ? t('tip_rejected') : '') + (viewMode === 'raw' && provGroups.get(p.ts)?.length ? t('tip_provisional', { n: provGroups.get(p.ts).length }) : ''), { direction: 'top' });
   setSelCircle(p); // accuracy circle of the selected point
   document.querySelectorAll('.gj-point.active').forEach((e) => e.classList.remove('active'));
   const attr = viewMode === 'raw' ? 'data-ridx' : 'data-idx';
@@ -1230,7 +1232,7 @@ function stepTo(i) {
     el.scrollIntoView({ block: 'center' });
   }
   renderPointInfo(p, rejected);
-  setStatus(`Point #${p.num} (${stepIdx + 1}/${pts.length}, ${viewMode}) — ${fmtTs(p.dts || p.ts)}` + (p.f.properties?.accuracy_m ? `, accuracy ±${Math.round(p.f.properties.accuracy_m)} m` : '') + (rejected ? ' — rejected by the filter' : ''), rejected ? 'err' : 'ok');
+  setStatus(t('point_status', { n: p.num, i: stepIdx + 1, total: pts.length, kind: t('kind_' + viewMode), at: fmtTs(p.dts || p.ts) }) + (p.f.properties?.accuracy_m ? t('point_status_acc', { m: Math.round(p.f.properties.accuracy_m) }) : '') + (rejected ? t('point_status_rejected') : ''), rejected ? 'err' : 'ok');
   // Focus the point so the accuracy circle is fully visible: fit the circle's bounds
   // when there is one, otherwise center on the point at a street-level zoom.
   if (selCircle) map.flyToBounds(selCircle.getBounds().pad(0.2), { maxZoom: 18 });
@@ -1241,24 +1243,24 @@ function stepTo(i) {
 function renderPointInfo(p, rejected) {
   const host = $('pointInfo');
   if (!host) return;
-  if (!p) { host.innerHTML = '<p class="hint">No point selected yet — use ← → or click a map point.</p>'; return; }
+  if (!p) { host.innerHTML = `<p class="hint">${escHtml(t('point_none'))}</p>`; return; }
   const f = p.f || {};
   const props = f.properties || {};
   const coords = Array.isArray(f.geometry?.coordinates) ? f.geometry.coordinates : [];
   const isTs = (k, v) => /timestamp|time|date/i.test(k) && typeof v === 'string' && !isNaN(Date.parse(v));
   const rows = Object.entries(props).map(([k, v]) =>
     `<tr><td>${escHtml(k)}</td><td>${isTs(k, v) ? escHtml(fmtTs(v)) : escHtml(typeof v === 'object' ? JSON.stringify(v) : String(v))}</td></tr>`);
-  if (!rows.length) rows.push('<tr><td colspan="2" class="hint">(no properties)</td></tr>');
-  if (pointSourceText(p)) rows.unshift(`<tr><td>source</td><td>${escHtml(pointSourceText(p))}</td></tr>`);
-  if (p.num) rows.unshift(`<tr><td>number</td><td>#${p.num} (${props.row === p.num ? 'row stored by the phone' : 'by time, 1-based'})</td></tr>`);
+  if (!rows.length) rows.push(`<tr><td colspan="2" class="hint">${escHtml(t('pi_no_props'))}</td></tr>`);
+  if (pointSourceText(p)) rows.unshift(`<tr><td>${escHtml(t('pi_source'))}</td><td>${escHtml(pointSourceText(p))}</td></tr>`);
+  if (p.num) rows.unshift(`<tr><td>${escHtml(t('pi_number'))}</td><td>#${p.num} (${escHtml(t(props.row === p.num ? 'pi_row_phone' : 'pi_row_time'))})</td></tr>`);
   const pts = currentStepPts();
   // The activity the phone put on this very point (PHASES v1): read, never derived; nothing at all on an old trace
   let phaseLine = '';
   const act = activityOf(p);
   if (act) {
     const meta = actMeta(act);
-    const extra = [Number.isInteger(props.activity_conf) ? props.activity_conf + ' %' : '', props.refined === true ? 'refined' : ''].filter(Boolean).join(', ');
-    phaseLine = `<div class="pt-phase cat-${act}">${meta.icon} activity: ${escHtml(meta.label)}${extra ? ' (' + extra + ')' : ''}</div>`;
+    const extra = [Number.isInteger(props.activity_conf) ? props.activity_conf + ' %' : '', props.refined === true ? t('phase_refined') : ''].filter(Boolean).join(', ');
+    phaseLine = `<div class="pt-phase cat-${act}">${meta.icon} ${escHtml(t('pi_activity', { label: meta.label }))}${extra ? ' (' + escHtml(extra) + ')' : ''}</div>`;
   }
   // Delta time to previous / next point (handles first, last, and single point)
   let deltaLine = '';
@@ -1266,19 +1268,19 @@ function renderPointInfo(p, rejected) {
     const parts = [];
     if (stepIdx > 0) {
       const prev = pts[stepIdx - 1];
-      if (prev.t) parts.push(`← prev: <b>${fmtSec((p.t - prev.t) / 1000)}</b>`);
+      if (prev.t) parts.push(`${escHtml(t('pi_prev'))} <b>${fmtSec((p.t - prev.t) / 1000)}</b>`);
     } else {
-      parts.push('← prev: <b>—</b> (first point)');
+      parts.push(`${escHtml(t('pi_prev'))} <b>—</b> ${escHtml(t('pi_first'))}`);
     }
     if (stepIdx < pts.length - 1) {
       const next = pts[stepIdx + 1];
-      if (next.t) parts.push(`next →: <b>${fmtSec((next.t - p.t) / 1000)}</b>`);
+      if (next.t) parts.push(`${escHtml(t('pi_next'))} <b>${fmtSec((next.t - p.t) / 1000)}</b>`);
     } else {
-      parts.push('next →: <b>—</b> (last point)');
+      parts.push(`${escHtml(t('pi_next'))} <b>—</b> ${escHtml(t('pi_last'))}`);
     }
     deltaLine = `<div class="pt-delta">${parts.join(' &nbsp;·&nbsp; ')}</div>`;
   } else if (pts.length === 1) {
-    deltaLine = '<div class="pt-delta">single point — no prev/next</div>';
+    deltaLine = `<div class="pt-delta">${escHtml(t('pi_single'))}</div>`;
   }
   // Why a rejected raw point was rejected: the kept point it was compared against + distance
   let rejectLine = '';
@@ -1286,11 +1288,11 @@ function renderPointInfo(p, rejected) {
     const cause = rejectionCause(p);
     if (cause && cause.ref) {
       const r = cause.ref;
-      rejectLine = `<div class="pt-reject">⚠ rejected vs kept point <b>${escHtml(fmtTs(r.dts || r.ts))}</b>` +
+      rejectLine = `<div class="pt-reject">${escHtml(t('pi_rejected_vs'))} <b>${escHtml(fmtTs(r.dts || r.ts))}</b>` +
         (r.f.properties?.accuracy_m ? ` (±${Math.round(r.f.properties.accuracy_m)} m)` : '') +
-        ` — distance <b>${cause.distM >= 1000 ? (cause.distM / 1000).toFixed(2) + ' km' : Math.round(cause.distM) + ' m'}</b></div>`;
+        `${escHtml(t('pi_distance'))} <b>${fmtMeters(cause.distM)}</b></div>`;
     } else {
-      rejectLine = '<div class="pt-reject">⚠ rejected — no previous kept point to compare against</div>';
+      rejectLine = `<div class="pt-reject">${escHtml(t('pi_rejected_noref'))}</div>`;
     }
   }
   // Provisional fixes of the same acquisition cycle, shown under their final point
@@ -1298,20 +1300,20 @@ function renderPointInfo(p, rejected) {
   if (viewMode === 'raw' && !isProvisional(p)) {
     const provs = provGroups.get(p.ts) || [];
     if (provs.length) {
-      provLine = `<div class="pt-prov"><b>${provs.length} provisional fix${provs.length > 1 ? 'es' : ''} before this final point:</b>` +
+      provLine = `<div class="pt-prov"><b>${escHtml(t(provs.length > 1 ? 'pi_prov_many' : 'pi_prov_one', { n: provs.length }))}</b>` +
         provs.map((q) =>
           `<div class="pt-prov-item">· ${escHtml(fmtTs(q.dts || q.ts))}` +
           (q.f.properties?.accuracy_m ? ` ±${Math.round(q.f.properties.accuracy_m)} m` : '') +
-          ` — ${haversineM(q.lat, q.lon, p.lat, p.lon) >= 1000 ? (haversineM(q.lat, q.lon, p.lat, p.lon) / 1000).toFixed(2) + ' km' : Math.round(haversineM(q.lat, q.lon, p.lat, p.lon)) + ' m'} from final` +
-          (isRejected(q) ? ' · rejected' : '') + `</div>`).join('') +
+          ` — ${fmtMeters(haversineM(q.lat, q.lon, p.lat, p.lon))}${escHtml(t('pi_from_final'))}` +
+          (isRejected(q) ? escHtml(t('pi_prov_rejected')) : '') + `</div>`).join('') +
         `</div>`;
     }
   }
   host.innerHTML =
-    `<div class="pt-head"><b>${viewMode === 'raw' ? 'Raw' : 'Filtered'} point ${stepIdx + 1}/${pts.length}</b>` +
-    `<button id="ptRejectedBtn" class="mini ${rejected ? 'rej' : 'ok'}">${rejected ? '⚠ rejected by filter' : '✔ kept in trace'}</button></div>` +
+    `<div class="pt-head"><b>${escHtml(t(viewMode === 'raw' ? 'pi_head_raw' : 'pi_head_filtered', { i: stepIdx + 1, n: pts.length }))}</b>` +
+    `<button id="ptRejectedBtn" class="mini ${rejected ? 'rej' : 'ok'}">${escHtml(t(rejected ? 'pi_btn_rejected' : 'pi_btn_kept'))}</button></div>` +
     phaseLine + deltaLine + rejectLine + provLine +
-    `<table class="pt"><tr><td>latitude</td><td>${coords[1]}</td></tr><tr><td>longitude</td><td>${coords[0]}</td></tr>${rows.join('')}</table>`;
+    `<table class="pt"><tr><td>${escHtml(t('pi_lat'))}</td><td>${coords[1]}</td></tr><tr><td>${escHtml(t('pi_lon'))}</td><td>${coords[0]}</td></tr>${rows.join('')}</table>`;
   const b = $('ptRejectedBtn');
   if (b) b.onclick = () => { if (viewMode === 'raw') setRejectedVisible(!rejectedOn); };
 }
@@ -1320,13 +1322,13 @@ function renderPointInfo(p, rejected) {
 function updateRawButton() {
   const b = $('modeRaw');
   if (!b) return;
-  b.title = noRawOnPhone ? NO_RAW_MESSAGE : '';
+  b.title = noRawOnPhone ? t('raw_on_phone') : '';
   b.style.opacity = noRawOnPhone ? '0.6' : '';
 }
 
 /** Switches the ← → navigation (and GeoJSON highlight) between the filtered and raw traces. */
 function setViewMode(mode) {
-  if (mode === 'raw' && !rawNavPts.length) { setStatus(noRawOnPhone ? NO_RAW_MESSAGE : rawPtsArr.length ? 'No final raw points available (only provisional fixes) for this trace' : 'No raw points available for this trace', 'err'); return; }
+  if (mode === 'raw' && !rawNavPts.length) { setStatus(t(noRawOnPhone ? 'raw_on_phone' : rawPtsArr.length ? 'raw_only_provisional' : 'raw_none'), 'err'); return; }
   viewMode = mode;
   $('modeFiltered')?.classList.toggle('on', mode === 'filtered');
   $('modeRaw')?.classList.toggle('on', mode === 'raw');
@@ -1379,7 +1381,7 @@ function applyRejectedLayer() {
  * with "rejected_by_filter": true so no decrypted point is lost.
  */
 function downloadGeojson() {
-  if (!filteredPtsArr.length && !rawPtsArr.length) { setStatus('Nothing to download — unlock or import a trace first', 'err'); return; }
+  if (!filteredPtsArr.length && !rawPtsArr.length) { setStatus(t('dl_nothing'), 'err'); return; }
   const feats = filteredPtsArr.map((p) => p.f);
   const rawOnly = rawPtsArr
     .filter((p) => !filteredTsSet.has(p.ts))
@@ -1391,7 +1393,7 @@ function downloadGeojson() {
   a.download = 'hopmap-trace-decrypted.geojson';
   a.click();
   URL.revokeObjectURL(a.href);
-  setStatus(`Downloaded hopmap-trace-decrypted.geojson — ${feats.length} filtered + ${rawOnly.length} raw-only point(s), decrypted locally`, 'ok');
+  setStatus(t('dl_done', { name: 'hopmap-trace-decrypted.geojson', n: feats.length, m: rawOnly.length }), 'ok');
 }
 
 document.addEventListener('keydown', (e) => {
@@ -1423,7 +1425,7 @@ function drawFeatures(features) {
   const last = cur.point;
   const acc = last.f.properties?.accuracy_m;
   const marker = L.marker([last.lat, last.lon], { icon: frogIcon(), keyboard: false }).addTo(traceLayer);
-  marker.bindPopup(currentMarkerHtml(cur, 'Current position'));
+  marker.bindPopup(currentMarkerHtml(cur, escHtml(t('current_position'))));
   if (acc) L.circle([last.lat, last.lon], { radius: acc, color: '#2e8b57', opacity: 0.35, fillOpacity: 0.06 }).addTo(traceLayer);
   traceLayer.addTo(map);
   updateEmptyState();
@@ -1513,8 +1515,8 @@ function drawTraceSets(allSets) {
   if (ri) {
     const active = rangeFrom != null || rangeTo != null;
     ri.hidden = !active;
-    if (active) ri.textContent = `${sets.filtered.length} of ${allSets.filtered.length} trace point(s) in this range` +
-      (sets.filtered.length ? '' : ': nothing here, widen the range or press All');
+    if (active) ri.textContent = t('range_info', { n: sets.filtered.length, total: allSets.filtered.length }) +
+      (sets.filtered.length ? '' : t('range_info_empty'));
   }
   clearTrace();       // also drops lastSets (Forget / mode switch must not keep a trace around)
   lastSets = allSets;
@@ -1540,7 +1542,7 @@ stepPts = currentStepPts();
   const rawLayer = L.layerGroup();
   rawPts.forEach((p, i) => {
     L.circleMarker([p.lat, p.lon], { radius: 3, color: '#d97706', fillOpacity: 0.7 })
-      .bindTooltip(`raw ${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : ''), { direction: 'top', offset: [0, -6] })
+      .bindTooltip(t('map_raw_tip', { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : ''), { direction: 'top', offset: [0, -6] })
       .on('click', () => { followPosition = false; updateFollowBtn(); selectRaw(i); })
       .addTo(rawLayer);
   });
@@ -1550,7 +1552,7 @@ stepPts = currentStepPts();
   rawPts.forEach((p) => {
     if (!filteredTs.has(p.ts)) {
       L.circleMarker([p.lat, p.lon], { radius: 4, color: '#dc2626', fillOpacity: 0.8 })
-        .bindTooltip(`rejected ${fmtTs(p.ts)}` + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : ''), { direction: 'top', offset: [0, -6] })
+        .bindTooltip(t('map_rejected_tip', { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : ''), { direction: 'top', offset: [0, -6] })
         .addTo(rejectedLayer);
     }
   });
@@ -1568,7 +1570,7 @@ stepPts = currentStepPts();
     const last = cur.point;
     const acc = last.f.properties?.accuracy_m;
     const marker = L.marker([last.lat, last.lon], { icon: frogIcon(st), keyboard: false }).addTo(filteredLayer);
-    marker.bindPopup(currentMarkerHtml(cur, 'Current position'));
+    marker.bindPopup(currentMarkerHtml(cur, escHtml(t('current_position'))));
     currentFrog = marker;
     if (acc) L.circle([last.lat, last.lon], { radius: acc, color: st.arc, opacity: 0.35, fillOpacity: 0.06 }).addTo(filteredLayer);
     const camKey = appMode + '|' + (activeStore || '');
@@ -1613,7 +1615,7 @@ async function importGeojsonText(name, j) {
   const features = all.filter(isDrawablePoint);
   const dropped = all.length - features.length;
   camera.request("open"); drawFeatures(features);
-  setStatus(`${features.length} point(s) imported from ${name}` + (dropped ? ` (${dropped} skipped: not a point with valid coordinates)` : ''), features.length ? 'ok' : 'err');
+  setStatus(t('imported_points', { n: features.length, name }) + (dropped ? t('imported_skipped', { n: dropped }) : ''), features.length ? 'ok' : 'err');
 }
 
 /** A backup exported by the app: HopMap, or FindMe (the app's name before 2026-12-07). */
@@ -1628,7 +1630,7 @@ function isAppBackup(j) {
  */
 async function importBackupText(name, j) {
   if (!isAppBackup(j)) {
-    setStatus('Backup import failed: not a HopMap (or FindMe) backup (missing app.name/exportedAt)', 'err');
+    setStatus(t('err_not_backup'), 'err');
     return;
   }
   const events = j.events || [];
@@ -1651,9 +1653,9 @@ async function importBackupText(name, j) {
   const raw = j.traceRaw || [];
   if (filtered.length || raw.length) {
     camera.request("open"); await drawTraceSetsBusy({ filtered, raw });
-    setStatus(`Backup imported: ${name} — trace displayed (${filtered.length} filtered / ${raw.length} raw pts), ${events.length} events`, 'ok');
+    setStatus(t('backup_imported_trace', { name, filtered: filtered.length, raw: raw.length, events: events.length }), 'ok');
   } else {
-    setStatus(`Backup imported: ${name} (${j.app.version}, ${events.length} events) — no trace in this export`, 'ok');
+    setStatus(t('backup_imported_notrace', { name, version: j.app.version, events: events.length }), 'ok');
   }
 }
 
@@ -1662,7 +1664,7 @@ async function importBackup(file) {
     const text = await file.text();
     let j;
     try { j = JSON.parse(text); } catch (e) {
-      setStatus('Backup import failed: not valid JSON (' + e.message + ')', 'err');
+      setStatus(t('err_backup_json', { error: e.message }), 'err');
       return;
     }
     if (isAppBackup(j)) await importBackupText(file.name, j);
@@ -1682,11 +1684,11 @@ async function renderImportHistory() {
   sec.hidden = !h.length;
   host.innerHTML = h.length
     ? h.map((p) => `<button class="hist-item" data-path="${escHtml(p)}" title="${escHtml(p)}">${escHtml(p)}</button>`).join('')
-    : '<p class="hint">none yet</p>';
+    : `<p class="hint">${escHtml(t('history_none'))}</p>`;
   host.querySelectorAll('.hist-item').forEach((b) => {
     b.onclick = async () => {
       const r = await window.electronStore.readImport(b.dataset.path);
-      if (!r) { setStatus('Cannot read ' + b.dataset.path + ' — moved or deleted?', 'err'); return; }
+      if (!r) { setStatus(t('err_history_read', { path: b.dataset.path }), 'err'); return; }
       await importElectronFile(r);
     };
   });
@@ -1696,7 +1698,7 @@ async function renderImportHistory() {
 async function importElectronFile(r) {
   await busy.run(t('busy_import'), async () => {
     let j;
-    try { j = JSON.parse(r.text); } catch (e) { setStatus('Import failed: not valid JSON (' + e.message + ')', 'err'); return; }
+    try { j = JSON.parse(r.text); } catch (e) { setStatus(t('err_import_json', { error: e.message }), 'err'); return; }
     if (isAppBackup(j)) await importBackupText(r.name, j);
     else await importGeojsonText(r.name, j);
     renderImportHistory();
@@ -1749,10 +1751,10 @@ function setupTabs() {
     const badge = $('modeBadge');
     if (badge) {
       if (mode === 'murena') {
-        badge.textContent = '🐸 murena live';
+        badge.textContent = t('mode_badge_live');
         badge.classList.remove('import');
       } else {
-        badge.textContent = lastImported ? `📥 ${lastImported}` : '📥 import backup';
+        badge.textContent = lastImported ? `📥 ${lastImported}` : t('badge_import');
         badge.classList.add('import');
       }
     }
@@ -1761,12 +1763,12 @@ function setupTabs() {
     const anaTab = $('viewAnalysis');
     if (anaTab) anaTab.style.display = mode === 'murena' ? 'none' : '';
     if (mode === 'murena') {
-      setDevTitle(activeStore ? '🐸 ' + deviceTitle(activeStore) : '🐸 murena live');
+      setDevTitle(activeStore ? '🐸 ' + deviceTitle(activeStore) : t('mode_badge_live'));
       startLive();
     } else {
       stopLive(); // import mode: everything displayed concerns the imported file only
       if (lastImported && backups[lastImported]) displayBackup(lastImported, roleOf(lastImported));
-      else { setDevTitle('📥 import backup'); const gs = $('geojsonSection'); if (gs) gs.hidden = true; renderPhases(); setStatus('Import mode — load a backup JSON to display it', ''); }
+      else { setDevTitle(t('badge_import')); const gs = $('geojsonSection'); if (gs) gs.hidden = true; renderPhases(); setStatus(t('import_mode_status'), ''); }
     }
   };
   ti.onclick = () => show('import');
@@ -1788,12 +1790,13 @@ function haversineM(lat1, lon1, lat2, lon2) {
 }
 
 const fmtSec = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`);
+const fmtMeters = (m) => (m >= 1000 ? num(m / 1000, 2) + ' km' : Math.round(m) + ' m');
 
 /** Icon and word of each activity of the phone (the word is the phone's, shown as it is). */
 const ACT_META = {
-  walk: { icon: '🚶', label: 'walk' }, run: { icon: '🏃', label: 'run' }, bike: { icon: '🚲', label: 'bike' },
-  vehicle: { icon: '🚗', label: 'vehicle' }, rest: { icon: '🛑', label: 'rest' }, parking: { icon: '🅿️', label: 'parking' },
-  unknown: { icon: '❓', label: 'unknown' },
+  walk: { icon: '🚶', label: t('act_walk') }, run: { icon: '🏃', label: t('act_run') }, bike: { icon: '🚲', label: t('act_bike') },
+  vehicle: { icon: '🚗', label: t('act_vehicle') }, rest: { icon: '🛑', label: t('act_rest') }, parking: { icon: '🅿️', label: t('act_parking') },
+  unknown: { icon: '❓', label: t('act_unknown') },
 };
 const actMeta = (a) => ACT_META[a] || ACT_META.unknown;
 
@@ -1801,23 +1804,23 @@ let lastPhases = [];   // the phase cards of the shown trace (right-dock timelin
 let phaseLayer = null; // map layer isolating the points of the clicked phase
 let activePhase = -1;  // index of the isolated phase, -1 = none
 
-const phaseTimeText = (ms) => new Date(ms).toLocaleTimeString(undefined, { hour12: false });
-const phasePeriodText = (c) => `${new Date(c.t0).toLocaleString(undefined, { hour12: false })} → ${phaseTimeText(c.t1)}`;
+const phaseTimeText = (ms) => new Date(ms).toLocaleTimeString(dateLocale(), { hour12: false });
+const phasePeriodText = (c) => `${new Date(c.t0).toLocaleString(dateLocale(), { hour12: false })} → ${phaseTimeText(c.t1)}`;
 /** The phone's own numbers of a phase (only when its phase record is there): distance, moving time, parking. */
 function phaseNumbersText(c) {
   const parts = [];
-  if (c.distance_m != null) parts.push(`distance ${c.distance_m >= 1000 ? (c.distance_m / 1000).toFixed(2) + ' km' : Math.round(c.distance_m) + ' m'}`);
-  if (c.moving_ms != null) parts.push(`moving ${fmtSec(c.moving_ms / 1000)}`);
-  if (c.parking_ref) parts.push('ends in a parking');
-  if (parts.length && c.wholeTrip) parts.push('(for the whole merged trip)');
+  if (c.distance_m != null) parts.push(t('phase_distance', { d: fmtMeters(c.distance_m) }));
+  if (c.moving_ms != null) parts.push(t('phase_moving', { time: fmtSec(c.moving_ms / 1000) }));
+  if (c.parking_ref) parts.push(t('phase_ends_parking'));
+  if (parts.length && c.wholeTrip) parts.push(t('phase_whole_trip'));
   return parts.join(' · ');
 }
 /** Confidence and refinement as the phone says them. */
 function phaseQualityText(c) {
   const parts = [];
-  if (c.activity_conf != null) parts.push(`confidence ${c.activity_conf} %`);
-  if (c.refined) parts.push('refined');
-  if (c.user) parts.push('set by you');
+  if (c.activity_conf != null) parts.push(t('phase_confidence', { n: c.activity_conf }));
+  if (c.refined) parts.push(t('phase_refined'));
+  if (c.user) parts.push(t('phase_user'));
   return parts.join(' · ');
 }
 
@@ -1831,16 +1834,17 @@ function renderPhases() {
   const host = $('phasesView');
   if (!host) return;
   const pts = phasePoints();
-  const traceLabel = viewMode === 'raw' ? 'raw trace (final points, provisional excluded)' : 'filtered trace (kept points only)';
+  const traceLabel = t(viewMode === 'raw' ? 'phases_trace_raw' : 'phases_trace_filtered');
+  const title = escHtml(t('phases_title', { trace: traceLabel }));
   if (!pts || !pts.length) {
     lastPhases = [];
-    host.innerHTML = `<h2>🧭 Phases — ${traceLabel}</h2><p class="hint">No points: unlock the sealed trace or import a backup containing a trace.</p>`;
+    host.innerHTML = `<h2>${title}</h2><p class="hint">${escHtml(t('phases_no_points'))}</p>`;
     renderPhaseTimeline();
     return;
   }
   if (!hasLabels(pts)) {
     lastPhases = [];
-    host.innerHTML = `<h2>🧭 Phases — ${traceLabel}</h2><p class="hint" id="noPhasesNote">${escHtml(NO_PHASES_NOTE)}</p>`;
+    host.innerHTML = `<h2>${title}</h2><p class="hint" id="noPhasesNote">${escHtml(t('phases_none_note'))}</p>`;
     renderPhaseTimeline();
     return;
   }
@@ -1852,19 +1856,19 @@ function renderPhases() {
     return `<div class="phase-step cat-${escHtml(c.activity)}">
       <div class="phase-head"><span class="phase-icon">${meta.icon}</span>
         <b>#${n + 1} ${escHtml(meta.label)}</b>
-        <span class="phase-meta">${c.count} pts · ${escHtml(phasePeriodText(c))}</span>
+        <span class="phase-meta">${escHtml(t('phases_pts', { n: c.count }))} · ${escHtml(phasePeriodText(c))}</span>
       </div>
       ${q || nums ? `<div class="phase-stats">${q ? `<span>${escHtml(q)}</span>` : ''}${nums ? `<span>${escHtml(nums)}</span>` : ''}</div>` : ''}
     </div>`;
   }).join('');
   host.innerHTML = `
-    <h2>🧭 Phases — ${traceLabel}</h2>
-    <p class="hint">${pts.length} point(s) → ${cards.length} phase(s), chronological, as the phone supplies them: a phase is a run of points with the same phase id. The activity, the confidence and the numbers are the phone's; this page measures nothing.${daysState.map.size ? '' : ' Distance and moving time appear when day summaries are on in the app.'}</p>
-    <div class="timeline">${steps || '<p class="hint">The phone put no point into a phase (all points read as "no phase").</p>'}</div>`;
+    <h2>${title}</h2>
+    <p class="hint">${escHtml(t('phases_summary', { points: pts.length, phases: cards.length }) + (daysState.map.size ? '' : t('phases_summary_days')))}</p>
+    <div class="timeline">${steps || `<p class="hint">${escHtml(t('phases_none_in_phase'))}</p>`}</div>`;
   // Clicking a phase in the full view isolates it on the map (same as the right-dock timeline)
   host.querySelectorAll('.phase-step').forEach((el, n) => {
     el.style.cursor = 'pointer';
-    el.title = 'Click to isolate this phase on the map';
+    el.title = t('phases_click_title');
     el.onclick = () => togglePhase(n);
     makeActionable(el);
   });
@@ -1884,11 +1888,11 @@ function renderPhaseTimeline() {
     host.innerHTML = note ? `<p class="hint" id="noPhasesDock">${escHtml(note)}</p>` : '';
     return;
   }
-  host.innerHTML = '<h3>🧭 Phases <span class="hint">(click to isolate on map)</span></h3>' + lastPhases.map((c, n) => {
+  host.innerHTML = `<h3>${escHtml(t('phases_dock_title'))} <span class="hint">${escHtml(t('phases_dock_hint'))}</span></h3>` + lastPhases.map((c, n) => {
     const meta = actMeta(c.activity);
     return `<div class="phase-mini cat-${escHtml(c.activity)}${activePhase === n ? ' active' : ''}" data-phase="${n}">` +
       `<span class="phase-icon">${meta.icon}</span> <b>#${n + 1} ${escHtml(meta.label)}</b>` +
-      `<span class="phase-meta">${c.count} pts · ${phaseTimeText(c.t0)}→${phaseTimeText(c.t1)}</span></div>`;
+      `<span class="phase-meta">${escHtml(t('phases_pts', { n: c.count }))} · ${phaseTimeText(c.t0)}→${phaseTimeText(c.t1)}</span></div>`;
   }).join('');
   host.querySelectorAll('.phase-mini').forEach((el) => { el.onclick = () => togglePhase(+el.dataset.phase); makeActionable(el); });
   // Highlight the matching step in the full Phases view as well
@@ -1918,7 +1922,7 @@ function togglePhase(n) {
   map.fitBounds(phaseLayer.getBounds().pad(0.2));
   renderPhaseTimeline();
   renderPhasesView();
-  setStatus(`Phase #${n + 1} — only its ${ph.count} point(s) shown on the map (click again to restore)`, 'ok');
+  setStatus(t('phase_isolated', { n: n + 1, count: ph.count }), 'ok');
 }
 
 /** Clears the phase isolation and restores the layers of the current mode. */
@@ -1947,20 +1951,20 @@ function showPhaseDetail(n) {
   const ptRows = ph.points.map((p) =>
     `<tr><td style="white-space:nowrap">${escHtml(fmtTs(p.dts || p.ts))}</td>` +
     `<td>${p.f.properties?.accuracy_m != null ? Math.round(p.f.properties.accuracy_m) + ' m' : '—'}</td>` +
-    `<td>${p.f.properties?.sampling_interval_ms != null ? (p.f.properties.sampling_interval_ms / 1000) + ' s' : '—'}</td>` +
+    `<td>${p.f.properties?.sampling_interval_ms != null ? num(p.f.properties.sampling_interval_ms / 1000) + ' s' : '—'}</td>` +
     `<td>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</td></tr>`).join('');
   host.innerHTML = `
-    <h2>🧭 Phase #${n + 1} — <span class="cat-${escHtml(ph.activity)}">${meta.icon} ${escHtml(meta.label)}</span></h2>
-    <p><button id="phaseResetBtn" class="mini">↺ Reset — show all phases</button></p>
-    <div class="card"><h3>What the phone says</h3><div class="kv">
-      ${kv('Period', phasePeriodText(ph))}
-      ${kv('Points', String(ph.count))}
-      ${q ? kv('Label', q) : ''}
-      ${nums ? kv('Phone numbers', nums) : ''}
+    <h2>${escHtml(t('phase_detail_title', { n: n + 1 }))} — <span class="cat-${escHtml(ph.activity)}">${meta.icon} ${escHtml(meta.label)}</span></h2>
+    <p><button id="phaseResetBtn" class="mini">${escHtml(t('phase_reset'))}</button></p>
+    <div class="card"><h3>${escHtml(t('phase_says'))}</h3><div class="kv">
+      ${kv(t('phase_period'), phasePeriodText(ph))}
+      ${kv(t('phase_points'), String(ph.count))}
+      ${q ? kv(t('phase_label'), q) : ''}
+      ${nums ? kv(t('phase_numbers'), nums) : ''}
     </div></div>
-    <div class="card"><h3>Points of this phase (${ph.count})</h3>
+    <div class="card"><h3>${escHtml(t('phase_points_of', { n: ph.count }))}</h3>
       <div class="ev-scroll"><table class="cmp">
-        <tr><th>datetime</th><th>accuracy</th><th>sampling interval</th><th>lat, lon</th></tr>${ptRows}
+        <tr>${['col_datetime', 'col_accuracy', 'col_interval', 'col_latlon'].map((k) => `<th>${escHtml(t(k))}</th>`).join('')}</tr>${ptRows}
       </table></div>
     </div>`;
   const rb = $('phaseResetBtn');
@@ -2000,8 +2004,8 @@ function analyzeBackup(j) {
   const events = j.events || [];
   const evByType = {};
   for (const e of events) {
-    const t = e.type || e.event || 'unknown';
-    evByType[t] = (evByType[t] || 0) + 1;
+    const type = e.type || e.event || 'unknown';
+    evByType[type] = (evByType[type] || 0) + 1;
   }
   const sensorNames = (j.sensors?.names || []).map(s => String(s).toLowerCase());
   const hasAccel = sensorNames.some(s => s.includes('accelerometer') || s.includes('acceleration'));
@@ -2015,7 +2019,10 @@ function analyzeBackup(j) {
   };
 }
 
-function fmtMs(x) { return x >= 1000 ? (x / 1000).toFixed(1) + ' s' : Math.round(x) + ' ms'; }
+function fmtMs(x) { return x >= 1000 ? num(x / 1000, 1) + ' s' : Math.round(x) + ' ms'; }
+
+/** A true / false value of a backup in words; anything else is shown as it is. */
+const yesNo = (v) => (v === true ? t('bool_true') : v === false ? t('bool_false') : v);
 
 /** Human-readable analysis: what the backup implies for the app's results. */
 /** Switches the main area between Map / Backup analysis / Compare views. */
@@ -2060,16 +2067,16 @@ function renderAnalysis(name) {
   const avgReuse = a.reused.count ? a.reused.sumAge / a.reused.count : 0;
   const reusePct = (a.fix.count + a.reused.count) ? Math.round(100 * a.reused.count / (a.fix.count + a.reused.count)) : 0;
   const implications = [];
-  if (avgFix > 5000) implications.push(`Slow fixes (avg ${fmtMs(avgFix)}): the map updates late after each refresh.`);
-  if (reusePct > 30) implications.push(`${reusePct}% of positions are reused last-known (avg age ${Math.round(avgReuse)} s): markers can lag behind the real position.`);
-  if (avgAcc > 100) implications.push(`Low accuracy (avg ±${Math.round(avgAcc)} m): wide uncertainty circles, noisy trace.`);
-  if (!a.gpsOn && a.netOn) implications.push('GPS off: network-only fixes → accuracy of several km at cold start.');
-  if (!a.hasAccel) implications.push('No accelerometer: movement detection falls back to GPS speed only → coarser adaptive intervals.');
-  if (a.offline > 0) implications.push(`${a.offline} offline cycle(s): positions were queued locally and sent later (possible gaps).`);
-  if (a.daemon > 0) implications.push(`${a.daemon} daemon publish(es): recording worked with the app closed.`);
-  if (a.errors > 0) implications.push(`${a.errors} error line(s) in the log.`);
-  if (a.settings.recordingActive === false) implications.push('Recording was OFF at export time.');
-  const provStr = Object.entries(a.fix.byProvider).map(([p, c]) => `${p}: ${c}`).join(', ') || 'none';
+  if (avgFix > 5000) implications.push(t('an_slow', { avg: fmtMs(avgFix) }));
+  if (reusePct > 30) implications.push(t('an_reused', { pct: reusePct, age: Math.round(avgReuse) }));
+  if (avgAcc > 100) implications.push(t('an_low_acc', { m: Math.round(avgAcc) }));
+  if (!a.gpsOn && a.netOn) implications.push(t('an_gps_off'));
+  if (!a.hasAccel) implications.push(t('an_no_accel'));
+  if (a.offline > 0) implications.push(t('an_offline', { n: a.offline }));
+  if (a.daemon > 0) implications.push(t('an_daemon', { n: a.daemon }));
+  if (a.errors > 0) implications.push(t('an_errors', { n: a.errors }));
+  if (a.settings.recordingActive === false) implications.push(t('an_recording_off'));
+  const provStr = Object.entries(a.fix.byProvider).map(([p, c]) => `${p}: ${c}`).join(', ') || t('an_none');
   // Chronological event log (date + type + detail) — lets you check that wake-ups and
   // the adaptive motion rate were applied as expected.
   const EV_ICON = { alarm_wake: '⏰', significant_motion: '🌀', movement_state: '🔁', recording: '⏺', refresh: '🔄' };
@@ -2078,28 +2085,28 @@ function renderAnalysis(name) {
   // a point right AFTER the event = the cycle ran; a point just BEFORE and none after
   // = debounced (app logs "significant_motion debounced" when < motion_cycle_min_interval_ms).
   const EV_TRIGGERS = {
-    alarm_wake: 'GPS refresh — full cycle',
-    manual_refresh: 'GPS refresh — full cycle (on demand)',
-    significant_motion: 'GPS refresh — motion cycle (unless debounced)',
-    movement_state: 'no GPS — motion label / interval update only',
-    recording_on: 'recording only — no GPS',
-    recording_off: 'recording only — no GPS',
-    recording_gap: 'info only — no trigger',
-    pairing_completed: 'info only — no trigger',
-    heartbeat: 'no GPS fix — re-publish of the kept position only',
+    alarm_wake: t('trig_full'),
+    manual_refresh: t('trig_on_demand'),
+    significant_motion: t('trig_motion'),
+    movement_state: t('trig_label_only'),
+    recording_on: t('trig_recording_only'),
+    recording_off: t('trig_recording_only'),
+    recording_gap: t('trig_info_only'),
+    pairing_completed: t('trig_info_only'),
+    heartbeat: t('trig_heartbeat'),
   };
-  const trigFor = (t, et, pts) => {
-    if (t === 'significant_motion' && et > 0) {
+  const trigFor = (type, et, pts) => {
+    if (type === 'significant_motion' && et > 0) {
       const after = pts.filter((p) => p.t > et);
-      if (after.length) return 'motion cycle ran — GPS point recorded after the event';
+      if (after.length) return t('trig_motion_after');
       const before = pts.filter((p) => p.t <= et).pop();
-      if (before) return `debounced — a cycle ran ${Math.round((et - before.t) / 1000)} s before, no GPS point after`;
-      return 'no GPS point recorded (debounced or fix failed)';
+      if (before) return t('trig_debounced_before', { s: Math.round((et - before.t) / 1000) });
+      return t('trig_debounced');
     }
-    if ((t === 'alarm_wake' || t === 'manual_refresh') && et > 0) {
-      return pts.some((p) => p.t > et) ? 'GPS refresh — point recorded after the event' : 'no GPS point recorded after the event';
+    if ((type === 'alarm_wake' || type === 'manual_refresh') && et > 0) {
+      return t(pts.some((p) => p.t > et) ? 'trig_refresh_after' : 'trig_refresh_none');
     }
-    return EV_TRIGGERS[t] || Object.entries(EV_TRIGGERS).find(([k]) => t.includes(k))?.[1] || '—';
+    return EV_TRIGGERS[type] || Object.entries(EV_TRIGGERS).find(([k]) => type.includes(k))?.[1] || '—';
   };
   // Raw trace points of the backup, to associate events with the points they relate to
   const rawPts = (j.traceRaw || [])
@@ -2107,53 +2114,53 @@ function renderAnalysis(name) {
     .filter((p) => p.t > 0)
     .sort((a, b) => a.t - b.t);
   const assocPts = (t) => rawPts.filter((p) => p.t >= t - 60000 && p.t <= t + 300000); // -1 min … +5 min
-  const fmtPt = (p) => `${new Date(p.t).toLocaleTimeString(undefined, { hour12: false })}` +
+  const fmtPt = (p) => `${new Date(p.t).toLocaleTimeString(dateLocale(), { hour12: false })}` +
     (p.acc != null ? ` ±${Math.round(p.acc)}m` : '') + (p.mv ? ` ${escHtml(p.mv)}` : '');
   const evRows = (j.events || [])
     .slice()
     .sort((x, y) => String(x.ts || x.timestamp || '').localeCompare(String(y.ts || y.timestamp || '')))
     .map((e) => {
-      const t = e.type || e.event || 'unknown';
-      const icon = Object.entries(EV_ICON).find(([k]) => t.includes(k))?.[1] || '•';
+      const type = e.type || e.event || 'unknown';
+      const icon = Object.entries(EV_ICON).find(([k]) => type.includes(k))?.[1] || '•';
       const et = Date.parse(e.ts || e.timestamp || '') || 0;
       const pts = et > 0 ? assocPts(et) : [];
       const ptsTxt = pts.length
-        ? `${pts.length} pt(s): ` + pts.slice(0, 3).map(fmtPt).join(' · ') + (pts.length > 3 ? ' …' : '')
-        : (rawPts.length ? '—' : 'no trace in backup');
+        ? t('an_pts', { n: pts.length }) + pts.slice(0, 3).map(fmtPt).join(' · ') + (pts.length > 3 ? ' …' : '')
+        : (rawPts.length ? '—' : t('an_no_trace'));
       return `<tr><td style="white-space:nowrap">${escHtml(fmtTs(e.ts || e.timestamp || ''))}</td>` +
-        `<td>${icon} <b>${escHtml(t)}</b></td><td>${escHtml(trigFor(t, et, pts))}</td><td>${escHtml(e.detail || '')}</td>` +
+        `<td>${icon} <b>${escHtml(type)}</b></td><td>${escHtml(trigFor(type, et, pts))}</td><td>${escHtml(e.detail || '')}</td>` +
         `<td>${escHtml(ptsTxt)}</td></tr>`;
     })
     .join('');
   rv.innerHTML = `
-    <h2>📋 Backup analysis — ${escHtml(name)}</h2>
-    <div class="card"><h3>Device &amp; app</h3><div class="kv">
-      ${kv('App', `${a.app?.name || 'HopMap'} ${a.app?.version || '?'} (build ${a.app?.versionCode ?? '?'})`)}
-      ${kv('Exported at', a.exportedAt)}
-      ${kv('Phone', `${a.device.manufacturer || '?'} ${a.device.model || '?'} — Android ${a.device.android || '?'} (API ${a.device.sdkInt ?? '?'})`)}
-      ${kv('Performance', `${a.device.totalRamMb ?? '?'} MB RAM · ${a.device.cores ?? '?'} cores · ${a.sensorCount} sensors · accelerometer ${a.hasAccel ? 'yes' : 'NO'}`)}
-      ${kv('Location providers', `GPS ${a.gpsOn ? 'on' : 'OFF'} · network ${a.netOn ? 'on' : 'OFF'}`)}
+    <h2>${escHtml(t('an_title', { name }))}</h2>
+    <div class="card"><h3>${escHtml(t('an_device'))}</h3><div class="kv">
+      ${kv(t('an_app'), t('an_app_value', { name: a.app?.name || 'HopMap', version: a.app?.version || '?', code: a.app?.versionCode ?? '?' }))}
+      ${kv(t('an_exported'), a.exportedAt)}
+      ${kv(t('an_phone'), `${a.device.manufacturer || '?'} ${a.device.model || '?'} — Android ${a.device.android || '?'} (API ${a.device.sdkInt ?? '?'})`)}
+      ${kv(t('an_performance'), t('an_performance_value', { ram: a.device.totalRamMb ?? '?', cores: a.device.cores ?? '?', sensors: a.sensorCount, accel: t(a.hasAccel ? 'yes' : 'no_upper') }))}
+      ${kv(t('an_providers'), t('an_providers_value', { gps: t(a.gpsOn ? 'on' : 'off_upper'), net: t(a.netOn ? 'on' : 'off_upper') }))}
     </div></div>
-    <div class="card"><h3>Measured positions (from the diagnostic log)</h3><div class="kv">
-      ${kv('Fresh fixes', `${a.fix.count} — avg latency ${fmtMs(avgFix)} (max ${fmtMs(a.fix.maxMs)}), avg accuracy ±${Math.round(avgAcc)} m`)}
-      ${kv('Fix providers', provStr)}
-      ${kv('Reused last-known', `${a.reused.count} (avg age ${Math.round(avgReuse)} s, max ${a.reused.maxAge} s)`)}
-      ${kv('Offline cycles / daemon / errors', `${a.offline} / ${a.daemon} / ${a.errors}`)}
-      ${kv('Events', `${a.eventCount} (${Object.entries(a.evByType).map(([t, c]) => `${t}×${c}`).join(', ') || 'none'})`)}
+    <div class="card"><h3>${escHtml(t('an_measured'))}</h3><div class="kv">
+      ${kv(t('an_fresh'), t('an_fresh_value', { n: a.fix.count, avg: fmtMs(avgFix), max: fmtMs(a.fix.maxMs), acc: Math.round(avgAcc) }))}
+      ${kv(t('an_fix_providers'), provStr)}
+      ${kv(t('an_reused_label'), t('an_reused_value', { n: a.reused.count, age: Math.round(avgReuse), max: a.reused.maxAge }))}
+      ${kv(t('an_offline_label'), `${a.offline} / ${a.daemon} / ${a.errors}`)}
+      ${kv(t('an_events'), `${a.eventCount} (${Object.entries(a.evByType).map(([type, c]) => `${type}×${c}`).join(', ') || t('an_none')})`)}
     </div></div>
-    <div class="card"><h3>Events — date &amp; type (${a.eventCount})</h3>
+    <div class="card"><h3>${escHtml(t('an_events_title', { n: a.eventCount }))}</h3>
       <div class="ev-scroll"><table class="cmp">
-        <tr><th>Date</th><th>Type</th><th>Triggers</th><th>Detail</th><th>Associated point(s)</th></tr>
-        ${evRows || '<tr><td colspan="5">No events in this backup — enable the "events" category in the app export.</td></tr>'}
+        <tr>${['col_date', 'col_type', 'col_triggers', 'col_detail', 'col_points'].map((k) => `<th>${escHtml(t(k))}</th>`).join('')}</tr>
+        ${evRows || `<tr><td colspan="5">${escHtml(t('an_no_events'))}</td></tr>`}
       </table></div>
     </div>
-    <div class="card"><h3>App settings at export</h3><div class="kv">
-      ${kv('Retention', `${a.settings.retentionDays} days`)}
-      ${kv('Refresh intervals', `vehicle ${a.settings.intervalVehicle} · walking ${a.settings.intervalWalking} · stopped ${a.settings.intervalStopped}`)}
-      ${kv('Recording active', a.settings.recordingActive)}
+    <div class="card"><h3>${escHtml(t('an_settings'))}</h3><div class="kv">
+      ${kv(t('an_retention'), t('an_days', { n: a.settings.retentionDays }))}
+      ${kv(t('an_intervals'), t('an_intervals_value', { v: a.settings.intervalVehicle, w: a.settings.intervalWalking, s: a.settings.intervalStopped }))}
+      ${kv(t('an_recording_active'), yesNo(a.settings.recordingActive))}
     </div></div>
-    <div class="card implications"><h3>→ What this means for HopMap results</h3><ul>
-      ${implications.length ? implications.map(s => `<li>${escHtml(s)}</li>`).join('') : '<li>Nothing abnormal detected.</li>'}
+    <div class="card implications"><h3>${escHtml(t('an_means'))}</h3><ul>
+      ${implications.length ? implications.map(s => `<li>${escHtml(s)}</li>`).join('') : `<li>${escHtml(t('an_nothing'))}</li>`}
     </ul></div>`;
   showView('analysis');
 }
@@ -2192,8 +2199,9 @@ function displayBackup(name, role) {
   if (filtered.length || raw.length) camera.request("open"), drawTraceSets({ filtered, raw });
   else clearTrace(); // no trace in this export: map simply stays empty, no crash
   const badge = $('roleBadge');
-  if (badge) badge.textContent = `displaying: ${role || roleOf(name)} — ${name}`;
-  setStatus(`Displaying ${role || roleOf(name)}: ${name}${filtered.length || raw.length ? ` (trace ${filtered.length}/${raw.length} pts)` : ' (no trace in this export)'}`, 'ok');
+  const roleText = t('role_' + (role || roleOf(name)));
+  if (badge) badge.textContent = t('role_badge', { role: roleText, name });
+  setStatus(t('displaying', { role: roleText, name }) + (filtered.length || raw.length ? t('displaying_trace', { filtered: filtered.length, raw: raw.length }) : t('displaying_no_trace')), 'ok');
 }
 
 /** Side-by-side HTML comparison of a backup vs the reference phone (dev phone). */
@@ -2211,28 +2219,28 @@ function renderCompare() {
     return `<tr><td>${escHtml(label)}</td><td class="${diff ? 'diff' : ''}">${escHtml(String(rv))}</td><td class="${diff ? 'diff' : ''}">${escHtml(String(cv))}</td></tr>`;
   };
   host.innerHTML = `
-    <h2>⚖️ Compare: ${escHtml(refName)} (reference) vs ${escHtml(cmpName)}</h2>
-    <p class="hint">Cells highlighted in yellow differ between the two phones — these are the likely causes of different HopMap behavior.</p>
+    <h2>${escHtml(t('cmp_title', { ref: refName, cmp: cmpName }))}</h2>
+    <p class="hint">${escHtml(t('cmp_hint'))}</p>
     <table class="cmp">
-      <tr><th>Metric</th><th>Reference (${escHtml(refName)})</th><th>Compared (${escHtml(cmpName)})</th></tr>
-      ${row('App version', r.app?.version, c.app?.version)}
-      ${row('Device', `${r.device.manufacturer} ${r.device.model}`, `${c.device.manufacturer} ${c.device.model}`)}
-      ${row('Android / API', `${r.device.android}/${r.device.sdkInt}`, `${c.device.android}/${c.device.sdkInt}`)}
-      ${row('RAM (MB)', r.device.totalRamMb, c.device.totalRamMb)}
-      ${row('CPU cores', r.device.cores, c.device.cores)}
-      ${row('Sensors', r.sensorCount, c.sensorCount)}
-      ${row('Accelerometer', r.hasAccel, c.hasAccel)}
-      ${row('GPS provider on', r.gpsOn, c.gpsOn)}
-      ${row('Fresh fixes', r.fix.count, c.fix.count)}
-      ${row('Avg fix latency', fmtMs(avgFix(r)), fmtMs(avgFix(c)))}
-      ${row('Avg accuracy (m)', avgAcc(r), avgAcc(c))}
-      ${row('Reused last-known', r.reused.count, c.reused.count)}
-      ${row('Offline cycles', r.offline, c.offline)}
-      ${row('Daemon publishes', r.daemon, c.daemon)}
-      ${row('Log errors', r.errors, c.errors)}
-      ${row('Events', r.eventCount, c.eventCount)}
-      ${row('Retention (days)', r.settings.retentionDays, c.settings.retentionDays)}
-      ${row('Intervals vehicle/walk/stop', `${r.settings.intervalVehicle}/${r.settings.intervalWalking}/${r.settings.intervalStopped}`, `${c.settings.intervalVehicle}/${c.settings.intervalWalking}/${c.settings.intervalStopped}`)}
+      <tr><th>${escHtml(t('cmp_metric'))}</th><th>${escHtml(t('cmp_reference', { name: refName }))}</th><th>${escHtml(t('cmp_compared', { name: cmpName }))}</th></tr>
+      ${row(t('cmp_app_version'), r.app?.version, c.app?.version)}
+      ${row(t('cmp_device'), `${r.device.manufacturer} ${r.device.model}`, `${c.device.manufacturer} ${c.device.model}`)}
+      ${row(t('cmp_android'), `${r.device.android}/${r.device.sdkInt}`, `${c.device.android}/${c.device.sdkInt}`)}
+      ${row(t('cmp_ram'), r.device.totalRamMb, c.device.totalRamMb)}
+      ${row(t('cmp_cores'), r.device.cores, c.device.cores)}
+      ${row(t('cmp_sensors'), r.sensorCount, c.sensorCount)}
+      ${row(t('cmp_accel'), yesNo(r.hasAccel), yesNo(c.hasAccel))}
+      ${row(t('cmp_gps'), yesNo(r.gpsOn), yesNo(c.gpsOn))}
+      ${row(t('an_fresh'), r.fix.count, c.fix.count)}
+      ${row(t('cmp_latency'), fmtMs(avgFix(r)), fmtMs(avgFix(c)))}
+      ${row(t('cmp_accuracy'), avgAcc(r), avgAcc(c))}
+      ${row(t('an_reused_label'), r.reused.count, c.reused.count)}
+      ${row(t('cmp_offline'), r.offline, c.offline)}
+      ${row(t('cmp_daemon'), r.daemon, c.daemon)}
+      ${row(t('cmp_errors'), r.errors, c.errors)}
+      ${row(t('an_events'), r.eventCount, c.eventCount)}
+      ${row(t('cmp_retention'), r.settings.retentionDays, c.settings.retentionDays)}
+      ${row(t('cmp_intervals'), `${r.settings.intervalVehicle}/${r.settings.intervalWalking}/${r.settings.intervalStopped}`, `${c.settings.intervalVehicle}/${c.settings.intervalWalking}/${c.settings.intervalStopped}`)}
     </table>`;
 }
 
@@ -2255,7 +2263,7 @@ $('advCompareBtn').onclick = () => {
   showView('compare');
   if (Object.keys(backups).length < 2) {
     const ct = $('compareTable');
-    if (ct) ct.innerHTML = '<p class="hint">Choose the 2 backup JSON files above (reference = dev phone, compared = other phone).</p>';
+    if (ct) ct.innerHTML = `<p class="hint">${escHtml(t('cmp_pick'))}</p>`;
   }
 };
 
@@ -2295,12 +2303,12 @@ async function doDavConnect(creds, { persist = true } = {}) {
     const modalSt = $('pairModalStatus');
     if (modalSt) modalSt.textContent = msg;
   };
-  say('Connecting…');
+  say(t('connecting'));
   try {
     const server = (creds.server || 'https://murena.io').trim();
     const login = (creds.login || '').trim();
     const password = creds.password || '';
-    if (!login || !password) throw new Error('e-mail and app password required');
+    if (!login || !password) throw new Error(t('creds_required'));
     const r = await apiFetch('/api/webdav/login', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -2311,22 +2319,22 @@ async function doDavConnect(creds, { persist = true } = {}) {
     davConnected = true;
     lastDavCreds = { server, login, password };
     $('davDisconnectBtn').hidden = false;
-    say('Connected ✔ — ' + login);
+    say(t('connected', { login }));
     if (persist && window.electronWebdav) await window.electronWebdav.set(JSON.stringify(lastDavCreds)).catch(() => {});
     updateForgetBtn();
     await refreshScan();
     if (paired) showFolders(); // before pairing completes, folders stay hidden
     return true;
   } catch (e) {
-    say('Connection failed: ' + e.message);
+    say(t('connect_failed', { error: e.message }));
     return false;
   }
 }
 
 function friendlyDavError(status, err) {
-  if (status === 403) return 'The local viewer refused the request: open the viewer with the link printed by \'npm start\' (it holds the key of this launch), or use the desktop app.';
-  if (status === 401) return 'Murena refused the e-mail / app password (wrong, or the app password was revoked). Create a new app password in Murena → Settings → Security.';
-  if (status === 502) return 'Murena could not be reached (' + (err || 'network error') + '). Check your connection and retry.';
+  if (status === 403) return t('dav_403');
+  if (status === 401) return t('dav_401');
+  if (status === 502) return t('dav_502', { error: err || t('network_error_word') });
   return err || 'HTTP ' + status;
 }
 
@@ -2346,7 +2354,7 @@ function updatePairHint() {
   updateDeviceButtons();
   renderDeviceList();
   const b = $('pairBtn');
-  if (b) b.textContent = paired && hasLivePair() ? '🔗 Pair another phone' : '🔗 Pair this desktop with my phone';
+  if (b) b.textContent = t(paired && hasLivePair() ? 'pair_button_another' : 'pair_button');
 }
 
 function updateForgetBtn() {
@@ -2395,22 +2403,21 @@ async function closePairModal(cancelled) {
     lastDavCreds = null;
     if (window.electronWebdav) window.electronWebdav.clear().catch(() => {});
     $('davDisconnectBtn').hidden = true;
-    $('davStatus').textContent = 'Disconnected.';
+    $('davStatus').textContent = t('disconnected');
     updateForgetBtn();
   }
 }
 
 function renderConnectStep(prefill = {}) {
   $('pairModalBody').innerHTML = `
-    <p class="pair-step-title">Step 1 of 4 — Connect to your Murena account</p>
-    <p class="hint">Murena e-mail + <b>app password</b> (Murena → Settings → Security). Used only to
-    reach your own workspace over TLS${window.electronWebdav ? '; kept in this computer’s keychain' : '; kept in memory only'}.</p>
-    <input type="text" id="davEmail" placeholder="Murena e-mail" autocomplete="username" aria-label="Murena e-mail">
-    <input type="password" id="davPassword" placeholder="App password" autocomplete="off" aria-label="Murena app password">
-    <details><summary class="hint">Advanced: another Nextcloud server</summary>
-      <input type="text" id="davServer" placeholder="https://murena.io" autocomplete="off" aria-label="Server URL">
+    <p class="pair-step-title">${escHtml(t('pair_step1'))}</p>
+    <p class="hint">${t(window.electronWebdav ? 'pair_step1_hint_keychain' : 'pair_step1_hint_memory')}</p>
+    <input type="text" id="davEmail" placeholder="${escHtml(t('ph_email'))}" autocomplete="username" aria-label="${escHtml(t('ph_email'))}">
+    <input type="password" id="davPassword" placeholder="${escHtml(t('ph_password'))}" autocomplete="off" aria-label="${escHtml(t('aria_password'))}">
+    <details><summary class="hint">${escHtml(t('pair_other_server'))}</summary>
+      <input type="text" id="davServer" placeholder="https://murena.io" autocomplete="off" aria-label="${escHtml(t('aria_server'))}">
     </details>
-    <p><button id="pairConnectBtn" class="primary">Connect</button></p>
+    <p><button id="pairConnectBtn" class="primary">${escHtml(t('pair_connect'))}</button></p>
     <span id="pairModalStatus" class="status" role="status"></span>`;
   $('davEmail').value = prefill.login || '';
   $('davServer').value = prefill.server && prefill.server !== 'https://murena.io' ? prefill.server : '';
@@ -2444,8 +2451,8 @@ function setModalBusy(busy) {
 function renderCheckStep() {
   setModalBusy(true);
   $('pairModalBody').innerHTML =
-    `<p class="pair-step-title">Step 2 of 4 — Checking the connection…</p>
-     <p><span class="spinner"></span><span class="pair-wait-text">Contacting Murena and reading your workspace…</span></p>
+    `<p class="pair-step-title">${escHtml(t('pair_step2'))}</p>
+     <p><span class="spinner"></span><span class="pair-wait-text">${escHtml(t('pair_step2_wait'))}</span></p>
      <span id="pairModalStatus" class="status" role="status"></span>`;
 }
 
@@ -2475,13 +2482,11 @@ function stopPairing() {
 function renderQrStep(pr) {
   setModalBusy(false);
   $('pairModalBody').innerHTML = `
-    <p class="pair-step-title">Step 3 of 4 — Scan this QR code with your phone</p>
-    <p class="hint">On your phone: <b>HopMap → Settings → “Pair a desktop app…” → Scan</b>.
-    Use the scanner inside HopMap (not the camera app). The phone must be signed in to the same
-    Murena account.</p>
-    <div id="pairQr" class="pair-qr" role="img" aria-label="Pairing QR code"></div>
+    <p class="pair-step-title">${escHtml(t('pair_step3'))}</p>
+    <p class="hint">${t('pair_step3_hint')}</p>
+    <div id="pairQr" class="pair-qr" role="img" aria-label="${escHtml(t('pair_qr_aria'))}"></div>
     <p class="hint center" id="pairExpiry"></p>
-    <p><span class="spinner"></span><span class="pair-wait-text">Waiting for your phone…</span></p>
+    <p><span class="spinner"></span><span class="pair-wait-text">${escHtml(t('pair_waiting'))}</span></p>
     <span id="pairModalStatus" class="status" role="status"></span>`;
   if (typeof qrcode === 'function') {
     const qr = qrcode(0, 'M');
@@ -2501,17 +2506,14 @@ function updateQrCountdown(pr) {
 
 function renderSasStep(pr) {
   $('pairModalBody').innerHTML = `
-    <p class="pair-step-title">Step 4 of 4 — Compare the codes</p>
-    <p>Check that your phone shows the same code:</p>
+    <p class="pair-step-title">${escHtml(t('pair_step4'))}</p>
+    <p>${escHtml(t('pair_same_code'))}</p>
     <p class="pair-code" id="pairSas">${escHtml(pr.sas)}</p>
-    <p class="hint">Same code → tap <b>Matches</b> on the phone.<br>
-    Different code → tap <b>Doesn’t match</b> on the phone, then <b>Codes differ</b> here: another
-    phone may have scanned your QR code. Nothing is shared until you confirm on the phone.</p>
-    <p class="center"><button id="pairSasMismatch" class="mini">✖ Codes differ</button></p>
-    <p><span class="spinner"></span><span class="pair-wait-text">Waiting for your phone to publish the trace for this desktop…</span></p>
+    <p class="hint">${t('pair_sas_hint')}</p>
+    <p class="center"><button id="pairSasMismatch" class="mini">${escHtml(t('pair_codes_differ_btn'))}</button></p>
+    <p><span class="spinner"></span><span class="pair-wait-text">${escHtml(t('pair_wait_publish'))}</span></p>
     <span id="pairModalStatus" class="status" role="status"></span>`;
-  $('pairSasMismatch').onclick = () => renderFailedStep(
-    'Pairing stopped: the codes did not match. Nothing was shared with this desktop. Start again and make sure your own phone scans the QR code.');
+  $('pairSasMismatch').onclick = () => renderFailedStep(t('pair_codes_differ'));
 }
 
 function renderDoneStep() {
@@ -2520,13 +2522,10 @@ function renderDoneStep() {
   $('pairModalClose').hidden = false;
   $('pairModalClose').disabled = false;
   showFolders();
-  const keep = window.electronSecret
-    ? 'The key is kept in this computer’s keychain, so the trace opens again after a restart.'
-    : 'Web version: the key is kept in memory only. Reloading the page means pairing again (the desktop app keeps it in the OS keychain).';
+  const keep = t(window.electronSecret ? 'pair_keep_keychain' : 'pair_keep_memory');
   $('pairModalBody').innerHTML =
-    `<p class="pair-step-title">✔ Paired</p>
-     <p class="pair-wait-text">Your phone sealed its trace for this desktop. The phone refreshes this copy
-     regularly (HopMap → Settings → viewer re-seal interval). ${keep}</p>`;
+    `<p class="pair-step-title">${escHtml(t('pair_done_title'))}</p>
+     <p class="pair-wait-text">${escHtml(t('pair_done_text', { keep }))}</p>`;
   $('pairModalClose').focus();
 }
 
@@ -2538,9 +2537,9 @@ function renderFailedStep(msg) {
   $('pairModalClose').hidden = false;
   $('pairModalClose').disabled = false;
   $('pairModalBody').innerHTML =
-    `<p class="pair-step-title">✖ Pairing failed</p>
+    `<p class="pair-step-title">${escHtml(t('pair_failed_title'))}</p>
      <p class="pair-wait-text">${escHtml(msg)}</p>
-     <p><button id="pairRetryBtn">Try again</button></p>`;
+     <p><button id="pairRetryBtn">${escHtml(t('pair_retry'))}</button></p>`;
   $('pairRetryBtn').onclick = () => {
     $('pairModalCancel').hidden = false;
     $('pairModalClose').hidden = true;
@@ -2703,8 +2702,8 @@ $('davDisconnectBtn').onclick = async () => {
   lastDavCreds = null;
   if (window.electronWebdav) await window.electronWebdav.clear().catch(() => {});
   $('davDisconnectBtn').hidden = true;
-  setDevTitle('🐸 murena live');
-  $('davStatus').textContent = 'Disconnected.';
+  setDevTitle(t('mode_badge_live'));
+  $('davStatus').textContent = t('disconnected');
   updateForgetBtn();
   hideFolders();
   await refreshScan();
@@ -2813,7 +2812,7 @@ async function forgetPhoneNow(dir, doneMessage, { refresh = true } = {}) {
   setStatus(doneMessage, 'ok');
 }
 
-$('forgetDeviceBtn').onclick = () => { if (activeStore) return forgetPhone(activeStore, 'Key of this phone removed from this computer.'); };
+$('forgetDeviceBtn').onclick = () => { if (activeStore) return forgetPhone(activeStore, t('forgot_key')); };
 
 /* Forget saved account: removes the pairing key and the Murena login from the OS keychain, logs
  * out and clears the map. */
@@ -2840,7 +2839,7 @@ $('forgetSecretBtn').onclick = async () => {
   $('davDisconnectBtn').hidden = true;
   updateForgetBtn();
   await refreshScan();
-  setStatus('Saved account forgotten: the pairing key and the Murena login were removed from this computer.', 'ok');
+  setStatus(t('forgot_account'), 'ok');
 };
 
 /* ---------- V-F7: watch request, status.sealed polling, fresh position ----------
@@ -2895,7 +2894,7 @@ function applyCurrentDim(ev) {
   const pop = m.getPopup && m.getPopup();
   if (pop) {
     if (m._origPopup === undefined) m._origPopup = pop.getContent();
-    const base = notCurrent && typeof m._origPopup === 'string' ? m._origPopup.replace('Current position', escHtml(t('status_not_current'))) : m._origPopup;
+    const base = notCurrent && typeof m._origPopup === 'string' ? m._origPopup.replace(escHtml(t('current_position')), escHtml(t('status_not_current'))) : m._origPopup;
     pop.setContent(typeof base === 'string' && sentence ? `${base}<p class="popup-status ${escHtml(ev.tone)}">${escHtml(sentence)}</p>` : base);
   }
 }
@@ -3139,7 +3138,7 @@ function syncParking() {
   for (const g of groupFlags(flags, viewPrefs.parkingMergeM)) {
     const n = g.items.length;
     const icon = L.divIcon({ className: 'parking-icon', html: '<span aria-hidden="true">P' + (n > 1 ? '<sup>' + n + '</sup>' : '') + '</span>', iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] });
-    const m = L.marker([g.lat, g.lon], { icon, keyboard: false, alt: 'Parking' }).addTo(parkingMarker);
+    const m = L.marker([g.lat, g.lon], { icon, keyboard: false, alt: t('map_parking_alt') }).addTo(parkingMarker);
     const only = n === 1 && g.items[0].exact ? rec : null;   // the exact record keeps its distance to the phone position
     m.bindPopup(() => escHtml(only ? parkingPopup(only, daysState.phonePos, (ms) => fmtClock(ms)) : groupPopupText(g, (ms) => fmtClock(ms))));
   }

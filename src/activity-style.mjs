@@ -12,14 +12,18 @@
  * today, a dark mode later). Pure module: no DOM except applyPalette().
  */
 
+import { t } from './i18n/index.mjs';
+
 export const FAMILIES = [
-  { slot: 0, id: 'walk',   title: 'Walk',             base: '#009E73', light: '#008662', dark: '#08A177' },
-  { slot: 1, id: 'run',    title: 'Run',              base: '#D55E00', light: '#833A00', dark: '#DD7C2F' },
-  { slot: 2, id: 'bike',   title: 'Bike',             base: '#0072B2', light: '#004C76', dark: '#7FB8D8' },
-  { slot: 3, id: 'car',    title: 'Car',              base: '#E69F00', light: '#A97500', dark: '#ECB73F' },
-  { slot: 4, id: 'public', title: 'Public transport', base: '#CC79A7', light: '#915677', dark: '#CF80AB' },
-  { slot: 5, id: 'other',  title: 'Other',            base: null,      light: '#4E4E4E', dark: '#BFBFBF' },
+  { slot: 0, id: 'walk',   base: '#009E73', light: '#008662', dark: '#08A177' },
+  { slot: 1, id: 'run',    base: '#D55E00', light: '#833A00', dark: '#DD7C2F' },
+  { slot: 2, id: 'bike',   base: '#0072B2', light: '#004C76', dark: '#7FB8D8' },
+  { slot: 3, id: 'car',    base: '#E69F00', light: '#A97500', dark: '#ECB73F' },
+  { slot: 4, id: 'public', base: '#CC79A7', light: '#915677', dark: '#CF80AB' },
+  { slot: 5, id: 'other',  base: null,      light: '#4E4E4E', dark: '#BFBFBF' },
 ];
+/* The title is read when shown: it follows the language. */
+for (const f of FAMILIES) Object.defineProperty(f, 'title', { enumerable: true, get: () => t('family_' + f.id) });
 
 /** The nine activities of the picker, in the phone's order (DAYS.md item 33). */
 export const PICKER_MODES = ['walk', 'run', 'bike', 'car', 'train', 'bus', 'tram', 'other_vehicle', 'other'];
