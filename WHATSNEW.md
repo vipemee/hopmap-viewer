@@ -4,6 +4,10 @@ Per-release novelties, by category. Newest first.
 
 ## Unreleased
 
+### Improvements
+
+- The README now has a short Install section (which file to download, pre-releases, unsigned Windows installer, AppImage), no longer claims a macOS build, and gives the current place of pairing on the phone (menu, Associated device). Future releases with an empty description get a short install note
+
 ### New features
 
 - The viewer now speaks French when the computer (desktop app) or the browser (web version) is set to French, and English otherwise. There is no setting. Dates, times and numbers follow the language; exported files (GeoJSON, GPX) are unchanged

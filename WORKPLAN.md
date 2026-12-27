@@ -7,6 +7,13 @@ and the shared TODO file (`C:\share-murena\Notes\perso\informatique\FindMe TODO.
 
 Legend: `[ ]` open · `[~]` partly done · `[x]` done · **(user)** needs the owner, not the agent.
 
+## Install guide for end users (owner request 2026-12-27, branch docs/install-guide)
+The Android app now links here and to /releases (hopmap PR #6).
+- [x] INST-1 README: short install section near the top (which file, pre-releases, unsigned Windows exe, AppImage).
+- [x] INST-2 README: correct the macOS claim (no macOS build is published) and the phone pairing path (menu > Associated device).
+- [x] INST-3 release.yml: give future releases with an empty description a short install note.
+- [ ] INST-4 (not started, owner to decide) The viewer's own texts (src/i18n/en.mjs and fr.mjs) still say "HopMap → Settings → Pair a desktop app"; the app now has it under menu > Associated device.
+
 ## French version (owner decision 2026-12-26, branch feat/viewer-french)
 - [x] FR-1 French catalogue src/i18n/fr.mjs with every key; French when the computer / browser language is French, English otherwise; no setting.
 - [x] FR-2 Remaining user-visible text (HTML, renderer, modules, Electron import dialog and menu) moved into the catalogue; dates, times and numbers follow the language. Unchanged in English: file formats, contract values, exported file contents and names, server.js console and API error details, coordinates (decimal point).
