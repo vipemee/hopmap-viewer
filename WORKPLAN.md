@@ -12,7 +12,7 @@ The Android app now links here and to /releases (hopmap PR #6).
 - [x] INST-1 README: short install section near the top (which file, pre-releases, unsigned Windows exe, AppImage).
 - [x] INST-2 README: correct the macOS claim (no macOS build is published) and the phone pairing path (menu > Associated device).
 - [x] INST-3 release.yml: give future releases with an empty description a short install note.
-- [ ] INST-4 (not started, owner to decide) The viewer's own texts (src/i18n/en.mjs and fr.mjs) still say "HopMap → Settings → Pair a desktop app"; the app now has it under menu > Associated device.
+- [x] INST-4 (branch fix/phone-labels-beta8, owner decision 2026-12-27 "fix and release now") The viewer texts, en and fr, give the current phone path (menu > Associated device > "Pair a desktop app...") and the current phone labels; released as 0.1.0-beta8.
 
 ## French version (owner decision 2026-12-26, branch feat/viewer-french)
 - [x] FR-1 French catalogue src/i18n/fr.mjs with every key; French when the computer / browser language is French, English otherwise; no setting.

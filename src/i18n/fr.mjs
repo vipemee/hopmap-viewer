@@ -4,7 +4,7 @@
  * enregistrement, association, visionneuse de bureau, à pied, à vélo, en véhicule, demande de position.
  */
 export default {
-  'pair.err.expired': 'Le code QR a expiré avant que le téléphone réponde. Sur le téléphone, ouvrez HopMap → Réglages → « Associer une visionneuse de bureau… », vérifiez qu\'il est connecté au même compte Murena, puis réessayez.',
+  'pair.err.expired': 'Le code QR a expiré avant que le téléphone réponde. Sur le téléphone, ouvrez le menu de HopMap → Appareil associé → « Associer une visionneuse de bureau… », vérifiez qu\'il est connecté au même compte Murena, puis réessayez.',
   'pair.err.unreadable': 'Échec de l\'association : réponse du téléphone illisible. Réessayez.',
   'pair.err.sealTimeout': 'Le téléphone n\'a pas publié la trace pour cet ordinateur au bout de {minutes} minutes. Sur le téléphone, touchez « Correspond » quand les deux codes sont identiques, et vérifiez qu\'il est en ligne. Puis réessayez.',
   'pair.err.clockAhead': 'L\'horloge de cet ordinateur avance d\'environ {minutes} min sur celle du serveur : le téléphone refuse un code avec une heure fausse. Corrigez la date et l\'heure (activez l\'heure automatique) et réessayez.',
@@ -560,7 +560,7 @@ export default {
   'pair_step2': 'Étape 2 sur 4 — Vérification de la connexion…',
   'pair_step2_wait': 'Connexion à Murena et lecture de votre espace de travail…',
   'pair_step3': 'Étape 3 sur 4 — Scannez ce code QR avec votre téléphone',
-  'pair_step3_hint': 'Sur votre téléphone : <b>HopMap → Réglages → « Associer une visionneuse de bureau… » → Scanner</b>. Utilisez le scanner intégré à HopMap (pas l\'appareil photo). Le téléphone doit être connecté au même compte Murena.',
+  'pair_step3_hint': 'Sur votre téléphone : <b>menu de HopMap → Appareil associé → « Associer une visionneuse de bureau… »</b>. Utilisez le scanner intégré à HopMap (pas l\'appareil photo). Le téléphone doit être connecté au même compte Murena.',
   'pair_qr_aria': 'Code QR d\'association',
   'pair_waiting': 'En attente de votre téléphone…',
   'pair_step4': 'Étape 4 sur 4 — Comparez les codes',
@@ -570,7 +570,7 @@ export default {
   'pair_wait_publish': 'En attente de la publication de la trace par votre téléphone pour cet ordinateur…',
   'pair_codes_differ': 'Association interrompue : les codes ne correspondaient pas. Rien n\'a été partagé avec cet ordinateur. Recommencez et assurez-vous que c\'est bien votre téléphone qui scanne le code QR.',
   'pair_done_title': '✔ Associé',
-  'pair_done_text': 'Votre téléphone a scellé sa trace pour cet ordinateur. Il actualise régulièrement cette copie (HopMap → Réglages → intervalle de rescellement pour la visionneuse). {keep}',
+  'pair_done_text': 'Votre téléphone a scellé sa trace pour cet ordinateur. Il actualise régulièrement cette copie. {keep}',
   'pair_keep_keychain': 'La clé est conservée dans le trousseau de cet ordinateur : la trace s\'ouvre de nouveau après un redémarrage.',
   'pair_keep_memory': 'Version web : la clé n\'est conservée qu\'en mémoire. Recharger la page oblige à refaire l\'association (la visionneuse de bureau la conserve dans le trousseau du système).',
   'pair_failed_title': '✖ Échec de l\'association',
@@ -582,7 +582,7 @@ export default {
   'pair.err.lowOrder': 'Échec de l\'association : clé publique d\'ordre faible',
   'err_seal_incomplete': 'Le fichier scellé est vide ou incomplet ({n} octets) : le téléphone est peut-être encore en train de l\'envoyer.',
   'err_seal_format': 'Format de fichier scellé inconnu',
-  'err_other_pairing': 'Cette trace a été scellée pour une autre association. Associez de nouveau cet ordinateur : HopMap → Réglages → « Associer une visionneuse de bureau… ».',
+  'err_other_pairing': 'Cette trace a été scellée pour une autre association. Associez de nouveau cet ordinateur : menu de HopMap → Appareil associé → « Associer une visionneuse de bureau… ».',
   'err_old_format': 'Déchiffré, mais le contenu n\'est pas une trace (ancien format). Mettez à jour l\'application du téléphone et refaites l\'association.',
   'err_unknown_kind': 'Contenu scellé inconnu (kind={kind})',
   'err_no_trace': 'Contenu scellé inconnu (aucune trace)',
