@@ -90,7 +90,7 @@ The web version keeps everything in memory: reloading the page means pairing aga
 
 *The pairing steps: QR code, code comparison, done (demo session; the QR code shown is a throwaway test one).*
 
-The phone re-seals the desktop copy periodically (HopMap setting “viewer re-seal interval”), so the
+The phone re-seals the desktop copy periodically, so the
 viewer shows the trace **as of** that time, not live positions.
 
 ![First run: the pairing call to action on the map](docs/screenshots/first-run.png)

@@ -2,7 +2,11 @@
 
 Per-release novelties, by category. Newest first.
 
-## Unreleased
+## 0.1.0-beta8 (vs 0.1.0-beta7)
+
+### Fixes
+
+- The pairing instructions (English and French) pointed to the phone's Settings, where pairing no longer is. They now say: HopMap menu, Associated device, "Pair a desktop app...". The text shown after pairing no longer names a re-seal interval setting that the phone does not have, and the backup import hint names the phone's "Export diagnostic backup" button
 
 ### Improvements
 
