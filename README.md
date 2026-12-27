@@ -6,8 +6,33 @@ its trace, end-to-end encrypted, to the user's own Murena workspace; this viewer
 WebDAV and decrypts it **on your computer only**.
 
 Released as an **Electron desktop app** on this repository's
-[Releases](https://github.com/vipemee/hopmap-viewer/releases) page (Windows / Linux / macOS),
+[Releases](https://github.com/vipemee/hopmap-viewer/releases) page (Windows and Linux),
 so no Node.js install is needed on the user's machine. The same UI also runs as a local web page.
+
+## Install
+
+Open the [Releases page](https://github.com/vipemee/hopmap-viewer/releases) and take the newest
+version. Versions are currently marked **Pre-release**. Under **Assets**, download one file:
+
+| Your computer | File to download |
+|---|---|
+| Windows (64-bit, x64) | `HopMap-Viewer-<version>-win-x64.exe` |
+| Linux (64-bit, x86_64) | `HopMap-Viewer-<version>-linux-x86_64.AppImage` |
+
+You do not need the other files (`.blockmap`, `.yml`, "Source code"). There is no macOS build.
+
+- **Windows:** run the `.exe`. It is **not code-signed**, so Windows SmartScreen may warn that it
+  protected your PC. If you downloaded it from the page above and want to continue, choose
+  **More info**, then **Run anyway**.
+- **Linux:** make the file executable, then run it:
+
+  ```bash
+  chmod +x HopMap-Viewer-*-linux-x86_64.AppImage
+  ./HopMap-Viewer-*-linux-x86_64.AppImage
+  ```
+
+The viewer does not update itself: to update, download the newer file from the same page.
+Then [pair it with your phone](#usage) (you need a Murena account).
 
 - Server: pure Node.js, no dependencies, listens on `127.0.0.1` only (embedded in-process by the
   Electron shell, on a random free port). It proxies WebDAV calls to your Murena account and
@@ -48,7 +73,9 @@ The web version keeps everything in memory: reloading the page means pairing aga
 
 1. Click **🔗 Pair this desktop with my phone**.
 2. Sign in with your Murena e-mail and an **app password** (Murena → Settings → Security).
-3. A QR code appears. On the phone: **HopMap → Settings → “Pair a desktop app…” → Scan**.
+3. A QR code appears. On the phone, open the HopMap menu → **Associated device** → **Pair a desktop app…**
+   (in French: **Appareil associé** → **Associer une visionneuse de bureau…**), scan the code with this
+   scanner (not the camera app), then confirm with **Pair**. Pairing needs Android 13 or newer.
 4. Both screens show the same 6-digit code. If they match, tap **Matches** on the phone.
    The phone then seals its trace for this desktop (`HopMap/solo/<device>/keystore.sealed.viewer`)
    and the viewer opens it.
@@ -129,13 +156,14 @@ If your system Node is older, run a test with Electron's own Node, which needs n
 ## Release builds
 
 ```bash
-npm run dist           # installers in release/ (AppImage, NSIS, dmg)
+npm run dist           # installer for the current OS in release/
 npm run dist:publish   # same + upload as a draft GitHub Release (needs GH_TOKEN)
 ```
 
 Assets are named `HopMap-Viewer-<version>-<os>-<arch>.<ext>`. Pushing a tag such as `v0.1.0` runs
 `.github/workflows/release.yml`, which builds the Windows installer and a Linux AppImage and attaches
-them to a **draft** GitHub Release for review. **No auto-update**: the app makes no network call of its
+them to a **draft** GitHub Release for review (a draft with an empty description gets a short install
+note). CI makes no macOS build. **No auto-update**: the app makes no network call of its
 own, so new versions are downloaded by hand from the Releases page.
 
 ## Known limitations

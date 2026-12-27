@@ -35,3 +35,30 @@ jobs:
         run: npx electron-builder ${{ matrix.args }} --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # Short install note on the draft release, only when its description is empty.
+  notes:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Add the install note
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          body="$(gh release view "$TAG" --json body --jq .body)"
+          if [ -n "$body" ]; then exit 0; fi
+          cat > notes.md <<'NOTES'
+          ## Install
+
+          Download one file from **Assets** below:
+
+          - Windows (x64): the `.exe`. It is not code-signed, so SmartScreen may warn: **More info**, then **Run anyway**.
+          - Linux (x86_64): the `.AppImage`. Make it executable (`chmod +x HopMap-Viewer-*.AppImage`), then run it.
+
+          The `.blockmap` and `.yml` files are not needed. There is no macOS build.
+
+          [Full instructions and pairing](https://github.com/vipemee/hopmap-viewer#install)
+          NOTES
+          gh release edit "$TAG" --notes-file notes.md
