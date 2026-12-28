@@ -65,8 +65,8 @@ const cell = (grid, date) => grid.weeks.flat().find((c) => c.date === date);
   assert.deepStrictEqual(c10.dots.map((d) => d.slot), [0, 3, 4, 5]);
   // walk 80 min (bucket 3), car 10 min (1), public = train 20 + tram 30 = 50 min (2), other 5 h 33 (4)
   assert.deepStrictEqual(c10.dots.map((d) => d.size), [16, 8, 12, 20]);
-  assert.deepStrictEqual(c10.dots.map((d) => d.label), ['Walk 1 h 20 min', 'Car 10 min', 'Public transport 50 min', 'Other 5 h 33 min']);
-  assert.ok(/^Thu 10 Dec: Walk 1 h 20 min, Car 10 min, Public transport 50 min, Other 5 h 33 min$/.test(c10.label), c10.label);
+  assert.deepStrictEqual(c10.dots.map((d) => d.label), ['Walk 1 h 20 min', 'Vehicle 10 min', 'Public transport 50 min', 'Other 5 h 33 min']);
+  assert.ok(/^Thu 10 Dec: Walk 1 h 20 min, Vehicle 10 min, Public transport 50 min, Other 5 h 33 min$/.test(c10.label), c10.label);
   // a recorded day without trips: a hollow ring, with its text; not a "not recorded" day
   const c11 = cell(g, '2026-12-11');
   assert.strictEqual(c11.state, 'empty'); assert.deepStrictEqual(c11.dots, []); assert.ok(/no trip/.test(c11.label));

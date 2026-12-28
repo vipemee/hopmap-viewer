@@ -81,12 +81,12 @@ const count = (s, re) => (s.match(re) || []).length;
   const pts = [...walk(-20, -10), ...walk(0, 9), ...walk(40, 50)];
   const trip = { start: T0, end: T0 + 9 * MIN, mode_guess: 'vehicle', mode_user: 'car', gaps: [] };
   const tr = tripTrack(trip, pts, 60);
-  assert.strictEqual(tr.name, 'Car 2026-12-11 08:00');
+  assert.strictEqual(tr.name, 'Vehicle 2026-12-11 08:00');
   assert.strictEqual(tr.segments.length, 1); assert.strictEqual(tr.segments[0].length, 10);
   assert.strictEqual(tripName({ ...trip, mode_user: null }, 60), 'Vehicle 2026-12-11 08:00');   // the guess without "?"
   assert.strictEqual(tripName({ ...trip, mode_user: null, mode_guess: 'weird' }, 60), 'Other 2026-12-11 08:00');
-  assert.strictEqual(tripFileName(trip, 60), 'hopmap-car-2026-12-11-0800.gpx');
-  assert.strictEqual(tripFileName({ ...trip, mode_user: 'other_vehicle' }, 60), 'hopmap-other-vehicle-2026-12-11-0800.gpx');
+  assert.strictEqual(tripFileName(trip, 60), 'hopmap-vehicle-2026-12-11-0800.gpx');
+  assert.strictEqual(tripFileName({ ...trip, mode_user: 'other_vehicle' }, 60), 'hopmap-vehicle-2026-12-11-0800.gpx');
   // a flagged gap of the trip splits its track in two segments, nothing is joined across it
   const gapped = tripTrack({ ...trip, gaps: [{ start: T0 + 4.1 * MIN, end: T0 + 4.9 * MIN, reason: 'no_fix' }] }, pts, 60);
   assert.strictEqual(gapped.segments.length, 2);
