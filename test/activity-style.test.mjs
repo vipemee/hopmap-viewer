@@ -19,10 +19,12 @@ assert.deepStrictEqual(FAMILIES.map((f) => f.slot), [0, 1, 2, 3, 4, 5]);
 assert.strictEqual(new Set(FAMILIES.map((f) => f.light)).size, 6);
 assert.strictEqual(new Set(FAMILIES.map((f) => f.dark)).size, 6);
 
-// ---- mapping of the nine activities, `vehicle` is car, unknown is other
-assert.deepStrictEqual(PICKER_MODES, ['walk', 'run', 'bike', 'car', 'train', 'bus', 'tram', 'other_vehicle', 'other']);
-assert.deepStrictEqual(PICKER_MODES.map(slotOf), [0, 1, 2, 3, 4, 4, 4, 5, 5]);
+// ---- mapping of the eight activities, the old car words are vehicle, unknown is other
+assert.deepStrictEqual(PICKER_MODES, ['walk', 'run', 'bike', 'vehicle', 'train', 'bus', 'tram', 'other']);
+assert.deepStrictEqual(PICKER_MODES.map(slotOf), [0, 1, 2, 3, 4, 4, 4, 5]);
 assert.strictEqual(colorOf('vehicle'), colorOf('car'));
+assert.strictEqual(colorOf('vehicle'), colorOf('other_vehicle'));       // V-FB6: moved from the grey family to the orange one
+assert.strictEqual(colorOf('other_vehicle', 'dark'), '#ECB73F');
 assert.strictEqual(colorOf('train', 'dark'), colorOf('tram', 'dark'));
 for (const bad of ['unknown', 'hoverboard', '', null, undefined, 42, {}, '__proto__', 'constructor', 'toString']) {
   assert.strictEqual(familyOf(bad).id, 'other', 'unknown mode is other: ' + String(bad));

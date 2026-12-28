@@ -115,11 +115,9 @@
     "mode_run": "Run",
     "mode_bike": "Bike",
     "mode_vehicle": "Vehicle",
-    "mode_car": "Car",
     "mode_train": "Train",
     "mode_bus": "Bus",
     "mode_tram": "Tram",
-    "mode_other_vehicle": "Other vehicle",
     "mode_other": "Other",
     "gap_reason_location_off": "location was switched off",
     "gap_reason_permission_missing": "location permission was missing",
@@ -624,7 +622,7 @@
     "family_walk": "Walk",
     "family_run": "Run",
     "family_bike": "Bike",
-    "family_car": "Car",
+    "family_car": "Vehicle",
     "family_public": "Public transport",
     "family_other": "Other",
     "date_wd_0": "Sun",
@@ -791,11 +789,9 @@
     "mode_run": "Course",
     "mode_bike": "\xC0 v\xE9lo",
     "mode_vehicle": "En v\xE9hicule",
-    "mode_car": "En voiture",
     "mode_train": "En train",
     "mode_bus": "En bus",
     "mode_tram": "En tram",
-    "mode_other_vehicle": "Autre v\xE9hicule",
     "mode_other": "Autre",
     "gap_reason_location_off": "la localisation \xE9tait d\xE9sactiv\xE9e",
     "gap_reason_permission_missing": "l'autorisation de localisation manquait",
@@ -1296,7 +1292,7 @@
     "family_walk": "\xC0 pied",
     "family_run": "Course",
     "family_bike": "\xC0 v\xE9lo",
-    "family_car": "En voiture",
+    "family_car": "En v\xE9hicule",
     "family_public": "Transports en commun",
     "family_other": "Autre",
     "date_wd_0": "dim.",
@@ -2239,23 +2235,23 @@
     { slot: 5, id: "other", base: null, light: "#4E4E4E", dark: "#BFBFBF" }
   ];
   for (const f of FAMILIES) Object.defineProperty(f, "title", { enumerable: true, get: () => t("family_" + f.id) });
+  var canonicalMode = (mode) => mode === "car" || mode === "other_vehicle" ? "vehicle" : mode;
   var FAMILY_OF = {
     walk: "walk",
     run: "run",
     bike: "bike",
-    car: "car",
     vehicle: "car",
-    // `vehicle` is the app's generic guess
+    // the family keeps its id (CSS --act-car); its title is "Vehicle"
     train: "public",
     bus: "public",
     tram: "public",
-    other_vehicle: "other",
     other: "other",
     unknown: "other"
   };
   var BY_ID = new Map(FAMILIES.map((f) => [f.id, f]));
   var OTHER = BY_ID.get("other");
-  function familyOf(mode) {
+  function familyOf(word) {
+    const mode = canonicalMode(word);
     const id = typeof mode === "string" && Object.prototype.hasOwnProperty.call(FAMILY_OF, mode) ? FAMILY_OF[mode] : "other";
     return BY_ID.get(id) || OTHER;
   }
@@ -2400,15 +2396,16 @@
     return r ? `${h2} h ${r} min` : `${h2} h`;
   }
   var fmtInt = int;
-  var MODE_KEYS = ["walk", "run", "bike", "vehicle", "car", "train", "bus", "tram", "other_vehicle", "other"];
-  function modeKey(m) {
+  var MODE_KEYS = ["walk", "run", "bike", "vehicle", "train", "bus", "tram", "other"];
+  function modeKey(word) {
+    const m = canonicalMode(word);
     return typeof m === "string" && MODE_KEYS.includes(m) ? m : "other";
   }
   function modeLabel(m) {
     return t("mode_" + modeKey(m));
   }
   function effectiveMode(trip) {
-    return trip && typeof trip.mode_user === "string" && trip.mode_user ? trip.mode_user : trip && trip.mode_guess;
+    return canonicalMode(trip && typeof trip.mode_user === "string" && trip.mode_user ? trip.mode_user : trip && trip.mode_guess);
   }
   function partsOf(trip) {
     const p = trip && trip.parts;

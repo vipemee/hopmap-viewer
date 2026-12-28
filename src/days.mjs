@@ -12,7 +12,7 @@
  */
 import { distM } from './trace-display.mjs';
 import { t as tx, num as fmtNum, int as fmtThousands } from './i18n/index.mjs';
-import { familyOf, FAMILIES } from './activity-style.mjs';
+import { familyOf, FAMILIES, canonicalMode } from './activity-style.mjs';
 
 export const DAYS_DIR = 'days';
 export const DAYS_KIND = 'hopmap-days';
@@ -184,14 +184,14 @@ export function fmtSecs(s) {
 /** 8412 -> "8,412", or "8 412" in French (the separator follows the language, not the machine). */
 export const fmtInt = fmtThousands;
 
-const MODE_KEYS = ['walk', 'run', 'bike', 'vehicle', 'car', 'train', 'bus', 'tram', 'other_vehicle', 'other'];
-/** Known mode word; any other string (including "unknown") is "Other", never an error. */
-export function modeKey(m) { return typeof m === 'string' && MODE_KEYS.includes(m) ? m : 'other'; }
+const MODE_KEYS = ['walk', 'run', 'bike', 'vehicle', 'train', 'bus', 'tram', 'other'];
+/** Known mode word (old `car` / `other_vehicle` = `vehicle`); any other string (including "unknown") is "Other", never an error. */
+export function modeKey(word) { const m = canonicalMode(word); return typeof m === 'string' && MODE_KEYS.includes(m) ? m : 'other'; }
 export function modeLabel(m) { return tx('mode_' + modeKey(m)); }
 
-/** Effective mode of a trip: mode_user when set, else mode_guess (DAYS.md section 2). */
+/** Effective mode of a trip: mode_user when set, else mode_guess (DAYS.md section 2). The stored words are not rewritten. */
 export function effectiveMode(trip) {
-  return trip && typeof trip.mode_user === 'string' && trip.mode_user ? trip.mode_user : (trip && trip.mode_guess);
+  return canonicalMode(trip && typeof trip.mode_user === 'string' && trip.mode_user ? trip.mode_user : (trip && trip.mode_guess));
 }
 /**
  * DAYS.md section 12 item 32: the phone may show several recorded trips as ONE (same activity, no stay between them).
@@ -204,7 +204,7 @@ export function partsOf(trip) {
 }
 
 export const isGuessed = (trip) => !(trip && typeof trip.mode_user === 'string' && trip.mode_user);
-/** "Vehicle?" while only guessed, "Car" once the owner chose it. */
+/** "Vehicle?" while only guessed, "Vehicle" once the owner chose it. */
 export function tripTitle(trip) { return modeLabel(effectiveMode(trip)) + (isGuessed(trip) ? tx('days_guess_mark') : ''); }
 
 const GAP_REASONS = ['location_off', 'permission_missing', 'recording_off', 'process_restarted', 'alarm_late', 'service_overdue', 'timer_late', 'no_fix', 'no_gps_fix', 'unknown'];

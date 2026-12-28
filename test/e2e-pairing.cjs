@@ -430,7 +430,7 @@ async function run() {
     if (cal.title !== 'December 2026' || !/Walk 10 min/.test(cal.label7 || '') || cal.dotColour !== 'rgb(0, 134, 98)' || cal.dotSize !== '8px') throw new Error('calendar day 7: ' + JSON.stringify(cal));
     if (!cal.ring6 || !/no trip/.test(cal.label6 || '')) throw new Error('calendar day 6 (recorded, no trip): ' + JSON.stringify(cal));
     if (!cal.off5 || cal.off5.tag === 'BUTTON' || cal.off5.dots !== 0 || !/outside the recorded period/.test(cal.off5.label)) throw new Error('calendar day 5 (not recorded): ' + JSON.stringify(cal.off5));
-    if (cal.legend.join('|') !== 'Walk|Run|Bike|Car|Public transport|Other' || cal.tabStops !== 1) throw new Error('calendar legend / tab stops: ' + JSON.stringify(cal));
+    if (cal.legend.join('|') !== 'Walk|Run|Bike|Vehicle|Public transport|Other' || cal.tabStops !== 1) throw new Error('calendar legend / tab stops: ' + JSON.stringify(cal));
     ok('calendar: December 2026, walk dot in the palette (8 px bucket for 10 min, label "Walk 10 min"), hollow ring for a recorded day without a trip, no mark for the day before the first summary (greyed), legend in slot order, one tab stop');
     // keyboard: arrows move over recorded days only; a click selects (day card), a second click opens the timeline
     await js(`document.querySelector('#daysView [data-date="2026-12-06"]').focus()`);

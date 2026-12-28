@@ -25,21 +25,28 @@ export const FAMILIES = [
 /* The title is read when shown: it follows the language. */
 for (const f of FAMILIES) Object.defineProperty(f, 'title', { enumerable: true, get: () => t('family_' + f.id) });
 
-/** The nine activities of the picker, in the phone's order (DAYS.md item 33). */
-export const PICKER_MODES = ['walk', 'run', 'bike', 'car', 'train', 'bus', 'tram', 'other_vehicle', 'other'];
+/** The eight activities of the picker, in the phone's order (DAYS.md item 33). */
+export const PICKER_MODES = ['walk', 'run', 'bike', 'vehicle', 'train', 'bus', 'tram', 'other'];
+
+/**
+ * V-FB6: the old words `car` and `other_vehicle`, still in days stored or uploaded before, are read as `vehicle`
+ * everywhere (hopmap docs/DAYS.md section 2). Any other value is returned as it is.
+ */
+export const canonicalMode = (mode) => (mode === 'car' || mode === 'other_vehicle' ? 'vehicle' : mode);
 
 const FAMILY_OF = {
   walk: 'walk', run: 'run', bike: 'bike',
-  car: 'car', vehicle: 'car', // `vehicle` is the app's generic guess
+  vehicle: 'car', // the family keeps its id (CSS --act-car); its title is "Vehicle"
   train: 'public', bus: 'public', tram: 'public',
-  other_vehicle: 'other', other: 'other', unknown: 'other',
+  other: 'other', unknown: 'other',
 };
 
 const BY_ID = new Map(FAMILIES.map((f) => [f.id, f]));
 const OTHER = BY_ID.get('other');
 
 /** Family of an activity word (an effective mode); null, an unknown or a non-string word is `other`. */
-export function familyOf(mode) {
+export function familyOf(word) {
+  const mode = canonicalMode(word);
   const id = typeof mode === 'string' && Object.prototype.hasOwnProperty.call(FAMILY_OF, mode) ? FAMILY_OF[mode] : 'other';
   return BY_ID.get(id) || OTHER;
 }

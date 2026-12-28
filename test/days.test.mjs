@@ -152,7 +152,9 @@ const day = (date, extra = {}) => ({
   const c2 = tripCard(d.trips[1], TZ);
   assert.ok(/Chosen on the phone: Train\. The phone guessed Vehicle\./.test(c2.origin));
   for (const c of [card, c2]) assert.ok(!/confidence|max/i.test(JSON.stringify(c)));
-  assert.strictEqual(tripTitle({ mode_guess: 'walk', mode_user: 'car' }), 'Car');
+  assert.strictEqual(tripTitle({ mode_guess: 'walk', mode_user: 'car' }), 'Vehicle');
+  assert.strictEqual(tripTitle({ mode_guess: 'walk', mode_user: 'other_vehicle' }), 'Vehicle');   // still chosen: no "?"
+  assert.strictEqual(tripTitle({ mode_guess: 'vehicle', mode_user: null }), 'Vehicle?');
   assert.strictEqual(clockTz(at('2026-12-11', 8, 42), TZ), '08:42'); assert.strictEqual(dateTz(at('2026-12-11', 0, 0), TZ), '2026-12-11');
   assert.strictEqual(dayName('2026-12-11', '2026-12-12'), 'Yesterday');
   const r = dayRange({ date: '2026-12-11', tz_offset_min: TZ });
@@ -235,7 +237,9 @@ const day = (date, extra = {}) => ({
   assert.ok(Math.abs(walk.typical - 4.857) < 0.01 && walk.fast > walk.typical && walk.slow < walk.typical);
   const other = week.rows.find((r) => r.key === 'other');
   assert.strictEqual(other.s, 120); assert.strictEqual(other.label, 'Other');   // unknown mode strings join "Other"
-  assert.deepStrictEqual(week.rows.map((r) => r.key), ['vehicle', 'walk', 'car', 'other']);   // by time spent
+  assert.deepStrictEqual(week.rows.map((r) => r.key), ['vehicle', 'walk', 'other']);   // by time spent; the old "car" is in "vehicle"
+  const veh = week.rows.find((r) => r.key === 'vehicle');
+  assert.deepStrictEqual([veh.label, veh.s, veh.m, veh.trips], ['Vehicle', 1900, 30000, 2]);   // 1300 + 600: totals add up
   assert.ok(Math.abs(week.rows.reduce((x, r) => x + r.share, 0) - 1) < 1e-9);
   assert.strictEqual(statsRowText(walk, true), 'at least 20 min - 1.5 km');
   assert.strictEqual(statsRowText(walk, false), '20 min - 1.5 km');

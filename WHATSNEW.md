@@ -2,6 +2,12 @@
 
 Per-release novelties, by category. Newest first.
 
+## 0.1.0-beta9 (vs 0.1.0-beta8)
+
+### Improvements
+
+- One activity "Vehicle" ("En véhicule") replaces Vehicle, Car and Other vehicle, as on the phone: in the Days list and trip cards, the statistics (their time, distance and trips are added), the calendar, the colours (the former "Other vehicle" turns from grey to orange) and the GPX names. Days recorded before are read the same way; train, bus and tram are unchanged
+
 ## 0.1.0-beta8 (vs 0.1.0-beta7)
 
 ### Fixes
