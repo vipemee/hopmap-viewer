@@ -2,7 +2,7 @@
 
 Per-release novelties, by category. Newest first.
 
-## Unreleased
+## 0.1.0-beta9 (vs 0.1.0-beta8)
 
 ### Improvements
 

@@ -9,7 +9,7 @@ Legend: `[ ]` open · `[~]` partly done · `[x]` done · **(user)** needs the ow
 
 ## One category "Vehicle" (V-FB6, owner decision 2026-12-28, branch feat/vehicle-merge)
 Contract: hopmap draft PR #10, docs/DAYS.md section 2 (FB6).
-- [x] V-FB6 (unit-tested, not seen on real data) `car` and `other_vehicle` are read, shown and counted as `vehicle` ("Vehicle" / "En véhicule"): trip titles, statistics, GPX names, calendar, colours, activity list. Old days stay readable and totals add up. Train, bus, tram and parking unchanged.
+- [x] V-FB6 (unit-tested, not seen on real data) `car` and `other_vehicle` are read, shown and counted as `vehicle` ("Vehicle" / "En véhicule"): trip titles, statistics, GPX names, calendar, colours, activity list. Old days stay readable and totals add up. Train, bus, tram and parking unchanged. Released as 0.1.0-beta9 (owner decision 2026-12-28).
 
 ## Install guide for end users (owner request 2026-12-27, branch docs/install-guide)
 The Android app now links here and to /releases (hopmap PR #6).
