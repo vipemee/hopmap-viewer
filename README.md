@@ -34,7 +34,7 @@ You do not need the other files (`.blockmap`, `.yml`, "Source code"). There is n
 The viewer does not update itself: to update, download the newer file from the same page.
 Then [pair it with your phone](#usage) (you need a Murena account).
 
-- Server: pure Node.js, no dependencies, listens on `127.0.0.1` only (embedded in-process by the
+- Server: plain Node.js, with one dependency, the shared library [pond-desktop](#shared-library); it listens on `127.0.0.1` only (embedded in-process by the
   Electron shell, on a random free port). It proxies WebDAV calls to your Murena account and
   decrypts nothing. Its local API refuses other hosts and cross-site requests.
 - Map: [Leaflet](https://leafletjs.com) + [OpenStreetMap](https://www.openstreetmap.org) tiles.
@@ -126,7 +126,7 @@ Specification: `docs/PAIRING-V2.md` in the HopMap repository. In short:
   the whole exchange.
 - Both screens show a short code derived from the same keys; the phone shares nothing until you
   confirm they match. This stops a server, or another phone that scanned your QR, from taking part.
-- Implementation: `src/pairing.mjs` (X25519 through native WebCrypto).
+- Implementation: `pond-desktop/hopmap-pairing` (X25519 through native WebCrypto); `src/pairing.mjs` puts its errors in words.
 
 ## Sealed trace format (`keystore.sealed.viewer`)
 
@@ -140,11 +140,22 @@ plain = JSON { v: 2, kind: "hopmap-trace", exportedAt: "…", filtered: [Feature
 Files written by the old FindMe app (`kind: "findme-trace"`) are still accepted. The Android side is
 `mls/SealedKey.kt` and `sync/SoloSync.kt` in the HopMap repository.
 
+## Shared library
+
+[pond-desktop](https://github.com/vipemee/pond-desktop) holds what the desktop programs of the Pond apps share.
+The viewer takes from it, at the commit named in `package.json`: the WebDAV client with its path policy, the secure
+window, the IPC guard, the single instance, the keychain files, pairing v2 with X25519, the QR code and the
+one-at-a-time helpers. npm fetches it by HTTPS (also where `package-lock.json` shows `git+ssh://`); the installers contain it.
+
+Kept in the viewer, because the library does it otherwise: the WebDAV request itself (its errors say why the server
+could not be reached), the reading of a folder listing, the sign-in check and the raw `ETag` (all in `server.js`),
+and the translated pairing errors.
+
 ## Tests
 
 ```bash
 npm run test:unit   # all unit tests, including the local HTTP API against a fake WebDAV server (starts its own servers); Node >= 20
-npm run test:e2e    # whole pairing + relaunch in the real Electron app, against a fake WebDAV server
+npm run test:e2e    # the real Electron app against a fake WebDAV server: whole pairing + relaunch, then files saved by an earlier version
 ```
 
 Supported way to run them: **Node 22.12 or newer** (what CI uses; Electron 45's installer also needs it).
