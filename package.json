@@ -17,6 +17,9 @@
   "keywords": [],
   "author": "",
   "license": "AGPL-3.0-only",
+  "dependencies": {
+    "pond-desktop": "git+https://github.com/vipemee/pond-desktop.git#5e2dfd7a15286153710e77c0f0408092fa18e5b0"
+  },
   "devDependencies": {
     "electron": "^45.6.1",
     "electron-builder": "^26.18.0",
