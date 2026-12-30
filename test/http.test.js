@@ -6,7 +6,7 @@
 'use strict';
 const assert = require('assert');
 const http = require('http');
-const { startServer, davPath, scanInto } = require('../server.js');
+const { startServer, davPath, davPolicy, scanInto } = require('../server.js');
 const { fakeCloud } = require('pond-desktop/testing');
 
 const TOKEN = 'a1'.repeat(24);
@@ -88,6 +88,10 @@ function davPathTests() {
   bad('HopMap/solo/watch.req', 'PUT');
   bad('Documents/watch.req', 'PUT');
   bad('HopMap/solo/dev1/watch.req', 'MKCOL');
+  // What the client may do by itself: also the folders of watch.req, nothing else.
+  for (const p of ['HopMap', 'HopMap/solo', 'HopMap/solo/dev1']) assert.strictEqual(davPolicy('mkdir', p), true, p);
+  for (const [op, p] of [['mkdir', 'Documents'], ['mkdir', 'HopMap/pairing'], ['mkdir', 'HopMap/solo/dev1/x'], ['read', 'HopMapX'], ['read', 'Documents'],
+    ['put', 'HopMap/pairing/a.resp.json'], ['delete', 'HopMap/solo/dev1'], ['move', 'HopMap/solo/dev1/watch.req'], ['owner', 'HopMap']]) assert.strictEqual(davPolicy(op, p), false, op + ' ' + p);
   console.log('davPath: HopMap/ only, traversal and encoded tricks refused, writes limited to watch.req and pairing responses: OK');
 }
 

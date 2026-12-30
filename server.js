@@ -447,4 +447,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createServer, startServer, davPath, scanInto, PORT: DEFAULT_PORT };
+module.exports = { createServer, startServer, davPath, davPolicy, scanInto, PORT: DEFAULT_PORT };
