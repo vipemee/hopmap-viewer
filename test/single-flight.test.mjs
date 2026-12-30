@@ -1,6 +1,6 @@
 // CR-B3: one refresh at a time, one unseal per file at a time.
 import assert from 'assert';
-import { makeSerialRunner, shareInFlight } from '../src/single-flight.mjs';
+import { makeSerialRunner, shareInFlight } from 'pond-desktop/once';
 
 const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
 

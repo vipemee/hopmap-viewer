@@ -10,6 +10,7 @@
  *   - how the status answer is read for this purpose (highest seq wins, its `watch` part)
  * Nothing here logs the passphrase, the plaintext or the file content.
  */
+import { hex } from 'pond-desktop/bytes';
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
@@ -31,8 +32,6 @@ export const MIN_WRITE_GAP_MS = 60000;          // never two writes closer than 
 export const SESSION_MAX_MS = 30 * 60000;       // viewer-side cap of one "request" session (the phone grants 30 min per hour)
 export const POLL_WATCHING_MS = 30000;          // status.sealed while a request is open
 export const POLL_IDLE_MS = 60000;              // otherwise
-
-const hexOf = (b) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
 
 async function aesKey(passphrase, kind, deviceId, usage, subtle) {
   const base = await subtle.importKey('raw', enc.encode(passphrase), 'HKDF', false, ['deriveKey']);
@@ -95,7 +94,7 @@ export async function openWatchFile(bytes, kind, passphrase, deviceId, { subtle 
 /** The request plaintext. `prevIssuedAt`: the highest issuedAt this viewer ever wrote (strictly increasing). */
 export function buildRequest(nowMs, prevIssuedAt, { random = (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)), leaseMs = LEASE_MS } = {}) {
   const issuedAt = Math.max(nowMs, (Number.isFinite(prevIssuedAt) ? prevIssuedAt : 0) + 1);
-  return { v: 1, kind: 'watch', req: hexOf(random(16)), issuedAt, expiresAt: issuedAt + leaseMs, from: 'viewer' };
+  return { v: 1, kind: 'watch', req: hex(random(16)), issuedAt, expiresAt: issuedAt + leaseMs, from: 'viewer' };
 }
 
 /* ---------------- lease state machine ----------------

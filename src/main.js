@@ -25,7 +25,8 @@ import { hasLabels, noPhasesNote, activityOf, phaseCards, phaseRecords } from '.
 import { t, num, useLanguages, dateLocale, applyStatic } from './i18n/index.mjs';
 import { UNPAIR_MARKER, checkUnpairMarker, dropDeviceCaches, staleDeltaKeys } from './unpair.mjs';
 import { makeApiFetch, fetchBytes, isNetworkError } from './api-fetch.mjs';
-import { makeSerialRunner, shareInFlight } from './single-flight.mjs';
+import { makeSerialRunner, shareInFlight } from 'pond-desktop/once';
+import { qrDataUrl, qrMatrix } from 'pond-desktop/qr';
 import { displayName, remember, isUnnamed, setCustomName, nameSource } from './device-name.mjs';
 import { classifyPhones, STATE, diagnosticLine } from './phones.mjs';
 import { parkingFlags, groupFlags, groupPopupText } from './parking-flags.mjs';
@@ -2488,12 +2489,10 @@ function renderQrStep(pr) {
     <p class="hint center" id="pairExpiry"></p>
     <p><span class="spinner"></span><span class="pair-wait-text">${escHtml(t('pair_waiting'))}</span></p>
     <span id="pairModalStatus" class="status" role="status"></span>`;
-  if (typeof qrcode === 'function') {
-    const qr = qrcode(0, 'M');
-    qr.addData(pr.sess.qr); // contains a secret: never logged, never sent anywhere
-    qr.make();
-    $('pairQr').innerHTML = qr.createImgTag(4, 8);
-  }
+  const link = pr.sess.qr; // contains a secret: never logged, never sent anywhere
+  const border = 2;
+  const size = (qrMatrix(link).length + 2 * border) * 4; // 4 pixels per module
+  $('pairQr').innerHTML = `<img src="${qrDataUrl(link, { border })}" width="${size}" height="${size}">`;
   updateQrCountdown(pr);
 }
 
