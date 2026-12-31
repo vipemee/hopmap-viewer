@@ -15,6 +15,8 @@ const path = require('path');
 const { fakeCloud } = require('pond-desktop/testing');
 
 app.commandLine.appendSwitch('lang', 'en-US');
+// A window behind another one runs its timers once a second: the test would take much longer.
+for (const s of ['disable-background-timer-throttling', 'disable-renderer-backgrounding', 'disable-backgrounding-occluded-windows']) app.commandLine.appendSwitch(s);
 if (process.platform === 'linux' && process.env.CI) { // as in e2e-pairing.cjs
   app.commandLine.appendSwitch('no-sandbox');
   app.commandLine.appendSwitch('password-store', 'gnome-libsecret');

@@ -4,6 +4,10 @@ Per-release novelties, by category. Newest first.
 
 ## Not released yet (vs 0.1.0-beta9)
 
+### Fixes
+
+- Texts of a trace or of an imported file are always shown as text. Before, a specially made file could put links or fake buttons in the small label of a point on the map (scripts were blocked already)
+
 ### Improvements
 
 - Internal: the code that the viewer shares with LilyPad Bridge (WebDAV client, window, key storage, pairing, QR code) now comes from one library, pond-desktop. Nothing changes in use: the pairing, the Murena sign-in and the recent imports of an earlier version are kept

@@ -15,6 +15,7 @@ import { evaluateStatus } from './status-report.mjs';
 import { resolveStyles, wishOf, joinedOf } from './style-assign.mjs';
 import * as Pair from './pairing.mjs';
 import { lastFixIso } from './last-fix.mjs';
+import { escHtml } from './html.mjs';
 import { sortByTime, numberPoints, pointSourceText, pointClass, drawnPoints, currentPosition, isDefinitive } from './trace-display.mjs';
 import { dayFilesFor, parkingFileFor, readMonth, syncMonthReads, mergeDays, readParking, parkingPopup, todayIn } from './days.mjs';
 import { buildGpx, dayTracks, tripTrack, rangeTrack, pointsBetween, tripFileName, dayFileName, rangeFileName } from './gpx.mjs';
@@ -313,7 +314,7 @@ function renderDeviceSelect() {
   const stores = collectStores(scanData.tree);
   const byDir = new Map(phoneEntries().map((e) => [e.dir, e]));
   const tag = { [STATE.PAIRED]: t('dev_tag_paired'), [STATE.NOT_PAIRED]: t('dev_tag_not_paired'), [STATE.COPY_MISSING]: t('dev_tag_copy_missing'), [STATE.KEY_STALE]: t('dev_tag_key_stale') };
-  sel.innerHTML = stores.map((s) => { const n = phoneName(s); return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n)}${tag[(byDir.get(s) || {}).state] || ''}</option>`; }).join('');
+  sel.innerHTML = stores.map((s) => { const n = phoneName(s); return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n)}${escHtml(tag[(byDir.get(s) || {}).state] || '')}</option>`; }).join('');
   if (activeStore && stores.includes(activeStore)) sel.value = activeStore;
 }
 
@@ -946,7 +947,7 @@ function findMomentNow() {
   if (out.other !== null) {
     const o = momentPoints[momentIdx.src[out.other]];
     L.circleMarker([o.lat, o.lon], { radius: 7, color: '#51685a', weight: 3, fillColor: '#ffffff', fillOpacity: 0.9 })
-      .bindTooltip(out.otherText, { permanent: true, direction: 'top', offset: [0, -8] }).addTo(momentLayer);
+      .bindTooltip(escHtml(out.otherText), { permanent: true, direction: 'top', offset: [0, -8] }).addTo(momentLayer);
   }
   const acc = p.f.properties?.accuracy_m;
   const head = t('find_moment_popup', { n: '#' + p.num, at: fmtTs(p.dts || p.ts) }) + (acc ? ', ' + t('find_moment_accuracy', { m: Math.round(acc) }) : '');
@@ -1062,11 +1063,6 @@ function fmtTs(ts) {
 /** Popup lines: last seen + (when the phone sent last_fix_ts) position measured. */
 function seenHtml(p) {
   return t('seen_last', { at: fmtTs(p.dts || p.ts) }) + (p.fix ? '<br>' + t('seen_measured', { at: fmtTs(p.fix) }) : '');
-}
-
-function escHtml(s) {
-  return String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 function toPtsLocal(features, numOf) {
@@ -1222,7 +1218,7 @@ function stepTo(i) {
   if (stepMarker) { map.removeLayer(stepMarker); stepMarker = null; }
   stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: rejected ? '#dc2626' : '#f59e0b', weight: 3, fillColor: rejected ? '#dc2626' : '#f59e0b', fillOpacity: 0.9 })
     .addTo(map)
-    .bindTooltip(`#${p.num} —${fmtTs(p.dts || p.ts)}` + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : '') + (rejected ? t('tip_rejected') : '') + (viewMode === 'raw' && provGroups.get(p.ts)?.length ? t('tip_provisional', { n: provGroups.get(p.ts).length }) : ''), { direction: 'top' });
+    .bindTooltip(escHtml(`#${p.num} —${fmtTs(p.dts || p.ts)}` + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : '') + (rejected ? t('tip_rejected') : '') + (viewMode === 'raw' && provGroups.get(p.ts)?.length ? t('tip_provisional', { n: provGroups.get(p.ts).length }) : '')), { direction: 'top' });
   setSelCircle(p); // accuracy circle of the selected point
   document.querySelectorAll('.gj-point.active').forEach((e) => e.classList.remove('active'));
   const attr = viewMode === 'raw' ? 'data-ridx' : 'data-idx';
@@ -1314,7 +1310,7 @@ function renderPointInfo(p, rejected) {
     `<div class="pt-head"><b>${escHtml(t(viewMode === 'raw' ? 'pi_head_raw' : 'pi_head_filtered', { i: stepIdx + 1, n: pts.length }))}</b>` +
     `<button id="ptRejectedBtn" class="mini ${rejected ? 'rej' : 'ok'}">${escHtml(t(rejected ? 'pi_btn_rejected' : 'pi_btn_kept'))}</button></div>` +
     phaseLine + deltaLine + rejectLine + provLine +
-    `<table class="pt"><tr><td>${escHtml(t('pi_lat'))}</td><td>${coords[1]}</td></tr><tr><td>${escHtml(t('pi_lon'))}</td><td>${coords[0]}</td></tr>${rows.join('')}</table>`;
+    `<table class="pt"><tr><td>${escHtml(t('pi_lat'))}</td><td>${escHtml(coords[1])}</td></tr><tr><td>${escHtml(t('pi_lon'))}</td><td>${escHtml(coords[0])}</td></tr>${rows.join('')}</table>`;
   const b = $('ptRejectedBtn');
   if (b) b.onclick = () => { if (viewMode === 'raw') setRejectedVisible(!rejectedOn); };
 }
@@ -1543,7 +1539,7 @@ stepPts = currentStepPts();
   const rawLayer = L.layerGroup();
   rawPts.forEach((p, i) => {
     L.circleMarker([p.lat, p.lon], { radius: 3, color: '#d97706', fillOpacity: 0.7 })
-      .bindTooltip(t('map_raw_tip', { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : ''), { direction: 'top', offset: [0, -6] })
+      .bindTooltip(escHtml(t('map_raw_tip', { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : '')), { direction: 'top', offset: [0, -6] })
       .on('click', () => { followPosition = false; updateFollowBtn(); selectRaw(i); })
       .addTo(rawLayer);
   });
@@ -1553,7 +1549,7 @@ stepPts = currentStepPts();
   rawPts.forEach((p) => {
     if (!filteredTs.has(p.ts)) {
       L.circleMarker([p.lat, p.lon], { radius: 4, color: '#dc2626', fillOpacity: 0.8 })
-        .bindTooltip(t('map_rejected_tip', { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : ''), { direction: 'top', offset: [0, -6] })
+        .bindTooltip(escHtml(t('map_rejected_tip', { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : '')), { direction: 'top', offset: [0, -6] })
         .addTo(rejectedLayer);
     }
   });
@@ -1893,7 +1889,7 @@ function renderPhaseTimeline() {
     const meta = actMeta(c.activity);
     return `<div class="phase-mini cat-${escHtml(c.activity)}${activePhase === n ? ' active' : ''}" data-phase="${n}">` +
       `<span class="phase-icon">${meta.icon}</span> <b>#${n + 1} ${escHtml(meta.label)}</b>` +
-      `<span class="phase-meta">${escHtml(t('phases_pts', { n: c.count }))} · ${phaseTimeText(c.t0)}→${phaseTimeText(c.t1)}</span></div>`;
+      `<span class="phase-meta">${escHtml(t('phases_pts', { n: c.count }))} · ${escHtml(phaseTimeText(c.t0))}→${escHtml(phaseTimeText(c.t1))}</span></div>`;
   }).join('');
   host.querySelectorAll('.phase-mini').forEach((el) => { el.onclick = () => togglePhase(+el.dataset.phase); makeActionable(el); });
   // Highlight the matching step in the full Phases view as well
@@ -1912,7 +1908,7 @@ function togglePhase(n) {
   L.polyline(latlngs, { color: '#7c3aed', weight: 5, opacity: 0.85 }).addTo(phaseLayer);
   ph.points.forEach((p) => {
     L.circleMarker([p.lat, p.lon], { radius: 6, color: '#7c3aed', fillOpacity: 0.9 })
-      .bindTooltip(fmtTs(p.dts || p.ts), { direction: 'top' })
+      .bindTooltip(escHtml(fmtTs(p.dts || p.ts)), { direction: 'top' })
       .addTo(phaseLayer);
   });
   // Show ONLY this phase's points: hide the current mode layers while it is active.
@@ -2116,7 +2112,7 @@ function renderAnalysis(name) {
     .sort((a, b) => a.t - b.t);
   const assocPts = (t) => rawPts.filter((p) => p.t >= t - 60000 && p.t <= t + 300000); // -1 min … +5 min
   const fmtPt = (p) => `${new Date(p.t).toLocaleTimeString(dateLocale(), { hour12: false })}` +
-    (p.acc != null ? ` ±${Math.round(p.acc)}m` : '') + (p.mv ? ` ${escHtml(p.mv)}` : '');
+    (p.acc != null ? ` ±${Math.round(p.acc)}m` : '') + (p.mv ? ` ${p.mv}` : '');
   const evRows = (j.events || [])
     .slice()
     .sort((x, y) => String(x.ts || x.timestamp || '').localeCompare(String(y.ts || y.timestamp || '')))

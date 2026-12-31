@@ -2097,6 +2097,11 @@
     return isNaN(d) ? "" : d.toISOString();
   }
 
+  // src/html.mjs
+  function escHtml(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
   // src/trace-display.mjs
   var COARSE_ACCURACY_M = 100;
   var SIMPLIFY_TOLERANCE_M = 10;
@@ -3294,7 +3299,7 @@
       const ll = [[a.lat, a.lon], [b.lat, b.lon]];
       const text2 = gapLabel(g, a, b, o.gapReasonText);
       L2.polyline(ll, { color: "#6b7280", weight: 2, opacity: 0.6, dashArray: "10 8", interactive: false }).addTo(layer);
-      L2.polyline(ll, { color: "#6b7280", weight: 14, opacity: 0 }).bindTooltip(text2, { sticky: true }).addTo(layer);
+      L2.polyline(ll, { color: "#6b7280", weight: 14, opacity: 0 }).bindTooltip(escHtml(text2), { sticky: true }).addTo(layer);
     });
     function lineStyle(motion, b) {
       return {
@@ -3329,7 +3334,7 @@
       const fade = n > 1 ? i / (n - 1) : 1;
       const c = pointClass(p);
       const odd = c.coarse || c.nonGps;
-      const pad = L2.circleMarker([p.lat, p.lon], odd ? { radius, color: "#6b7280", weight: 1.5, dashArray: "2 2", fillColor: "#ffffff", fillOpacity: 0.15, opacity: 0.8 } : { radius, color: style.stroke, weight: 1, fillColor: style.pad, fillOpacity: 0.35 + 0.65 * fade, opacity: 0.4 + 0.6 * fade }).bindTooltip(o.label(p), { direction: "top", offset: [0, -6] });
+      const pad = L2.circleMarker([p.lat, p.lon], odd ? { radius, color: "#6b7280", weight: 1.5, dashArray: "2 2", fillColor: "#ffffff", fillOpacity: 0.15, opacity: 0.8 } : { radius, color: style.stroke, weight: 1, fillColor: style.pad, fillOpacity: 0.35 + 0.65 * fade, opacity: 0.4 + 0.6 * fade }).bindTooltip(escHtml(o.label(p)), { direction: "top", offset: [0, -6] });
       if (o.onPadClick) pad.on("click", () => o.onPadClick(p));
       pad.addTo(dyn);
       stat.pads++;
@@ -5800,7 +5805,7 @@
     const tag = { [STATE.PAIRED]: t("dev_tag_paired"), [STATE.NOT_PAIRED]: t("dev_tag_not_paired"), [STATE.COPY_MISSING]: t("dev_tag_copy_missing"), [STATE.KEY_STALE]: t("dev_tag_key_stale") };
     sel.innerHTML = stores.map((s) => {
       const n = phoneName(s);
-      return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n)}${tag[(byDir.get(s) || {}).state] || ""}</option>`;
+      return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n)}${escHtml(tag[(byDir.get(s) || {}).state] || "")}</option>`;
     }).join("");
     if (activeStore && stores.includes(activeStore)) sel.value = activeStore;
   }
@@ -6427,7 +6432,7 @@
     momentLayer = L.layerGroup().addTo(map);
     if (out.other !== null) {
       const o = momentPoints[momentIdx.src[out.other]];
-      L.circleMarker([o.lat, o.lon], { radius: 7, color: "#51685a", weight: 3, fillColor: "#ffffff", fillOpacity: 0.9 }).bindTooltip(out.otherText, { permanent: true, direction: "top", offset: [0, -8] }).addTo(momentLayer);
+      L.circleMarker([o.lat, o.lon], { radius: 7, color: "#51685a", weight: 3, fillColor: "#ffffff", fillOpacity: 0.9 }).bindTooltip(escHtml(out.otherText), { permanent: true, direction: "top", offset: [0, -8] }).addTo(momentLayer);
     }
     const acc = p.f.properties?.accuracy_m;
     const head = t("find_moment_popup", { n: "#" + p.num, at: fmtTs(p.dts || p.ts) }) + (acc ? ", " + t("find_moment_accuracy", { m: Math.round(acc) }) : "");
@@ -6537,9 +6542,6 @@
   }
   function seenHtml(p) {
     return t("seen_last", { at: fmtTs(p.dts || p.ts) }) + (p.fix ? "<br>" + t("seen_measured", { at: fmtTs(p.fix) }) : "");
-  }
-  function escHtml(s) {
-    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
   function toPtsLocal(features, numOf) {
     const pts = sortByTime((features || []).filter(isDrawablePoint).map((f) => {
@@ -6680,7 +6682,7 @@ ${rBlocks.join(",\n")}
       map.removeLayer(stepMarker);
       stepMarker = null;
     }
-    stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: rejected ? "#dc2626" : "#f59e0b", weight: 3, fillColor: rejected ? "#dc2626" : "#f59e0b", fillOpacity: 0.9 }).addTo(map).bindTooltip(`#${p.num} \u2014${fmtTs(p.dts || p.ts)}` + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : "") + (rejected ? t("tip_rejected") : "") + (viewMode === "raw" && provGroups.get(p.ts)?.length ? t("tip_provisional", { n: provGroups.get(p.ts).length }) : ""), { direction: "top" });
+    stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: rejected ? "#dc2626" : "#f59e0b", weight: 3, fillColor: rejected ? "#dc2626" : "#f59e0b", fillOpacity: 0.9 }).addTo(map).bindTooltip(escHtml(`#${p.num} \u2014${fmtTs(p.dts || p.ts)}` + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : "") + (rejected ? t("tip_rejected") : "") + (viewMode === "raw" && provGroups.get(p.ts)?.length ? t("tip_provisional", { n: provGroups.get(p.ts).length }) : "")), { direction: "top" });
     setSelCircle(p);
     document.querySelectorAll(".gj-point.active").forEach((e) => e.classList.remove("active"));
     const attr = viewMode === "raw" ? "data-ridx" : "data-idx";
@@ -6754,7 +6756,7 @@ ${rBlocks.join(",\n")}
         provLine = `<div class="pt-prov"><b>${escHtml(t(provs.length > 1 ? "pi_prov_many" : "pi_prov_one", { n: provs.length }))}</b>` + provs.map((q) => `<div class="pt-prov-item">\xB7 ${escHtml(fmtTs(q.dts || q.ts))}` + (q.f.properties?.accuracy_m ? ` \xB1${Math.round(q.f.properties.accuracy_m)} m` : "") + ` \u2014 ${fmtMeters(haversineM(q.lat, q.lon, p.lat, p.lon))}${escHtml(t("pi_from_final"))}` + (isRejected(q) ? escHtml(t("pi_prov_rejected")) : "") + `</div>`).join("") + `</div>`;
       }
     }
-    host.innerHTML = `<div class="pt-head"><b>${escHtml(t(viewMode === "raw" ? "pi_head_raw" : "pi_head_filtered", { i: stepIdx + 1, n: pts.length }))}</b><button id="ptRejectedBtn" class="mini ${rejected ? "rej" : "ok"}">${escHtml(t(rejected ? "pi_btn_rejected" : "pi_btn_kept"))}</button></div>` + phaseLine + deltaLine + rejectLine + provLine + `<table class="pt"><tr><td>${escHtml(t("pi_lat"))}</td><td>${coords[1]}</td></tr><tr><td>${escHtml(t("pi_lon"))}</td><td>${coords[0]}</td></tr>${rows.join("")}</table>`;
+    host.innerHTML = `<div class="pt-head"><b>${escHtml(t(viewMode === "raw" ? "pi_head_raw" : "pi_head_filtered", { i: stepIdx + 1, n: pts.length }))}</b><button id="ptRejectedBtn" class="mini ${rejected ? "rej" : "ok"}">${escHtml(t(rejected ? "pi_btn_rejected" : "pi_btn_kept"))}</button></div>` + phaseLine + deltaLine + rejectLine + provLine + `<table class="pt"><tr><td>${escHtml(t("pi_lat"))}</td><td>${escHtml(coords[1])}</td></tr><tr><td>${escHtml(t("pi_lon"))}</td><td>${escHtml(coords[0])}</td></tr>${rows.join("")}</table>`;
     const b = $("ptRejectedBtn");
     if (b) b.onclick = () => {
       if (viewMode === "raw") setRejectedVisible(!rejectedOn);
@@ -6980,7 +6982,7 @@ ${rBlocks.join(",\n")}
     const filteredTs = filteredTsSet;
     const rawLayer = L.layerGroup();
     rawPts.forEach((p, i) => {
-      L.circleMarker([p.lat, p.lon], { radius: 3, color: "#d97706", fillOpacity: 0.7 }).bindTooltip(t("map_raw_tip", { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : ""), { direction: "top", offset: [0, -6] }).on("click", () => {
+      L.circleMarker([p.lat, p.lon], { radius: 3, color: "#d97706", fillOpacity: 0.7 }).bindTooltip(escHtml(t("map_raw_tip", { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : "")), { direction: "top", offset: [0, -6] }).on("click", () => {
         followPosition = false;
         updateFollowBtn();
         selectRaw(i);
@@ -6989,7 +6991,7 @@ ${rBlocks.join(",\n")}
     const rejectedLayer = L.layerGroup();
     rawPts.forEach((p) => {
       if (!filteredTs.has(p.ts)) {
-        L.circleMarker([p.lat, p.lon], { radius: 4, color: "#dc2626", fillOpacity: 0.8 }).bindTooltip(t("map_rejected_tip", { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : ""), { direction: "top", offset: [0, -6] }).addTo(rejectedLayer);
+        L.circleMarker([p.lat, p.lon], { radius: 4, color: "#dc2626", fillOpacity: 0.8 }).bindTooltip(escHtml(t("map_rejected_tip", { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : "")), { direction: "top", offset: [0, -6] }).addTo(rejectedLayer);
       }
     });
     const filteredLayer = L.layerGroup();
@@ -7290,7 +7292,7 @@ ${rBlocks.join(",\n")}
     }
     host.innerHTML = `<h3>${escHtml(t("phases_dock_title"))} <span class="hint">${escHtml(t("phases_dock_hint"))}</span></h3>` + lastPhases.map((c, n) => {
       const meta = actMeta(c.activity);
-      return `<div class="phase-mini cat-${escHtml(c.activity)}${activePhase === n ? " active" : ""}" data-phase="${n}"><span class="phase-icon">${meta.icon}</span> <b>#${n + 1} ${escHtml(meta.label)}</b><span class="phase-meta">${escHtml(t("phases_pts", { n: c.count }))} \xB7 ${phaseTimeText(c.t0)}\u2192${phaseTimeText(c.t1)}</span></div>`;
+      return `<div class="phase-mini cat-${escHtml(c.activity)}${activePhase === n ? " active" : ""}" data-phase="${n}"><span class="phase-icon">${meta.icon}</span> <b>#${n + 1} ${escHtml(meta.label)}</b><span class="phase-meta">${escHtml(t("phases_pts", { n: c.count }))} \xB7 ${escHtml(phaseTimeText(c.t0))}\u2192${escHtml(phaseTimeText(c.t1))}</span></div>`;
     }).join("");
     host.querySelectorAll(".phase-mini").forEach((el) => {
       el.onclick = () => togglePhase(+el.dataset.phase);
@@ -7314,7 +7316,7 @@ ${rBlocks.join(",\n")}
     const latlngs = ph.points.map((p) => [p.lat, p.lon]);
     L.polyline(latlngs, { color: "#7c3aed", weight: 5, opacity: 0.85 }).addTo(phaseLayer);
     ph.points.forEach((p) => {
-      L.circleMarker([p.lat, p.lon], { radius: 6, color: "#7c3aed", fillOpacity: 0.9 }).bindTooltip(fmtTs(p.dts || p.ts), { direction: "top" }).addTo(phaseLayer);
+      L.circleMarker([p.lat, p.lon], { radius: 6, color: "#7c3aed", fillOpacity: 0.9 }).bindTooltip(escHtml(fmtTs(p.dts || p.ts)), { direction: "top" }).addTo(phaseLayer);
     });
     if (traceLayer && map.hasLayer(traceLayer)) map.removeLayer(traceLayer);
     if (rawLayerRef && map.hasLayer(rawLayerRef)) map.removeLayer(rawLayerRef);
@@ -7508,7 +7510,7 @@ ${rBlocks.join(",\n")}
     };
     const rawPts = (j.traceRaw || []).map((f) => ({ t: Date.parse(f.properties?.timestamp || "") || 0, ts: f.properties?.timestamp || "", acc: f.properties?.accuracy_m, mv: f.properties?.movement })).filter((p) => p.t > 0).sort((a2, b) => a2.t - b.t);
     const assocPts = (t2) => rawPts.filter((p) => p.t >= t2 - 6e4 && p.t <= t2 + 3e5);
-    const fmtPt = (p) => `${new Date(p.t).toLocaleTimeString(dateLocale(), { hour12: false })}` + (p.acc != null ? ` \xB1${Math.round(p.acc)}m` : "") + (p.mv ? ` ${escHtml(p.mv)}` : "");
+    const fmtPt = (p) => `${new Date(p.t).toLocaleTimeString(dateLocale(), { hour12: false })}` + (p.acc != null ? ` \xB1${Math.round(p.acc)}m` : "") + (p.mv ? ` ${p.mv}` : "");
     const evRows = (j.events || []).slice().sort((x, y) => String(x.ts || x.timestamp || "").localeCompare(String(y.ts || y.timestamp || ""))).map((e) => {
       const type = e.type || e.event || "unknown";
       const icon = Object.entries(EV_ICON).find(([k]) => type.includes(k))?.[1] || "\u2022";

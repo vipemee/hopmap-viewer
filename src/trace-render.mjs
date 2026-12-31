@@ -4,6 +4,7 @@
  * scripts/bench-trace.cjs. Points are { lat, lon, ts, dts, num, f } already sorted by time and
  * already filtered for display (see trace-display.mjs).
  */
+import { escHtml } from './html.mjs';
 import { activityOf } from './phases.mjs';
 import { findGaps, gapLabel, simplifyIndices, pointClass, SIMPLIFY_TOLERANCE_M } from './trace-display.mjs';
 
@@ -87,7 +88,7 @@ export function addHopTrace(L, map, layer, pts, o) {
     const ll = [[a.lat, a.lon], [b.lat, b.lon]];
     const text = gapLabel(g, a, b, o.gapReasonText);
     L.polyline(ll, { color: '#6b7280', weight: 2, opacity: 0.6, dashArray: '10 8', interactive: false }).addTo(layer);
-    L.polyline(ll, { color: '#6b7280', weight: 14, opacity: 0 }).bindTooltip(text, { sticky: true }).addTo(layer);
+    L.polyline(ll, { color: '#6b7280', weight: 14, opacity: 0 }).bindTooltip(escHtml(text), { sticky: true }).addTo(layer);
   });
 
   function lineStyle(motion, b) {
@@ -124,7 +125,7 @@ export function addHopTrace(L, map, layer, pts, o) {
     const pad = L.circleMarker([p.lat, p.lon], odd
       ? { radius, color: '#6b7280', weight: 1.5, dashArray: '2 2', fillColor: '#ffffff', fillOpacity: 0.15, opacity: 0.8 }
       : { radius, color: style.stroke, weight: 1, fillColor: style.pad, fillOpacity: 0.35 + 0.65 * fade, opacity: 0.4 + 0.6 * fade })
-      .bindTooltip(o.label(p), { direction: 'top', offset: [0, -6] });
+      .bindTooltip(escHtml(o.label(p)), { direction: 'top', offset: [0, -6] });
     if (o.onPadClick) pad.on('click', () => o.onPadClick(p));
     pad.addTo(dyn);
     stat.pads++;
