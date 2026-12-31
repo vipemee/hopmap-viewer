@@ -6,6 +6,7 @@ Per-release novelties, by category. Newest first.
 
 ### Fixes
 
+- When Murena's list of files comes back damaged or cut off, a message says so and everything stays as it was. Before, phones could show as "No longer on the server" until the next refresh; the same when one phone's folder was deleted at the moment of the refresh
 - Texts of a trace or of an imported file are always shown as text. Before, a specially made file could put links or fake buttons in the small label of a point on the map (scripts were blocked already)
 
 ### Improvements

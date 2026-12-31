@@ -294,6 +294,7 @@ export default {
   'ui_modal_cancel': '✖ Annuler',
   'ui_close': 'Fermer',
   'not_connected': '(non connecté)',
+  'err_listing_damaged': 'La liste de vos fichiers sur Murena est arrivée abîmée ou coupée. Ce qui était affiché reste ; nouvel essai à la prochaine actualisation.',
   'err_workspace': 'Impossible de lire votre espace de travail ({error}). Nouvel essai à la prochaine actualisation.',
   'tree_unlisted': ' (non listé : la visionneuse ne le lit pas)',
   'tree_show_device': 'Cliquez pour afficher cet appareil sur la carte',

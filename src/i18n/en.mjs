@@ -297,6 +297,7 @@ export default {
   'ui_modal_cancel': '✖ Cancel',
   'ui_close': 'Close',
   'not_connected': '(not connected)',
+  'err_listing_damaged': 'The list of your files on Murena came back damaged or cut off. What was shown before stays; trying again at the next refresh.',
   'err_workspace': 'Cannot read your workspace ({error}). Retrying at the next refresh.',
   'tree_unlisted': ' (not listed: the viewer does not read it)',
   'tree_show_device': 'Click to show this device on the map',

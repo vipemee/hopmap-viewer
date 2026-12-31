@@ -302,6 +302,7 @@
     "ui_modal_cancel": "\u2716 Cancel",
     "ui_close": "Close",
     "not_connected": "(not connected)",
+    "err_listing_damaged": "The list of your files on Murena came back damaged or cut off. What was shown before stays; trying again at the next refresh.",
     "err_workspace": "Cannot read your workspace ({error}). Retrying at the next refresh.",
     "tree_unlisted": " (not listed: the viewer does not read it)",
     "tree_show_device": "Click to show this device on the map",
@@ -972,6 +973,7 @@
     "ui_modal_cancel": "\u2716 Annuler",
     "ui_close": "Fermer",
     "not_connected": "(non connect\xE9)",
+    "err_listing_damaged": "La liste de vos fichiers sur Murena est arriv\xE9e ab\xEEm\xE9e ou coup\xE9e. Ce qui \xE9tait affich\xE9 reste ; nouvel essai \xE0 la prochaine actualisation.",
     "err_workspace": "Impossible de lire votre espace de travail ({error}). Nouvel essai \xE0 la prochaine actualisation.",
     "tree_unlisted": " (non list\xE9 : la visionneuse ne le lit pas)",
     "tree_show_device": "Cliquez pour afficher cet appareil sur la carte",
@@ -5590,6 +5592,7 @@
   var davConnected = false;
   var lastDavCreds = null;
   var dirOf = (p) => p.slice(0, p.lastIndexOf("/"));
+  var scanFailed = "";
   var scanRunner = makeSerialRunner(() => refreshScanNow());
   function refreshScan(opts) {
     return scanRunner(opts);
@@ -5611,13 +5614,16 @@
         const r = await apiFetch("/api/webdav/scan?path=" + encodeURIComponent(DAV_ROOT));
         const body = await r.json().catch(() => ({}));
         if (r.status === 404) return { root: DAV_ROOT, tree: { name: DAV_ROOT, path: DAV_ROOT, type: "dir", children: [] } };
-        if (!r.ok) throw new Error(body.error || "HTTP " + r.status);
+        if (!r.ok) throw Object.assign(new Error(body.error || "HTTP " + r.status), { code: body.code });
         return body;
       });
     } catch (e) {
-      setStatus(t("err_workspace", { error: e.message }), "err");
+      scanFailed = e.code === "badAnswer" ? t("err_listing_damaged") : t("err_workspace", { error: e.message });
+      setStatus(scanFailed, "err");
       return;
     }
+    if (scanFailed && $("davStatus").textContent === scanFailed) setStatus("", "");
+    scanFailed = "";
     scanData = j;
     $("rootPath").textContent = scanData.root;
     renderTree(scanData.tree);

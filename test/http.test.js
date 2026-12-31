@@ -139,12 +139,62 @@ async function statusTests() {
     cloud.before = () => 'offline';
     assert.strictEqual((await get(file(watch))).status, 502);
     console.log('WebDAV errors: 404 stays 404, 401 and 403 are 401, the others 502: OK');
+    cloud.before = null;
+    await listingTests(cloud);
   } finally {
     await cloud.close();
   }
   // The reason of a network error is told to the user.
   assert.match(JSON.parse((await signIn(password)).body.toString('utf8')).error, /ECONNREFUSED/);
   console.log('server that does not answer: the reason is in the message: OK');
+}
+
+/** PD-9: a folder listing is whole or an error. */
+async function listingTests(cloud) {
+  const scan = async () => { const r = await get('/api/webdav/scan?path=HopMap'); return { status: r.status, ...JSON.parse(r.body.toString('utf8')) }; };
+  const names = (n) => [n.name, ...(n.children || []).flatMap(names)];
+  cloud.put('HopMap/solo/dev1/keystore.sealed.viewer', 'x');
+  cloud.put('HopMap/solo/dev1/days/2026-12.sealed', 'x');
+  cloud.put('HopMap/solo/dev2/viewer-delta/1-000001.sealed', 'x');
+  const good = await scan();
+  assert.strictEqual(good.status, 200);
+
+  // Any one of the listings cut on the way.
+  for (const at of ['HopMap', 'HopMap/solo', 'HopMap/solo/dev2', 'HopMap/solo/dev1/days']) {
+    cloud.before = ({ method, path }) => (method === 'PROPFIND' && path === at ? 'cut' : undefined);
+    const got = await scan();
+    assert.deepStrictEqual([got.status, got.tree], [502, undefined], 'cut: ' + at);
+  }
+  // Deleted between the listing of its parent and its own: gone, and the others stay.
+  cloud.before = ({ method, path }) => (method === 'PROPFIND' && path === 'HopMap/solo/dev2' ? { status: 404 } : undefined);
+  const less = await scan();
+  assert.strictEqual(less.status, 200);
+  assert.deepStrictEqual(names(good.tree).filter((n) => !names(less.tree).includes(n)), ['dev2', 'viewer-delta', '1-000001.sealed']);
+  cloud.before = null;
+
+  // As Nextcloud writes it: other namespaces, what a folder does not have in a second propstat, &quot;, escapes, no size.
+  let answer = '';
+  const nextcloud = http.createServer((req, res) => { req.resume(); res.writeHead(207, { 'Content-Type': 'application/xml; charset=utf-8' }); res.end(req.headers.depth === '0' ? whole([entry('')]) : req.url.endsWith('/HopMap') ? answer : whole([entry('HopMap/')])); });
+  const entry = (rel, file) => `<d:response><d:href>/remote.php/webdav/${rel}</d:href><d:propstat><d:prop><d:getetag>&quot;65f0c0ffee&quot;</d:getetag>${file ? '<d:getcontentlength>12</d:getcontentlength>' : ''}<d:getlastmodified>Thu, 31 Dec 2026 08:00:00 GMT</d:getlastmodified><d:resourcetype>${file ? '' : '<d:collection/>'}</d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status></d:propstat>${file ? '' : '<d:propstat><d:prop><d:getcontentlength/></d:prop><d:status>HTTP/1.1 404 Not Found</d:status></d:propstat>'}</d:response>`;
+  const whole = (entries) => `<?xml version="1.0"?>\n<d:multistatus xmlns:d="DAV:" xmlns:s="http://sabredav.org/ns" xmlns:oc="http://owncloud.org/ns" xmlns:nc="http://nextcloud.org/ns">${entries.join('')}</d:multistatus>\n`;
+  await new Promise((r) => nextcloud.listen(0, '127.0.0.1', r));
+  try {
+    assert.strictEqual((await request('POST', '/api/webdav/login', { body: JSON.stringify({ server: `http://127.0.0.1:${nextcloud.address().port}`, login: 'u', password: 'p' }) })).status, 200);
+    answer = whole([entry('HopMap/'), entry('HopMap/My%20caf%c3%a9%20%26%20%5cco/'), entry('HopMap/100%25%20(1).txt', true)]);
+    const { status, tree } = await scan();
+    assert.strictEqual(status, 200);
+    assert.deepStrictEqual(tree.children.map((c) => [c.name, c.type, c.size, c.mtime]), [['My café & \\co', 'dir', undefined, undefined], ['100% (1).txt', 'file', 12, '2026-12-31T08:00:00.000Z']]);
+    const damaged = {
+      'an empty answer': '', 'a page of another server': '<html><body>Sign in</body></html>', 'no end': answer.slice(0, -30), 'half of it': answer.slice(0, answer.length / 2),
+      'without the folder itself': whole([entry('HopMap/a', true)]), 'another folder': whole([entry('Other/a/b/', false)]), 'a name that cannot be read': whole([entry('HopMap/'), entry('HopMap/%E0%A4%A')]), 'a file': whole([entry('HopMap', true)]),
+    };
+    for (const [what, xml] of Object.entries(damaged)) {
+      answer = xml;
+      const got = await scan();
+      assert.deepStrictEqual([got.status, got.code, got.tree], [502, 'badAnswer', undefined], what);
+    }
+  } finally { nextcloud.close(); nextcloud.closeAllConnections(); }
+  console.log('folder listing: as Nextcloud writes it; damaged or cut anywhere = an error, a folder deleted meanwhile = gone: OK');
 }
 
 (async () => {

@@ -104,7 +104,7 @@ const MAX_PUT_BYTES = 1024 * 1024; // pairing files are a few KB; refuse anythin
  * and the server binds to 127.0.0.1 — the WebDAV password never leaves the machine
  * except to Murena itself over TLS. Endpoints:
  *   POST /api/webdav/login  {server, login, password}  -> probes the account base
- *   GET  /api/webdav/scan?path=...   PROPFIND Depth:1 tree (same shape as /api/scan)
+ *   GET  /api/webdav/scan?path=...   folder tree { name, path, type, children | size, mtime }
  *   GET  /api/webdav/file?path=...   raw file content
  */
 
@@ -133,7 +133,7 @@ function davRequest(method, urlStr, headers, body) {
       const chunks = [];
       let complete = false;
       res.on('data', (c) => chunks.push(c));
-      res.on('end', () => { complete = true; resolve({ status: res.statusCode, headers: res.headers, data: Buffer.concat(chunks) }); });
+      res.on('end', () => { if (!res.complete) return; complete = true; resolve({ status: res.statusCode, headers: res.headers, data: Buffer.concat(chunks) }); });
       // CR-B2: an answer cut in the middle emits 'aborted' / 'close' (no 'end', no 'error' without a listener):
       // without these the promise never settles and the local request hangs forever.
       const cut = () => { if (!complete) reject(new Error('WebDAV answer cut off before its end')); };
@@ -160,7 +160,7 @@ async function davClient(base, login, password) {
 
 const PROPFIND_BODY = Buffer.from('<?xml version="1.0" encoding="utf-8"?>' +
   '<propfind xmlns="DAV:"><prop><getcontentlength/><getlastmodified/><resourcetype/></prop></propfind>');
-const propfind = (depth) => ({ headers: { Depth: String(depth), 'Content-Type': 'application/xml; charset=utf-8' }, body: PROPFIND_BODY });
+const probe = () => ({ headers: { Depth: '0', 'Content-Type': 'application/xml; charset=utf-8' }, body: PROPFIND_BODY });
 
 /* ---------- path policy (CR-S1) ----------
  * The proxy only ever touches the HopMap/ subtree of the account, whatever the page asks:
@@ -202,58 +202,36 @@ function apiStatus(code) {
   return 502;
 }
 
-/** Minimal multistatus parser -> [{ href, size, mtime, collection }]. The library's own refuses a whole listing
- *  that is not as expected; the viewer shows what there is. */
-function parsePropfind(xml) {
-  const out = [];
-  const re = /<(?:[a-zA-Z0-9]+:)?response>([\s\S]*?)<\/(?:[a-zA-Z0-9]+:)?response>/g;
-  let m;
-  while ((m = re.exec(xml))) {
-    const b = m[1];
-    const tag = (name) => (b.match(new RegExp('<(?:[a-zA-Z0-9]+:)?' + name + '>([\\s\\S]*?)<\\/(?:[a-zA-Z0-9]+:)?' + name + '>')) || [])[1];
-    const rt = tag('resourcetype') || '';
-    out.push({
-      href: decodeURIComponent(tag('href') || '').replace(/\/+$/, ''),
-      size: parseInt(tag('getcontentlength') || '0', 10) || 0,
-      mtime: tag('getlastmodified') || '',
-      collection: /<(?:[a-zA-Z0-9]+:)?collection/.test(rt),
-    });
-  }
-  return out;
-}
-
 /** CR-I1: the folders whose content the viewer reads, so the only ones listed at each refresh: HopMap/,
  *  HopMap/solo/, each device folder, and its viewer-delta/ and days/. Any other folder (hist/ with up to
  *  30 day folders of 288 files, pos/, pairing/, ...) is shown in the tree but not opened ("unlisted"). */
 const SCAN_INTO = [/^HopMap$/, /^HopMap\/solo$/, /^HopMap\/solo\/[^/]+$/, /^HopMap\/solo\/[^/]+\/(viewer-delta|days)$/];
 const scanInto = (rel) => SCAN_INTO.some((re) => re.test(rel));
 
-/** PROPFIND Depth:1 listing -> folder tree for the UI, going down only into the folders the viewer reads
- *  (scanInto). Sub-folders are listed in parallel. File contents are never downloaded here. */
-async function davScan(dav, relDir, depth = 0) {
-  if (depth > 6) return { name: relDir.split('/').pop(), path: relDir, type: 'dir', children: [] };
-  const url = dav.url('read', relDir);
-  const res = await dav.send('PROPFIND', url, 'list', propfind(1));
-  if (res.status < 200 || res.status >= 300) {
-    const err = new Error(res.status === 401 || res.status === 403 ? 'HTTP ' + res.status + ': WebDAV credentials rejected' : 'PROPFIND HTTP ' + res.status);
-    err.status = apiStatus(res.status);
-    throw err;
-  }
-  const entries = parsePropfind(res.data.toString('utf8'));
-  const selfHref = decodeURIComponent(new URL(url).pathname).replace(/\/+$/, '');
+/** A folder tree for the UI, going down only into the folders the viewer reads (scanInto). Sub-folders are listed in
+ *  parallel; file contents are never downloaded here. Each listing is whole or an error (PD-9): one that is damaged or
+ *  cut fails the scan, so that a phone never looks deleted because of it. */
+async function davScan(dav, relDir) {
   const node = { name: relDir.split('/').pop(), path: relDir, type: 'dir', children: [] };
   const subdirs = [];
-  for (const e of entries) {
-    if (e.href === selfHref) continue; // the folder itself
-    const name = e.href.split('/').pop();
-    const rel = relDir + '/' + name;
-    if (e.collection && scanInto(rel)) subdirs.push(davScan(dav, rel, depth + 1));
-    else if (e.collection) node.children.push({ name, path: rel, type: 'dir', children: [], unlisted: true });
-    else node.children.push({ name, path: rel, type: 'file', size: e.size, mtime: e.mtime ? new Date(e.mtime).toISOString() : '' });
+  for (const { name, path: rel, folder, size, modified } of await dav.list(relDir)) {
+    if (!folder) node.children.push({ name, path: rel, type: 'file', size, mtime: modified ? new Date(modified).toISOString() : '' });
+    // A name that cannot be asked for (a backslash, a control character) is shown, not opened.
+    else if (!scanInto(rel) || /[\\\u0000-\u001f\u007f]/.test(name)) node.children.push({ name, path: rel, type: 'dir', children: [], unlisted: true });
+    // Deleted since its parent was listed: it is not there. A 404 of the scan itself would say that nothing is.
+    else subdirs.push(davScan(dav, rel).catch((e) => { if (e.code !== 'notFound') throw e; return null; }));
   }
-  node.children.push(...(await Promise.all(subdirs)));
+  node.children.push(...(await Promise.all(subdirs)).filter(Boolean));
   node.children.sort((a, b) => (a.type === b.type ? a.name.localeCompare(b.name) : a.type === 'dir' ? -1 : 1));
   return node;
+}
+
+/** What the page is told of a scan that failed: { status, body }; [code] 'badAnswer' is a listing damaged or cut. */
+function scanError(e) {
+  if (e.code === 'badAnswer') return { status: 502, body: { error: 'the folder listing is damaged or cut off', code: 'badAnswer' } };
+  if (!e.status) return { status: 502, body: { error: String(e.message || e) } };
+  const denied = e.status === 401 || e.status === 403;
+  return { status: apiStatus(e.status), body: { error: denied ? 'HTTP ' + e.status + ': WebDAV credentials rejected' : 'PROPFIND HTTP ' + e.status } };
 }
 
 /**
@@ -284,14 +262,14 @@ function createServer(opts = {}) {
           const password = String(creds.password || '');
           if (!login || !password) { sendJson(res, 400, { error: 'login and password required' }); return; }
           const { basic } = await pond();
-          const probe = propfind(0);
-          const headers = { Authorization: basic(login, password), 'User-Agent': USER_AGENT, ...probe.headers };
+          const asked = probe();
+          const headers = { Authorization: basic(login, password), 'User-Agent': USER_AGENT, ...asked.headers };
           const bases = [server + '/remote.php/webdav/', server + '/remote.php/dav/files/' + encodeURIComponent(login) + '/'];
           let lastErr = null;
           for (const base of bases) {
             try {
-              const r = await davRequest('PROPFIND', base, headers, probe.body);
-              if (r.status === 200 || r.status === 207) {
+              const r = await davRequest('PROPFIND', base, headers, asked.body);
+              if (r.status === 207) {
                 davSession = { base, dav: await davClient(base, login, password) }; // memory only, never persisted
                 sendJson(res, 200, { ok: true, base });
                 return;
@@ -324,7 +302,7 @@ function createServer(opts = {}) {
       const sess = davSession; // a logout during the scan must not break it
       davScan(sess.dav, rel)
         .then((tree) => sendJson(res, 200, { root: sess.base + rel, tree }))
-        .catch((e) => sendJson(res, e.status || 502, { error: String(e.message || e) }));
+        .catch((e) => { const { status, body } = scanError(e); sendJson(res, status, body); });
       return;
     }
 

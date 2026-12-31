@@ -11,7 +11,7 @@ Legend: `[ ]` open · `[~]` partly done · `[x]` done · **(user)** needs the ow
 In this order, one or more commits each. The details of each point are under its own id below (CR-*, PD-*).
 - [x] B10-1 **CR-S2** Every value of a trace, an imported file or the server is escaped where HTML is written, Leaflet tooltips and popups included; end-to-end test with a hostile import.
 - [x] B10-2 **CR-S3** Fuses in the built program, guard for any future webContents, Electron patch update, a check of the shipped Electron version.
-- [ ] B10-3 **PD-9** The library's strict folder listing: a damaged or cut answer is an error, never phones "No longer on the server"; the last good list stays.
+- [x] B10-3 **PD-9** The library's strict folder listing: a damaged or cut answer is an error, never phones "No longer on the server"; the last good list stays.
 - [ ] B10-4 **PD-6** Murena sign-in through the browser, with Cancel, and the app password taken back on "Forget saved account". Typing an app password stays the second choice.
 - [ ] B10-5 **CR-I2** Freeze when a trace opens: measure `drawTraceSets` with about 25,000 points, then fix what the measurement shows.
 - [ ] B10-6 **CR-C1** `src/main.js` split into modules without a change of behaviour, with CR-C3, CR-C4, CR-C5 and the open part of CR-I3 (unit tests of the store loader).
@@ -26,7 +26,7 @@ The viewer takes from [pond-desktop](https://github.com/vipemee/pond-desktop) (c
 - [ ] PD-6 Later change (decided 2026-12-31): browser sign-in (Login Flow v2). It needs its own step in the pairing window, cancelling, and taking the app password back when the account is forgotten.
 - [x] PD-7 `test/e2e-pairing.cjs` failed between 00:00 and 01:00 local time, also before this change: its fake phone is "still since" one hour ago, and the viewer then rightly shows the date too. The patterns now ask for that very date when the time is of another day, and for none otherwise.
 - [ ] PD-8 Once the library gives the reason of a network error and a raw answer, its request can replace the one kept in `server.js`.
-- [ ] PD-9 Later change (decided 2026-12-31): the library's strict folder listing in place of the tolerant one, so that a damaged answer is an error and not phones "No longer on the server".
+- [x] PD-9 Later change (decided 2026-12-31): the library's strict folder listing in place of the tolerant one, so that a damaged answer is an error and not phones "No longer on the server". **Done** (branch viewer-beta10). What the library refuses and the viewer accepted: an answer that does not end with `</multistatus>`, a status 2xx other than 207, a listing without the folder itself or with an entry of another depth, a name that cannot be read. Sabre/DAV, in Nextcloud and Murena, never answers so for a folder that is there. An address where Nextcloud answers other paths than it is asked (a proxy that rewrites them) did not work before either. Also found: a phone folder deleted during the scan made the whole scan answer 404, which the page took for "no HopMap folder", so all phones "No longer on the server": now only that folder is gone. Tests: test/http.test.js, test/e2e-update.cjs. Not tried on the real Murena server (owner test).
 
 ## One category "Vehicle" (V-FB6, owner decision 2026-12-28, branch feat/vehicle-merge)
 Contract: hopmap draft PR #10, docs/DAYS.md section 2 (FB6).

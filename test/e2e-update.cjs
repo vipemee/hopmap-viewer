@@ -83,6 +83,19 @@ async function run() {
   assert.strictEqual(await js(`window.electronStore.readImport(${JSON.stringify(inData('account.sealed'))})`), null, 'only files of the history');
   ok('files saved by an earlier version: trace opened, sign-in and import history kept');
 
+  // PD-9: a folder listing cut on its way: the phone stays in the list with its trace, nothing is forgotten.
+  const phones = `document.getElementById('deviceList').textContent + document.querySelectorAll('.frog-icon').length`;
+  const before = await js(phones);
+  cloud.before = ({ method, path: p }) => (method === 'PROPFIND' && p === 'HopMap/solo' ? 'cut' : undefined);
+  await js(`document.getElementById('refreshBtn').click()`);
+  await waitFor(`/Cannot read your workspace .*cut off/.test(document.getElementById('davStatus').textContent)`, 'the message of a cut listing');
+  assert.strictEqual(await js(phones), before);
+  assert.strictEqual((await js(`window.electronSecret.get()`)).value, pairing);
+  cloud.before = null;
+  await js(`document.getElementById('refreshBtn').click()`);
+  await waitFor(`/Trace 3 pt\\(s\\)/.test(document.getElementById('davStatus').textContent)`, 'the message gone at the next refresh');
+  ok('cut folder listing: a message, the phone and its trace stay');
+
   // What the app writes is the same kind of file: earlier versions read it.
   assert.strictEqual(await js(`window.electronSecret.set(${JSON.stringify(pairing)})`), true);
   assert.strictEqual((await safeStorage.decryptStringAsync(fs.readFileSync(inData('account.sealed')))).result, pairing);

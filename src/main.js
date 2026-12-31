@@ -100,6 +100,7 @@ const dirOf = (p) => p.slice(0, p.lastIndexOf('/'));
 
 /* CR-B3: one refresh at a time. The 30 s timer skips while one runs; another caller (Forget, pairing, Refresh)
  * gets one more pass after it. Never await refreshScan() from inside refreshScanNow (it would wait for itself). */
+let scanFailed = ''; // what the last refresh said when it failed; '' after a good one
 const scanRunner = makeSerialRunner(() => refreshScanNow());
 function refreshScan(opts) { return scanRunner(opts); }
 
@@ -120,13 +121,17 @@ async function refreshScanNow() {
       const r = await apiFetch('/api/webdav/scan?path=' + encodeURIComponent(DAV_ROOT));
       const body = await r.json().catch(() => ({}));
       if (r.status === 404) return { root: DAV_ROOT, tree: { name: DAV_ROOT, path: DAV_ROOT, type: 'dir', children: [] } };
-      if (!r.ok) throw new Error(body.error || 'HTTP ' + r.status);
+      if (!r.ok) throw Object.assign(new Error(body.error || 'HTTP ' + r.status), { code: body.code });
       return body;
     });
   } catch (e) {
-    setStatus(t('err_workspace', { error: e.message }), 'err');
+    // The last good list stays (scanData): a phone is never "No longer on the server" because of an answer that failed.
+    scanFailed = e.code === 'badAnswer' ? t('err_listing_damaged') : t('err_workspace', { error: e.message });
+    setStatus(scanFailed, 'err');
     return;
   }
+  if (scanFailed && $('davStatus').textContent === scanFailed) setStatus('', '');
+  scanFailed = '';
   scanData = j;
   $('rootPath').textContent = scanData.root;
   renderTree(scanData.tree);
