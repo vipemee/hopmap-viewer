@@ -62,6 +62,7 @@ const look = `(async () => {
   }
   document.getElementById('geojsonSection').open = true; await soon(); check('GeoJSON text');
   if (!document.getElementById('geojsonRaw').textContent.includes('pwn')) bad.push('the GeoJSON text is empty');
+  if (document.querySelectorAll('.gj-point.active').length !== 1) bad.push('the selected point is not marked in the GeoJSON text');
   for (const v of ['viewPhases', 'viewDays', 'viewStats', 'viewAnalysis', 'viewMap']) { document.getElementById(v).click(); await soon(); check(v); }
   document.getElementById('advCompareBtn').click(); await soon(); check('compare');
   document.getElementById('viewMap').click();

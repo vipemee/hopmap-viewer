@@ -1101,23 +1101,43 @@ function setSelCircle(p) {
   }
 }
 
-/** Renders the GeoJSON text view: filtered + raw traces as per-point blocks (highlightable).
- * Blocks are emitted in navigation order (sorted by ts) so data-idx/data-ridx match ← → steps. */
+/** The GeoJSON text view: filtered + raw traces as per-point blocks (highlightable), in navigation order (sorted by ts) so
+ * that data-idx/data-ridx match the ← → steps. It is written when the section is opened: for a big trace it is by far the
+ * longest work of an opening (CR-I2). */
+let gjShown = null; // the points the text must show: { fPts, rPts, written }
 function renderGeojsonBrowsable(fPts, rPts) {
-  const el = $('geojsonRaw');
-  const sec = $('geojsonSection');
-  if (!el || !sec) return;
-  sec.hidden = false;
-  const fBlocks = (fPts || []).map((p, i) =>
-    `<span class="gj-point" data-idx="${i}">${escHtml(JSON.stringify(p.f, null, 2))}</span>`);
-  const rBlocks = (rPts || []).map((p, i) =>
-    `<span class="gj-point raw-pt" data-ridx="${i}">${escHtml(JSON.stringify(p.f, null, 2))}</span>`);
-  el.innerHTML =
+  if (!$('geojsonRaw') || !$('geojsonSection')) return;
+  $('geojsonSection').hidden = false;
+  $('geojsonRaw').textContent = '';
+  gjShown = { fPts: fPts || [], rPts: rPts || [], written: false };
+  writeGeojson();
+}
+
+function writeGeojson() {
+  if (!gjShown || gjShown.written || !$('geojsonSection').open) return;
+  gjShown.written = true;
+  const blocks = (pts, cls, attr) => pts.map((p, i) =>
+    `<span class="${cls}" ${attr}="${i}">${escHtml(JSON.stringify(p.f, null, 2))}${i < pts.length - 1 ? ',' : ''}</span>`).join('');
+  $('geojsonRaw').innerHTML =
     `<span class="gj-label f-label"></span>\n` +
-    `{\n  "type": "FeatureCollection",\n  "features": [\n${fBlocks.join(',\n')}\n  ]\n}\n\n` +
+    `{\n  "type": "FeatureCollection",\n  "features": [\n${blocks(gjShown.fPts, 'gj-point', 'data-idx')}  ]\n}\n\n` +
     `<span class="gj-label r-label"></span>\n` +
-    `[\n${rBlocks.join(',\n')}\n]`;
+    `[\n${blocks(gjShown.rPts, 'gj-point raw-pt', 'data-ridx')}]`;
   updateGjLabels();
+}
+$('geojsonSection')?.addEventListener('toggle', () => { writeGeojson(); markGeojsonPoint(); });
+
+/** Highlights the selected point in the GeoJSON text, when that is open. */
+function markGeojsonPoint() {
+  if (!gjShown?.written || !$('geojsonSection').open) return;
+  $('geojsonRaw').querySelector('.gj-point.active')?.classList.remove('active');
+  const raw = viewMode === 'raw';
+  const p = currentStepPts()[stepIdx];
+  if (!p) return;
+  const el = $('geojsonRaw').querySelector(`.gj-point[${raw ? 'data-ridx' : 'data-idx'}="${raw ? (rawIdxOf.get(p) ?? stepIdx) : stepIdx}"]`);
+  if (!el) return;
+  el.classList.add('active');
+  el.scrollIntoView({ block: 'center' });
 }
 
 /** Updates the GeoJSON section labels to show which section ← → currently steps through. */
@@ -1225,14 +1245,7 @@ function stepTo(i) {
     .addTo(map)
     .bindTooltip(escHtml(`#${p.num} —${fmtTs(p.dts || p.ts)}` + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : '') + (rejected ? t('tip_rejected') : '') + (viewMode === 'raw' && provGroups.get(p.ts)?.length ? t('tip_provisional', { n: provGroups.get(p.ts).length }) : '')), { direction: 'top' });
   setSelCircle(p); // accuracy circle of the selected point
-  document.querySelectorAll('.gj-point.active').forEach((e) => e.classList.remove('active'));
-  const attr = viewMode === 'raw' ? 'data-ridx' : 'data-idx';
-  const ridx = viewMode === 'raw' ? (rawIdxOf.get(p) ?? stepIdx) : stepIdx;
-  const el = document.querySelector(`.gj-point[${attr}="${ridx}"]`);
-  if (el) {
-    el.classList.add('active');
-    el.scrollIntoView({ block: 'center' });
-  }
+  markGeojsonPoint();
   renderPointInfo(p, rejected);
   setStatus(t('point_status', { n: p.num, i: stepIdx + 1, total: pts.length, kind: t('kind_' + viewMode), at: fmtTs(p.dts || p.ts) }) + (p.f.properties?.accuracy_m ? t('point_status_acc', { m: Math.round(p.f.properties.accuracy_m) }) : '') + (rejected ? t('point_status_rejected') : ''), rejected ? 'err' : 'ok');
   // Focus the point so the accuracy circle is fully visible: fit the circle's bounds
@@ -1511,6 +1524,18 @@ async function drawTraceSetsBusy(allSets) {
   await busy.run(t('busy_drawing', { n }), async () => { await nextFrame(); drawTraceSets(allSets); }, { delayMs: 0, errorText: (e) => t('err_drawing', { error: e.message }), swallow: true });
 }
 
+/** A map layer whose content is made the first time it is shown: thousands of raw points cost nothing until then. */
+function layerWhenShown(fill) {
+  const layer = L.layerGroup();
+  const onAdd = layer.onAdd;
+  layer.onAdd = function (m) {
+    layer.onAdd = onAdd;
+    fill(layer); // each one goes on the map as it is added
+    return this;
+  };
+  return layer;
+}
+
 function drawTraceSets(allSets) {
   const sets = applyRange(allSets);
   const ri = $('rangeInfo');
@@ -1541,23 +1566,23 @@ stepPts = currentStepPts();
   const filteredTs = filteredTsSet;
 
   // Raw layer (drawn under the filtered one); click → highlight in the GeoJSON view.
-  const rawLayer = L.layerGroup();
-  rawPts.forEach((p, i) => {
+  const tip = (key, p) => () => escHtml(t(key, { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : ''));
+  const tipAt = { direction: 'top', offset: [0, -6] };
+  const rawLayer = layerWhenShown((layer) => rawPts.forEach((p, i) => {
     L.circleMarker([p.lat, p.lon], { radius: 3, color: '#d97706', fillOpacity: 0.7 })
-      .bindTooltip(escHtml(t('map_raw_tip', { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : '')), { direction: 'top', offset: [0, -6] })
+      .bindTooltip(tip('map_raw_tip', p), tipAt)
       .on('click', () => { followPosition = false; updateFollowBtn(); selectRaw(i); })
-      .addTo(rawLayer);
-  });
+      .addTo(layer);
+  }));
 
   // Rejected layer: raw points NOT in the filtered trace (discarded by the accuracy filter).
-  const rejectedLayer = L.layerGroup();
-  rawPts.forEach((p) => {
+  const rejectedLayer = layerWhenShown((layer) => rawPts.forEach((p) => {
     if (!filteredTs.has(p.ts)) {
       L.circleMarker([p.lat, p.lon], { radius: 4, color: '#dc2626', fillOpacity: 0.8 })
-        .bindTooltip(escHtml(t('map_rejected_tip', { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : '')), { direction: 'top', offset: [0, -6] })
-        .addTo(rejectedLayer);
+        .bindTooltip(tip('map_rejected_tip', p), tipAt)
+        .addTo(layer);
     }
-  });
+  }));
 
   // Filtered layer: polyline + markers + current position; click → ← → cursor + GeoJSON highlight.
   const filteredLayer = L.layerGroup();
@@ -1852,6 +1877,7 @@ function renderPhases() {
   }
   const cards = phaseCards(pts, phaseRecords(daysState.map));
   lastPhases = cards;
+  if (host.hidden) { host.innerHTML = ''; renderPhaseTimeline(); return; } // the page is written when it is shown (showView)
   const steps = cards.map((c, n) => {
     const meta = actMeta(c.activity);
     const q = phaseQualityText(c), nums = phaseNumbersText(c);
@@ -1945,7 +1971,7 @@ function renderPhasesView() {
 /** Renders the Phases page for a single phase: what the phone says about it + a table of all its points. */
 function showPhaseDetail(n) {
   const host = $('phasesView');
-  if (!host) return;
+  if (!host || host.hidden) return;
   const ph = lastPhases[n];
   if (!ph) { renderPhases(); return; }
   const meta = actMeta(ph.activity);
@@ -2041,7 +2067,9 @@ function showView(v) {
   if (!mapWrap || !rv || !cv) return;
   mapWrap.hidden = v !== 'map';
   rv.hidden = v !== 'analysis';
+  const phasesOpen = v === 'phases' && pv && pv.hidden;
   if (pv) pv.hidden = v !== 'phases';
+  if (phasesOpen) renderPhasesView();
   cv.hidden = v !== 'compare';
   bMap && bMap.classList.toggle('on', v === 'map');
   bAna && bAna.classList.toggle('on', v === 'analysis');

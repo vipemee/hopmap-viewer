@@ -6602,26 +6602,44 @@
       selCircle = L.circle([p.lat, p.lon], { radius: acc, color: "#f59e0b", opacity: 0.6, fillOpacity: 0.08 }).addTo(map);
     }
   }
+  var gjShown = null;
   function renderGeojsonBrowsable(fPts, rPts) {
-    const el = $("geojsonRaw");
-    const sec = $("geojsonSection");
-    if (!el || !sec) return;
-    sec.hidden = false;
-    const fBlocks = (fPts || []).map((p, i) => `<span class="gj-point" data-idx="${i}">${escHtml(JSON.stringify(p.f, null, 2))}</span>`);
-    const rBlocks = (rPts || []).map((p, i) => `<span class="gj-point raw-pt" data-ridx="${i}">${escHtml(JSON.stringify(p.f, null, 2))}</span>`);
-    el.innerHTML = `<span class="gj-label f-label"></span>
+    if (!$("geojsonRaw") || !$("geojsonSection")) return;
+    $("geojsonSection").hidden = false;
+    $("geojsonRaw").textContent = "";
+    gjShown = { fPts: fPts || [], rPts: rPts || [], written: false };
+    writeGeojson();
+  }
+  function writeGeojson() {
+    if (!gjShown || gjShown.written || !$("geojsonSection").open) return;
+    gjShown.written = true;
+    const blocks = (pts, cls, attr) => pts.map((p, i) => `<span class="${cls}" ${attr}="${i}">${escHtml(JSON.stringify(p.f, null, 2))}${i < pts.length - 1 ? "," : ""}</span>`).join("");
+    $("geojsonRaw").innerHTML = `<span class="gj-label f-label"></span>
 {
   "type": "FeatureCollection",
   "features": [
-${fBlocks.join(",\n")}
-  ]
+${blocks(gjShown.fPts, "gj-point", "data-idx")}  ]
 }
 
 <span class="gj-label r-label"></span>
 [
-${rBlocks.join(",\n")}
-]`;
+${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     updateGjLabels();
+  }
+  $("geojsonSection")?.addEventListener("toggle", () => {
+    writeGeojson();
+    markGeojsonPoint();
+  });
+  function markGeojsonPoint() {
+    if (!gjShown?.written || !$("geojsonSection").open) return;
+    $("geojsonRaw").querySelector(".gj-point.active")?.classList.remove("active");
+    const raw = viewMode === "raw";
+    const p = currentStepPts()[stepIdx];
+    if (!p) return;
+    const el = $("geojsonRaw").querySelector(`.gj-point[${raw ? "data-ridx" : "data-idx"}="${raw ? rawIdxOf.get(p) ?? stepIdx : stepIdx}"]`);
+    if (!el) return;
+    el.classList.add("active");
+    el.scrollIntoView({ block: "center" });
   }
   function updateGjLabels() {
     const fl = document.querySelector(".gj-label.f-label");
@@ -6718,14 +6736,7 @@ ${rBlocks.join(",\n")}
     }
     stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: rejected ? "#dc2626" : "#f59e0b", weight: 3, fillColor: rejected ? "#dc2626" : "#f59e0b", fillOpacity: 0.9 }).addTo(map).bindTooltip(escHtml(`#${p.num} \u2014${fmtTs(p.dts || p.ts)}` + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : "") + (rejected ? t("tip_rejected") : "") + (viewMode === "raw" && provGroups.get(p.ts)?.length ? t("tip_provisional", { n: provGroups.get(p.ts).length }) : "")), { direction: "top" });
     setSelCircle(p);
-    document.querySelectorAll(".gj-point.active").forEach((e) => e.classList.remove("active"));
-    const attr = viewMode === "raw" ? "data-ridx" : "data-idx";
-    const ridx = viewMode === "raw" ? rawIdxOf.get(p) ?? stepIdx : stepIdx;
-    const el = document.querySelector(`.gj-point[${attr}="${ridx}"]`);
-    if (el) {
-      el.classList.add("active");
-      el.scrollIntoView({ block: "center" });
-    }
+    markGeojsonPoint();
     renderPointInfo(p, rejected);
     setStatus(t("point_status", { n: p.num, i: stepIdx + 1, total: pts.length, kind: t("kind_" + viewMode), at: fmtTs(p.dts || p.ts) }) + (p.f.properties?.accuracy_m ? t("point_status_acc", { m: Math.round(p.f.properties.accuracy_m) }) : "") + (rejected ? t("point_status_rejected") : ""), rejected ? "err" : "ok");
     if (selCircle) map.flyToBounds(selCircle.getBounds().pad(0.2), { maxZoom: 18 });
@@ -6987,6 +6998,16 @@ ${rBlocks.join(",\n")}
       drawTraceSets(allSets);
     }, { delayMs: 0, errorText: (e) => t("err_drawing", { error: e.message }), swallow: true });
   }
+  function layerWhenShown(fill2) {
+    const layer = L.layerGroup();
+    const onAdd = layer.onAdd;
+    layer.onAdd = function(m) {
+      layer.onAdd = onAdd;
+      fill2(layer);
+      return this;
+    };
+    return layer;
+  }
   function drawTraceSets(allSets) {
     const sets = applyRange(allSets);
     const ri = $("rangeInfo");
@@ -7014,20 +7035,20 @@ ${rBlocks.join(",\n")}
     const filteredPts = filteredPtsArr;
     const rawPts = rawPtsArr;
     const filteredTs = filteredTsSet;
-    const rawLayer = L.layerGroup();
-    rawPts.forEach((p, i) => {
-      L.circleMarker([p.lat, p.lon], { radius: 3, color: "#d97706", fillOpacity: 0.7 }).bindTooltip(escHtml(t("map_raw_tip", { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : "")), { direction: "top", offset: [0, -6] }).on("click", () => {
+    const tip = (key, p) => () => escHtml(t(key, { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : ""));
+    const tipAt = { direction: "top", offset: [0, -6] };
+    const rawLayer = layerWhenShown((layer) => rawPts.forEach((p, i) => {
+      L.circleMarker([p.lat, p.lon], { radius: 3, color: "#d97706", fillOpacity: 0.7 }).bindTooltip(tip("map_raw_tip", p), tipAt).on("click", () => {
         followPosition = false;
         updateFollowBtn();
         selectRaw(i);
-      }).addTo(rawLayer);
-    });
-    const rejectedLayer = L.layerGroup();
-    rawPts.forEach((p) => {
+      }).addTo(layer);
+    }));
+    const rejectedLayer = layerWhenShown((layer) => rawPts.forEach((p) => {
       if (!filteredTs.has(p.ts)) {
-        L.circleMarker([p.lat, p.lon], { radius: 4, color: "#dc2626", fillOpacity: 0.8 }).bindTooltip(escHtml(t("map_rejected_tip", { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : "")), { direction: "top", offset: [0, -6] }).addTo(rejectedLayer);
+        L.circleMarker([p.lat, p.lon], { radius: 4, color: "#dc2626", fillOpacity: 0.8 }).bindTooltip(tip("map_rejected_tip", p), tipAt).addTo(layer);
       }
-    });
+    }));
     const filteredLayer = L.layerGroup();
     if (filteredPts.length) {
       const latlngs = filteredPts.map((p) => [p.lat, p.lon]);
@@ -7292,6 +7313,11 @@ ${rBlocks.join(",\n")}
     }
     const cards = phaseCards(pts, phaseRecords(daysState.map));
     lastPhases = cards;
+    if (host.hidden) {
+      host.innerHTML = "";
+      renderPhaseTimeline();
+      return;
+    }
     const steps = cards.map((c, n) => {
       const meta = actMeta(c.activity);
       const q = phaseQualityText(c), nums = phaseNumbersText(c);
@@ -7377,7 +7403,7 @@ ${rBlocks.join(",\n")}
   }
   function showPhaseDetail(n) {
     const host = $("phasesView");
-    if (!host) return;
+    if (!host || host.hidden) return;
     const ph = lastPhases[n];
     if (!ph) {
       renderPhases();
@@ -7482,7 +7508,9 @@ ${rBlocks.join(",\n")}
     if (!mapWrap || !rv || !cv) return;
     mapWrap.hidden = v !== "map";
     rv.hidden = v !== "analysis";
+    const phasesOpen = v === "phases" && pv && pv.hidden;
     if (pv) pv.hidden = v !== "phases";
+    if (phasesOpen) renderPhasesView();
     cv.hidden = v !== "compare";
     bMap && bMap.classList.toggle("on", v === "map");
     bAna && bAna.classList.toggle("on", v === "analysis");
