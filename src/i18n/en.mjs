@@ -314,6 +314,7 @@ export default {
   'err_read_trace': 'Cannot read the trace of {name}: {error}. Retrying at the next refresh.',
   'err_copy_incomplete': 'The copy of {name} on the server is empty or incomplete. Read again when the phone replaces it.',
   'err_key_stale': 'The saved key no longer opens this phone\'s trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (🔗). Not retrying until the file changes.',
+  'older_copy': 'The server returned an older copy of this phone\'s data: it was refused. What was already on screen stays until the phone sends a new copy.',
   'trace_status': 'Trace {n} pt(s) / {raw} — {snapshot}',
   'trace_raw_on_phone': 'raw stays on the phone',
   'trace_raw_count': 'raw {n} pt(s)',

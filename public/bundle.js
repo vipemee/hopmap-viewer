@@ -319,6 +319,7 @@
     "err_read_trace": "Cannot read the trace of {name}: {error}. Retrying at the next refresh.",
     "err_copy_incomplete": "The copy of {name} on the server is empty or incomplete. Read again when the phone replaces it.",
     "err_key_stale": `The saved key no longer opens this phone's trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (\u{1F517}). Not retrying until the file changes.`,
+    "older_copy": "The server returned an older copy of this phone's data: it was refused. What was already on screen stays until the phone sends a new copy.",
     "trace_status": "Trace {n} pt(s) / {raw} \u2014 {snapshot}",
     "trace_raw_on_phone": "raw stays on the phone",
     "trace_raw_count": "raw {n} pt(s)",
@@ -989,6 +990,7 @@
     "err_read_trace": "Impossible de lire la trace de {name} : {error}. Nouvel essai \xE0 la prochaine actualisation.",
     "err_copy_incomplete": "La copie de {name} sur le serveur est vide ou incompl\xE8te. Elle sera relue quand le t\xE9l\xE9phone la remplacera.",
     "err_key_stale": "La cl\xE9 enregistr\xE9e n'ouvre plus la trace de ce t\xE9l\xE9phone (il a probablement \xE9t\xE9 associ\xE9 \xE0 un autre ordinateur). Utilisez Avanc\xE9 > \xAB Oublier ce t\xE9l\xE9phone \xBB, puis associez-le de nouveau (\u{1F517}). Pas de nouvel essai tant que le fichier ne change pas.",
+    "older_copy": "Le serveur a renvoy\xE9 une copie plus ancienne des donn\xE9es de ce t\xE9l\xE9phone : elle a \xE9t\xE9 refus\xE9e. Ce qui \xE9tait d\xE9j\xE0 affich\xE9 reste \xE0 l'\xE9cran jusqu'\xE0 ce que le t\xE9l\xE9phone envoie une nouvelle copie.",
     "trace_status": "Trace {n} pt(s) / {raw} \u2014 {snapshot}",
     "trace_raw_on_phone": "la trace brute reste sur le t\xE9l\xE9phone",
     "trace_raw_count": "brute {n} pt(s)",
@@ -1579,46 +1581,60 @@
 
   // src/decrypt.js
   var MAGIC = "FNDMKEY1";
+  var MAGIC_V2 = "FNDMKEY2";
+  var HKDF_INFO_V2 = "HopMap-seal-v2|";
   var PBKDF2_ITERATIONS = 6e5;
   var TRACE_KINDS = ["hopmap-trace", "findme-trace"];
   function toU8(x) {
     return x instanceof Uint8Array ? x : new Uint8Array(x);
   }
-  async function unsealKeystore(sealedBytes, passphrase) {
-    const buf = toU8(sealedBytes);
-    if (buf.length < 8 + 16 + 12 + 16) {
-      const e = new Error(t("err_seal_incomplete", { n: buf.length }));
-      e.name = "TruncatedSealError";
-      throw e;
+  var utf8 = (text2) => new TextEncoder().encode(text2);
+  function concat(...parts) {
+    const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+    let at = 0;
+    for (const p of parts) {
+      out.set(p, at);
+      at += p.length;
     }
+    return out;
+  }
+  function needLength(buf, min) {
+    if (buf.length >= min) return;
+    const e = new Error(t("err_seal_incomplete", { n: buf.length }));
+    e.name = "TruncatedSealError";
+    throw e;
+  }
+  async function aesKey(passphrase, params) {
+    const material = await crypto.subtle.importKey("raw", utf8(passphrase), params.name, false, ["deriveKey"]);
+    return crypto.subtle.deriveKey({ hash: "SHA-256", ...params }, material, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+  }
+  async function openSeal(sealedBytes, passphrase, { name = "", deviceId = "" } = {}) {
+    const buf = toU8(sealedBytes);
+    needLength(buf, 8 + 16 + 12 + 16);
     const magic = new TextDecoder().decode(buf.slice(0, 8));
-    if (magic !== MAGIC) throw new Error(t("err_seal_format"));
-    const salt = buf.slice(8, 24);
-    const iv = buf.slice(24, 36);
-    const ciphertext = buf.slice(36);
-    const keyMaterial = await crypto.subtle.importKey(
-      "raw",
-      new TextEncoder().encode(passphrase),
-      "PBKDF2",
-      false,
-      ["deriveKey"]
-    );
-    const key = await crypto.subtle.deriveKey(
-      { name: "PBKDF2", salt, iterations: PBKDF2_ITERATIONS, hash: "SHA-256" },
-      keyMaterial,
-      { name: "AES-GCM", length: 256 },
-      false,
-      ["decrypt"]
-    );
+    if (magic !== MAGIC && magic !== MAGIC_V2) throw new Error(t("err_seal_format"));
+    const version = magic === MAGIC_V2 ? 2 : 1;
+    const at = version === 2 ? 16 : 8;
+    needLength(buf, at + 16 + 12 + 16);
+    const salt = buf.slice(at, at + 16);
+    const cipher = { name: "AES-GCM", iv: buf.slice(at + 16, at + 28) };
+    let gen = null, key;
+    if (version === 2) {
+      const id = utf8(name + "|" + deviceId);
+      gen = new DataView(buf.buffer, buf.byteOffset, buf.byteLength).getBigUint64(8);
+      cipher.additionalData = concat(buf.slice(0, 16), id);
+      key = await aesKey(passphrase, { name: "HKDF", salt, info: concat(utf8(HKDF_INFO_V2), id) });
+    } else {
+      key = await aesKey(passphrase, { name: "PBKDF2", salt, iterations: PBKDF2_ITERATIONS });
+    }
     let plain;
     try {
-      plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, ciphertext);
+      plain = await crypto.subtle.decrypt(cipher, key, buf.slice(at + 28));
     } catch (e) {
       throw new Error(t("err_other_pairing"));
     }
-    const text2 = new TextDecoder().decode(plain);
     try {
-      return JSON.parse(text2);
+      return { env: JSON.parse(new TextDecoder().decode(plain)), version, gen };
     } catch (e) {
       throw new Error(t("err_old_format"));
     }
@@ -1637,6 +1653,164 @@
     throw new Error(t("err_no_trace"));
   }
 
+  // src/trace-merge.mjs
+  var DELTA_DIR = "viewer-delta";
+  var DELTA_KIND = "hopmap-trace-delta";
+  var NO_RAW_MESSAGE = en_default.raw_on_phone;
+  function parseDeltaName(name) {
+    const m = /^(\d+)-(\d+)\.sealed$/.exec(String(name || ""));
+    return m ? { baseId: m[1], seq: parseInt(m[2], 10) } : null;
+  }
+  function deltaFilesFor(storeNode, baseId) {
+    if (baseId == null || !storeNode) return [];
+    const dir = (storeNode.children || []).find((c) => c.type === "dir" && c.name === DELTA_DIR);
+    if (!dir) return [];
+    return (dir.children || []).filter((c) => c.type === "file").map((c) => ({ node: c, id: parseDeltaName(c.name) })).filter((x) => x.id && x.id.baseId === String(baseId)).sort((a, b) => a.id.seq - b.id.seq).map((x) => x.node);
+  }
+  function deltasIgnoredNote(env, storeNode) {
+    if (!env || env.baseId != null || !storeNode) return "";
+    const dir = (storeNode.children || []).find((c) => c.type === "dir" && c.name === DELTA_DIR);
+    const n = dir ? (dir.children || []).filter((c) => c.type === "file" && parseDeltaName(c.name)).length : 0;
+    return n ? t("deltas_ignored", { n }) : "";
+  }
+  function deltaFeatures(env, baseId) {
+    if (!env || env.kind !== DELTA_KIND || !Array.isArray(env.filtered)) return null;
+    if (String(env.baseId) !== String(baseId)) return null;
+    return resolveLabels(env.filtered, fileInfo(env));
+  }
+  function featureTime(f) {
+    const raw = f && f.properties && f.properties.timestamp;
+    return typeof raw === "number" ? raw : Date.parse(raw || "");
+  }
+  function isDrawablePoint(f) {
+    const c = f && f.geometry && f.geometry.type === "Point" && f.geometry.coordinates;
+    if (!Array.isArray(c)) return false;
+    const lon = c[0], lat = c[1];
+    return typeof lon === "number" && typeof lat === "number" && Number.isFinite(lon) && Number.isFinite(lat) && lon >= -180 && lon <= 180 && lat >= -90 && lat <= 90;
+  }
+  function latestFeatureTime(features) {
+    let m = -Infinity;
+    for (const f of features || []) {
+      const t2 = featureTime(f);
+      if (t2 > m) m = t2;
+    }
+    return m;
+  }
+  function mergeFeatures(...lists) {
+    const seen = /* @__PURE__ */ new Map();
+    const dated = [];
+    const undated = [];
+    for (const list of lists) {
+      for (const f of list || []) {
+        if (!f || typeof f !== "object") continue;
+        const t2 = featureTime(f);
+        if (!Number.isFinite(t2)) {
+          undated.push(f);
+          continue;
+        }
+        const prev = seen.get(t2);
+        if (prev) {
+          prev.f = pickLabels(prev.f, f);
+          continue;
+        }
+        const e = { t: t2, f };
+        seen.set(t2, e);
+        dated.push(e);
+      }
+    }
+    dated.sort((a, b) => a.t - b.t);
+    return dated.map((x) => x.f).concat(undated);
+  }
+  function combineSets(baseSets, deltaLists) {
+    return {
+      filtered: deltaLists && deltaLists.length ? mergeFeatures(baseSets.filtered, ...deltaLists) : baseSets.filtered,
+      raw: baseSets.raw || [],
+      noRaw: !!baseSets.noRaw
+    };
+  }
+  var MIN_STALE_MS = 30 * 6e4;
+  var OLD_BASE_STALE_MS = 6 * 36e5;
+  var NEW_BASE_STALE_MS = 26 * 36e5;
+  function staleLimitMs({ hasBaseId = false, fromDelta = false, declaredIntervalMs = null } = {}) {
+    const base = hasBaseId && !fromDelta ? NEW_BASE_STALE_MS : OLD_BASE_STALE_MS;
+    const declared = Number.isFinite(declaredIntervalMs) && declaredIntervalMs > 0 ? declaredIntervalMs * 3 : 0;
+    return Math.max(MIN_STALE_MS, declared, base);
+  }
+  function freshnessWarning({ lastUpdateMs, nowMs, hasBaseId = false, fromDelta = false, declaredIntervalMs = null }) {
+    if (!Number.isFinite(lastUpdateMs)) return "";
+    const age = nowMs - lastUpdateMs;
+    if (age <= staleLimitMs({ hasBaseId, fromDelta, declaredIntervalMs })) return "";
+    const h2 = Math.round(age / 36e5);
+    return t("stale_warning", { h: h2 });
+  }
+
+  // src/seal-memory.mjs
+  var BASE_NAME = "keystore.sealed.viewer";
+  var OlderCopyError = class extends Error {
+    constructor() {
+      super(t("older_copy"));
+      this.name = "OlderCopyError";
+    }
+  };
+  var isOlderCopy = (e) => !!e && e.name === "OlderCopyError";
+  var dirOf = (p) => p.slice(0, p.lastIndexOf("/"));
+  var stampOf = (file) => file.mtime + "|" + (file.size ?? "");
+  function cleanSeen(x) {
+    if (!x || typeof x !== "object" || Array.isArray(x)) return void 0;
+    const ok = Object.entries(x).filter(([, g]) => typeof g === "string" && /^\d{1,20}$/.test(g));
+    return ok.length ? Object.fromEntries(ok) : void 0;
+  }
+  function admit(pairing2, name, { version, gen, env }) {
+    const known = pairing2.seen && Object.hasOwn(pairing2.seen, name) ? BigInt(pairing2.seen[name]) : null;
+    if (version < 2) {
+      if (known !== null) throw new OlderCopyError();
+      return false;
+    }
+    if (known !== null && gen < known) throw new OlderCopyError();
+    let changed = known === null || gen > known;
+    const seen = { ...pairing2.seen, [name]: String(gen) };
+    if (name === BASE_NAME) {
+      for (const k of Object.keys(seen)) {
+        if (!k.startsWith(DELTA_DIR + "/")) continue;
+        const id = parseDeltaName(k.slice(DELTA_DIR.length + 1));
+        if (!id || env.baseId == null || id.baseId !== String(env.baseId)) {
+          delete seen[k];
+          changed = true;
+        }
+      }
+    }
+    if (changed) pairing2.seen = seen;
+    return changed;
+  }
+  function createSealReader({ onChange = () => {
+  } } = {}) {
+    const refused = /* @__PURE__ */ new Map();
+    return {
+      async open(bytes, pairing2, file) {
+        const dir = dirOf(pairing2.sealedPath);
+        if (!file.path.startsWith(dir + "/")) throw new Error("file of another folder");
+        const name = file.path.slice(dir.length + 1);
+        const opened = await openSeal(bytes, pairing2.passphrase, { name, deviceId: dir.slice(dir.lastIndexOf("/") + 1) });
+        try {
+          if (admit(pairing2, name, opened)) onChange(pairing2);
+        } catch (e) {
+          refused.set(file.path, { stamp: stampOf(file), pairing: pairing2 });
+          throw e;
+        }
+        refused.delete(file.path);
+        return opened.env;
+      },
+      /** ' ' + the message when a file now listed in this folder was refused as older, else ''. */
+      olderNote(pairing2, node) {
+        const hit = (n) => {
+          const r = refused.get(n.path);
+          return !!r && r.pairing === pairing2 && r.stamp === stampOf(n) || (n.children || []).some(hit);
+        };
+        return node && hit(node) ? " " + t("older_copy") : "";
+      }
+    };
+  }
+
   // node_modules/pond-desktop/src/bytes.mjs
   var hex = (b) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
   function b64(b) {
@@ -1647,7 +1821,7 @@
   var unb64 = (s) => Uint8Array.from(atob(String(s)), (c) => c.charCodeAt(0));
   var b64u = (b) => b64(b).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
   var unb64u = (s) => unb64(String(s).replace(/-/g, "+").replace(/_/g, "/"));
-  function concat(...parts) {
+  function concat2(...parts) {
     const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
     let at = 0;
     for (const p of parts) {
@@ -1682,13 +1856,14 @@
   var HKDF_SALT = "HopMap-watch-v1";
   var INFO_PREFIX = { [KIND_REQUEST]: "watch.req|", [KIND_STATUS]: "status.sealed|" };
   var PAD_BLOCK = 256;
+  var SEAL_READS = 2;
   var LEASE_MS = 6e5;
   var RENEW_WHEN_LEFT_MS = LEASE_MS / 2;
   var MIN_WRITE_GAP_MS = 6e4;
   var SESSION_MAX_MS = 30 * 6e4;
   var POLL_WATCHING_MS = 3e4;
   var POLL_IDLE_MS = 6e4;
-  async function aesKey(passphrase, kind, deviceId, usage, subtle) {
+  async function aesKey2(passphrase, kind, deviceId, usage, subtle) {
     const base = await subtle.importKey("raw", enc.encode(passphrase), "HKDF", false, ["deriveKey"]);
     return subtle.deriveKey(
       { name: "HKDF", hash: "SHA-256", salt: enc.encode(HKDF_SALT), info: enc.encode(INFO_PREFIX[kind] + deviceId) },
@@ -1715,7 +1890,7 @@
   async function sealWatchFile(kind, obj, passphrase, deviceId, { subtle = globalThis.crypto.subtle, random = (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)), pad = true } = {}) {
     if (!INFO_PREFIX[kind]) throw new Error("unknown kind");
     const nonce = random(12);
-    const key = await aesKey(passphrase, kind, deviceId, "encrypt", subtle);
+    const key = await aesKey2(passphrase, kind, deviceId, "encrypt", subtle);
     const text2 = pad ? padJson(obj) : JSON.stringify(obj);
     const ct = new Uint8Array(await subtle.encrypt({ name: "AES-GCM", iv: nonce, additionalData: aadOf(kind, deviceId) }, key, enc.encode(text2)));
     const out = new Uint8Array(4 + 1 + 12 + ct.length);
@@ -1730,7 +1905,7 @@
       const b = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
       if (b.length < 17 + 16) return null;
       if (dec.decode(b.subarray(0, 4)) !== MAGIC2 || b[4] !== kind) return null;
-      const key = await aesKey(passphrase, kind, deviceId, "decrypt", subtle);
+      const key = await aesKey2(passphrase, kind, deviceId, "decrypt", subtle);
       const pt = await subtle.decrypt({ name: "AES-GCM", iv: b.subarray(5, 17), additionalData: aadOf(kind, deviceId) }, key, b.subarray(17));
       const obj = JSON.parse(dec.decode(pt));
       return obj && typeof obj === "object" && !Array.isArray(obj) ? obj : null;
@@ -1740,7 +1915,7 @@
   }
   function buildRequest(nowMs, prevIssuedAt, { random = (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)), leaseMs = LEASE_MS } = {}) {
     const issuedAt = Math.max(nowMs, (Number.isFinite(prevIssuedAt) ? prevIssuedAt : 0) + 1);
-    return { v: 1, kind: "watch", req: hex(random(16)), issuedAt, expiresAt: issuedAt + leaseMs, from: "viewer" };
+    return { v: 1, kind: "watch", req: hex(random(16)), issuedAt, expiresAt: issuedAt + leaseMs, from: "viewer", seal: SEAL_READS };
   }
   function newLease() {
     return { active: false, sessionStart: 0, firstSentAt: 0, lastWriteAt: 0, lastIssuedAt: 0, leaseEnd: 0, reqs: [], end: null };
@@ -1985,7 +2160,7 @@
   var PKCS8 = Uint8Array.from([48, 46, 2, 1, 0, 48, 5, 6, 3, 43, 101, 110, 4, 34, 4, 32]);
   function importPrivate(priv, subtle) {
     if (priv?.length !== 32) throw new KeyError("badKey", "X25519: keys must be 32 bytes");
-    return subtle.importKey("pkcs8", concat(PKCS8, priv), { name: "X25519" }, true, ["deriveBits"]);
+    return subtle.importKey("pkcs8", concat2(PKCS8, priv), { name: "X25519" }, true, ["deriveBits"]);
   }
   async function x25519Public(priv, subtle = globalThis.crypto.subtle) {
     return unb64u((await subtle.exportKey("jwk", await importPrivate(priv, subtle))).x);
@@ -2038,11 +2213,11 @@
   }
   var responsePath = (root, session) => `${root}/${PAIRING_FOLDER}/${session.idHex}.resp.json`;
   async function transcriptHash(session, pk, subtle = globalThis.crypto.subtle) {
-    return new Uint8Array(await subtle.digest("SHA-256", concat(LABEL, session.id, session.vk, pk, be64(session.exp))));
+    return new Uint8Array(await subtle.digest("SHA-256", concat2(LABEL, session.id, session.vk, pk, be64(session.exp))));
   }
   async function deriveKeys(shared, s, th, subtle = globalThis.crypto.subtle) {
     const ikm = await subtle.importKey("raw", shared, "HKDF", false, ["deriveBits"]);
-    const okm = new Uint8Array(await subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: s, info: concat(LABEL_KEYS2, th) }, ikm, 512));
+    const okm = new Uint8Array(await subtle.deriveBits({ name: "HKDF", hash: "SHA-256", salt: s, info: concat2(LABEL_KEYS2, th) }, ikm, 512));
     return { kEnc: okm.slice(0, 32), kSas: okm.slice(32, 64) };
   }
   async function sasOf(kSas, subtle = globalThis.crypto.subtle) {
@@ -2337,7 +2512,7 @@
         if (isFinal(e)) {
           cache[f.path] = { mtime: f.mtime, passphrase, read: null };
           reads.delete(f.path);
-        }
+        } else if (c && c.read && c.passphrase === passphrase) reads.set(f.path, keepNewer(reads.get(f.path), c.read));
       }
     }
   }
@@ -3134,97 +3309,6 @@
     return { render };
   }
 
-  // src/trace-merge.mjs
-  var DELTA_DIR = "viewer-delta";
-  var DELTA_KIND = "hopmap-trace-delta";
-  var NO_RAW_MESSAGE = en_default.raw_on_phone;
-  function parseDeltaName(name) {
-    const m = /^(\d+)-(\d+)\.sealed$/.exec(String(name || ""));
-    return m ? { baseId: m[1], seq: parseInt(m[2], 10) } : null;
-  }
-  function deltaFilesFor(storeNode, baseId) {
-    if (baseId == null || !storeNode) return [];
-    const dir = (storeNode.children || []).find((c) => c.type === "dir" && c.name === DELTA_DIR);
-    if (!dir) return [];
-    return (dir.children || []).filter((c) => c.type === "file").map((c) => ({ node: c, id: parseDeltaName(c.name) })).filter((x) => x.id && x.id.baseId === String(baseId)).sort((a, b) => a.id.seq - b.id.seq).map((x) => x.node);
-  }
-  function deltasIgnoredNote(env, storeNode) {
-    if (!env || env.baseId != null || !storeNode) return "";
-    const dir = (storeNode.children || []).find((c) => c.type === "dir" && c.name === DELTA_DIR);
-    const n = dir ? (dir.children || []).filter((c) => c.type === "file" && parseDeltaName(c.name)).length : 0;
-    return n ? t("deltas_ignored", { n }) : "";
-  }
-  function deltaFeatures(env, baseId) {
-    if (!env || env.kind !== DELTA_KIND || !Array.isArray(env.filtered)) return null;
-    if (String(env.baseId) !== String(baseId)) return null;
-    return resolveLabels(env.filtered, fileInfo(env));
-  }
-  function featureTime(f) {
-    const raw = f && f.properties && f.properties.timestamp;
-    return typeof raw === "number" ? raw : Date.parse(raw || "");
-  }
-  function isDrawablePoint(f) {
-    const c = f && f.geometry && f.geometry.type === "Point" && f.geometry.coordinates;
-    if (!Array.isArray(c)) return false;
-    const lon = c[0], lat = c[1];
-    return typeof lon === "number" && typeof lat === "number" && Number.isFinite(lon) && Number.isFinite(lat) && lon >= -180 && lon <= 180 && lat >= -90 && lat <= 90;
-  }
-  function latestFeatureTime(features) {
-    let m = -Infinity;
-    for (const f of features || []) {
-      const t2 = featureTime(f);
-      if (t2 > m) m = t2;
-    }
-    return m;
-  }
-  function mergeFeatures(...lists) {
-    const seen = /* @__PURE__ */ new Map();
-    const dated = [];
-    const undated = [];
-    for (const list of lists) {
-      for (const f of list || []) {
-        if (!f || typeof f !== "object") continue;
-        const t2 = featureTime(f);
-        if (!Number.isFinite(t2)) {
-          undated.push(f);
-          continue;
-        }
-        const prev = seen.get(t2);
-        if (prev) {
-          prev.f = pickLabels(prev.f, f);
-          continue;
-        }
-        const e = { t: t2, f };
-        seen.set(t2, e);
-        dated.push(e);
-      }
-    }
-    dated.sort((a, b) => a.t - b.t);
-    return dated.map((x) => x.f).concat(undated);
-  }
-  function combineSets(baseSets, deltaLists) {
-    return {
-      filtered: deltaLists && deltaLists.length ? mergeFeatures(baseSets.filtered, ...deltaLists) : baseSets.filtered,
-      raw: baseSets.raw || [],
-      noRaw: !!baseSets.noRaw
-    };
-  }
-  var MIN_STALE_MS = 30 * 6e4;
-  var OLD_BASE_STALE_MS = 6 * 36e5;
-  var NEW_BASE_STALE_MS = 26 * 36e5;
-  function staleLimitMs({ hasBaseId = false, fromDelta = false, declaredIntervalMs = null } = {}) {
-    const base = hasBaseId && !fromDelta ? NEW_BASE_STALE_MS : OLD_BASE_STALE_MS;
-    const declared = Number.isFinite(declaredIntervalMs) && declaredIntervalMs > 0 ? declaredIntervalMs * 3 : 0;
-    return Math.max(MIN_STALE_MS, declared, base);
-  }
-  function freshnessWarning({ lastUpdateMs, nowMs, hasBaseId = false, fromDelta = false, declaredIntervalMs = null }) {
-    if (!Number.isFinite(lastUpdateMs)) return "";
-    const age = nowMs - lastUpdateMs;
-    if (age <= staleLimitMs({ hasBaseId, fromDelta, declaredIntervalMs })) return "";
-    const h2 = Math.round(age / 36e5);
-    return t("stale_warning", { h: h2 });
-  }
-
   // src/trace-render.mjs
   var STATIC_MAX_POINTS = 1500;
   var DETAIL_ZOOM = 16;
@@ -3398,7 +3482,7 @@
     try {
       env = await open(bytes);
     } catch (e) {
-      return "leftover";
+      return isOlderCopy(e) ? "retry" : "leftover";
     }
     return isUnpairMarker(env) ? "unpaired" : "leftover";
   }
@@ -5569,22 +5653,27 @@
   var sealedCache = {};
   var paired = null;
   var pairings = [];
+  var sealReader = createSealReader({ onChange: (pr) => {
+    if (pairings.includes(pr)) savePairings();
+  } });
+  var openFile = async (file, pr) => sealReader.open(await fetchFile(file.path), pr, file);
   var copyState = {};
-  var pairingFor = (storePath) => pairings.find((x) => dirOf(x.sealedPath) === storePath) || null;
-  async function savePairings() {
+  var pairingFor = (storePath) => pairings.find((x) => dirOf2(x.sealedPath) === storePath) || null;
+  var savePairings = makeSerialRunner(async () => {
     if (!window.electronSecret) return;
     try {
-      await window.electronSecret.set(JSON.stringify({ v: 3, pairings }));
+      if (pairings.length) await window.electronSecret.set(JSON.stringify({ v: 3, pairings }));
+      else await window.electronSecret.clear();
     } catch (e) {
     }
-  }
+  });
   var camera = createCameraState();
   var followPosition = true;
   var scanData = null;
   var activeStore = null;
   var davConnected = false;
   var lastDavCreds = null;
-  var dirOf = (p) => p.slice(0, p.lastIndexOf("/"));
+  var dirOf2 = (p) => p.slice(0, p.lastIndexOf("/"));
   var scanRunner = makeSerialRunner(() => refreshScanNow());
   function refreshScan(opts) {
     return scanRunner(opts);
@@ -5627,7 +5716,7 @@
     if (appMode !== "murena" || !paired) return;
     const live = phoneEntries().filter((e) => e.paired).map((e) => e.dir);
     const cur = phoneEntries().find((e) => e.dir === activeStore);
-    if (!activeStore || cur && cur.state === STATE.GONE) activeStore = live.length ? live[live.length - 1] : paired.sealedPath ? dirOf(paired.sealedPath) : null;
+    if (!activeStore || cur && cur.state === STATE.GONE) activeStore = live.length ? live[live.length - 1] : paired.sealedPath ? dirOf2(paired.sealedPath) : null;
     if (activeStore) await showStore(activeStore);
     await refreshOverlays();
   }
@@ -5635,7 +5724,7 @@
   async function forgetUnpairedPhones() {
     if (!scanData || !pairings.length) return false;
     for (const pr of [...pairings]) {
-      const dir = dirOf(pr.sealedPath);
+      const dir = dirOf2(pr.sealedPath);
       const node = findNode(scanData.tree, dir);
       const marker = node && findFile(node, UNPAIR_MARKER);
       if (!marker) continue;
@@ -5644,7 +5733,7 @@
       if (!verdict) {
         verdict = await checkUnpairMarker({
           fetchBytes: () => fetchFile(marker.path),
-          open: (bytes) => unsealKeystore(bytes, pr.passphrase)
+          open: (bytes) => sealReader.open(bytes, pr, marker)
         });
         if (verdict !== "retry") markerCache[marker.path] = { mtime: marker.mtime, passphrase: pr.passphrase, verdict };
       }
@@ -5824,7 +5913,7 @@
   }
   var fetchFile = (p) => fetchBytes(apiFetch, p);
   var deltaCache = {};
-  async function loadDeltas(files, baseId, passphrase, onProgress) {
+  async function loadDeltas(files, baseId, pr, onProgress) {
     const todo = files.filter((f) => {
       const c = deltaCache[f.path];
       return !c || c.bad && c.mtime !== f.mtime;
@@ -5833,11 +5922,11 @@
       if (onProgress && todo.length > 1) onProgress(i, todo.length);
       await Promise.all(todo.slice(i, i + 4).map((f) => shareInFlight(deltaInFlight, f.path, async () => {
         try {
-          const env = await unsealKeystore(await fetchFile(f.path), passphrase);
+          const env = await openFile(f, pr);
           const feats = deltaFeatures(env, baseId);
           deltaCache[f.path] = feats ? { features: feats, exportedAt: env.exportedAt, deviceName: env.deviceName, seq: env.seq } : { bad: true, mtime: f.mtime };
         } catch (e) {
-          if (!isNetworkError(e)) deltaCache[f.path] = { bad: true, mtime: f.mtime };
+          if (!isNetworkError(e) && !isOlderCopy(e)) deltaCache[f.path] = { bad: true, mtime: f.mtime };
         }
       })));
     }
@@ -5845,20 +5934,26 @@
   }
   var unsealInFlight = /* @__PURE__ */ new Map();
   var deltaInFlight = /* @__PURE__ */ new Map();
-  async function openSealed(file, passphrase, storeNode, onProgress) {
+  async function openSealed(file, pr, storeNode, onProgress) {
+    const { passphrase } = pr;
     let entry = sealedCache[file.path];
     const stamp = file.mtime + "|" + (file.size ?? "");
     if (entry && entry.mtime === stamp && entry.passphrase === passphrase) {
       if (entry.error) throw entry.error;
     } else {
       try {
-        const env = await shareInFlight(unsealInFlight, file.path + "|" + stamp + "|" + passphrase, async () => unsealKeystore(await fetchFile(file.path), passphrase));
+        const env = await shareInFlight(unsealInFlight, file.path + "|" + stamp + "|" + passphrase, () => openFile(file, pr));
         entry = { mtime: stamp, passphrase, env, baseSets: traceSets(env), sets: null, deltaSig: null, deltas: [] };
         entry.sets = entry.baseSets;
         sealedCache[file.path] = entry;
-        for (const k of staleDeltaKeys(deltaCache, dirOf(file.path), env.baseId, parseDeltaName)) delete deltaCache[k];
+        for (const k of staleDeltaKeys(deltaCache, dirOf2(file.path), env.baseId, parseDeltaName)) delete deltaCache[k];
       } catch (e) {
-        if (!isNetworkError(e)) sealedCache[file.path] = { mtime: stamp, passphrase, error: e };
+        const last = sealedCache[file.path], good = last && last.passphrase === passphrase ? last.error ? last.good : last : null;
+        if (isOlderCopy(e)) {
+          if (good) return good;
+          throw e;
+        }
+        if (!isNetworkError(e)) sealedCache[file.path] = { mtime: stamp, passphrase, error: e, good };
         throw e;
       }
     }
@@ -5868,9 +5963,12 @@
       const sig = files.map((f) => f.path + "|" + f.mtime).join(",");
       if (sig !== entry.deltaSig) {
         try {
-          entry.deltas = await loadDeltas(files, baseId, passphrase, onProgress);
-          entry.deltaSig = sig;
-          entry.sets = combineSets(entry.baseSets, entry.deltas.map((d) => d.features));
+          const deltas = await loadDeltas(files, baseId, pr, onProgress);
+          entry.deltaSig = files.every((f) => deltaCache[f.path]) ? sig : "retry";
+          if (deltas.length !== entry.deltas.length || deltas.some((d, i) => d !== entry.deltas[i])) {
+            entry.deltas = deltas;
+            entry.sets = combineSets(entry.baseSets, deltas.map((d) => d.features));
+          }
         } catch (e) {
         }
       }
@@ -5944,14 +6042,14 @@
     let entry;
     try {
       if (!statusCache.has(storePath)) await pollStatus(storePath);
-      entry = await busy.run(t("busy_opening"), (task) => openSealed(file, pr.passphrase, storeNode, (done, total) => task.progress(t("busy_opening_n", { done, total }))));
+      entry = await busy.run(t("busy_opening"), (task) => openSealed(file, pr, storeNode, (done, total) => task.progress(t("busy_opening_n", { done, total }))));
       copyState[storePath] = "ok";
     } catch (e) {
-      if (!isNetworkError(e) && e.name !== "TruncatedSealError") {
+      if (!isNetworkError(e) && !isOlderCopy(e) && e.name !== "TruncatedSealError") {
         copyState[storePath] = "bad";
         renderDeviceList();
       }
-      setStatus(isNetworkError(e) ? t("err_read_trace", { name: phoneName(storePath), error: e.message }) : e.name === "TruncatedSealError" ? t("err_copy_incomplete", { name: phoneName(storePath) }) : t("err_key_stale"), "err");
+      setStatus(isOlderCopy(e) ? e.message : isNetworkError(e) ? t("err_read_trace", { name: phoneName(storePath), error: e.message }) : e.name === "TruncatedSealError" ? t("err_copy_incomplete", { name: phoneName(storePath) }) : t("err_key_stale"), "err");
       return;
     }
     if (activeStore !== storePath || appMode !== "murena") return;
@@ -5963,9 +6061,13 @@
     rememberName(storePath, { env: entry.env, deltas: entry.deltas });
     if (changed || !traceLayer) await drawTraceSetsBusy(sealedSets);
     setDevTitle("\u{1F438} " + deviceTitle(storePath));
-    setStatus(t("trace_status", { n: sealedSets.filtered.length, raw: sealedSets.noRaw ? t("trace_raw_on_phone") : t("trace_raw_count", { n: sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) }), "ok");
+    const line = t("trace_status", { n: sealedSets.filtered.length, raw: sealedSets.noRaw ? t("trace_raw_on_phone") : t("trace_raw_count", { n: sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) });
+    const older = sealReader.olderNote(pr, storeNode);
+    setStatus(line + older, older ? "err" : "ok");
     renderStatusBox();
-    await loadDays(storePath, storeNode, pr.passphrase);
+    await loadDays(storePath, storeNode, pr);
+    const olderNow = sealReader.olderNote(pr, storeNode);
+    if (olderNow !== older && activeStore === storePath && appMode === "murena") setStatus(line + olderNow, olderNow ? "err" : "ok");
   }
   var hiddenDevices = /* @__PURE__ */ new Set();
   var deviceInfo = /* @__PURE__ */ new Map();
@@ -5975,7 +6077,7 @@
   }
   function deviceLabel(dir) {
     const b = baseLabel(dir);
-    const dup = pairings.some((x) => dirOf(x.sealedPath) !== dir && baseLabel(dirOf(x.sealedPath)) === b);
+    const dup = pairings.some((x) => dirOf2(x.sealedPath) !== dir && baseLabel(dirOf2(x.sealedPath)) === b);
     return dup ? b + " \xB7 " + (dir.split("/").pop() || "").slice(0, 4) : b;
   }
   var mainHidden = () => appMode === "murena" && !!activeStore && hiddenDevices.has(activeStore);
@@ -6008,10 +6110,10 @@
   }
   async function refreshOverlays() {
     if (appMode !== "murena" || !scanData) return;
-    const dirs = new Set(pairings.map((x) => dirOf(x.sealedPath)));
+    const dirs = new Set(pairings.map((x) => dirOf2(x.sealedPath)));
     for (const d of [...overlays.keys()]) if (!dirs.has(d) || d === activeStore) removeOverlay(d);
     for (const pr of pairings) {
-      const dir = dirOf(pr.sealedPath);
+      const dir = dirOf2(pr.sealedPath);
       if (dir === activeStore) continue;
       const node = findNode(scanData.tree, dir);
       const file = node && findFile(node, SEALED_NAME);
@@ -6020,14 +6122,14 @@
         continue;
       }
       try {
-        const entry = await openSealed(file, pr.passphrase, node);
+        const entry = await openSealed(file, pr, node);
         copyState[dir] = "ok";
         if (appMode !== "murena" || dir === activeStore) continue;
         deviceInfo.set(dir, { env: entry.env, deltas: entry.deltas });
         rememberName(dir, { env: entry.env, deltas: entry.deltas });
         if (!overlays.has(dir) || overlays.get(dir).sets !== entry.sets) drawOverlay(dir, entry.sets);
       } catch (e) {
-        if (!isNetworkError(e) && e.name !== "TruncatedSealError") copyState[dir] = "bad";
+        if (!isNetworkError(e) && !isOlderCopy(e) && e.name !== "TruncatedSealError") copyState[dir] = "bad";
       }
     }
     applyVisibility();
@@ -6055,7 +6157,7 @@
   }
   function phoneEntries() {
     const scanOk = !!(davConnected && scanData && scanData.tree && scanData.root !== t("not_connected"));
-    const dirsOf = scanOk ? [.../* @__PURE__ */ new Set([...collectStores(scanData.tree), ...pairings.map((x) => dirOf(x.sealedPath)).filter((d) => {
+    const dirsOf = scanOk ? [.../* @__PURE__ */ new Set([...collectStores(scanData.tree), ...pairings.map((x) => dirOf2(x.sealedPath)).filter((d) => {
       const n = findNode(scanData.tree, d);
       return n && n.type === "dir";
     })])] : [];
@@ -6063,7 +6165,7 @@
       const n = findNode(scanData.tree, dir);
       return { dir, hasCopy: !!(n && findFile(n, SEALED_NAME)) };
     });
-    return classifyPhones({ folders, pairingDirs: pairings.map((x) => dirOf(x.sealedPath)), copyState, scanOk });
+    return classifyPhones({ folders, pairingDirs: pairings.map((x) => dirOf2(x.sealedPath)), copyState, scanOk });
   }
   var hasLivePair = () => phoneEntries().some((e) => e.paired);
   function renderPhonesDiag() {
@@ -6194,7 +6296,7 @@
   var payloadLook = /* @__PURE__ */ new Map();
   function deviceStyle(dir) {
     const entries = pairings.map((x) => {
-      const d = dirOf(x.sealedPath), p = payloadLook.get(d);
+      const d = dirOf2(x.sealedPath), p = payloadLook.get(d);
       return { key: d, wish: p ? p.wish : null, joined: p ? p.joined : null, stored: Number.isInteger(x.style) ? x.style : void 0 };
     });
     const idx = resolveStyles(entries, DEVICE_STYLES.length).get(dir);
@@ -7993,22 +8095,23 @@ ${rBlocks.join(",\n")}
       if (pairing !== pr) return;
       if (pr.tried.get(f.path) === f.mtime) continue;
       pr.tried.set(f.path, f.mtime);
+      const found = { passphrase: pr.passphrase, sealedPath: f.path };
       try {
-        await busy.run(t("busy_opening"), () => openSealed(f, pr.passphrase));
+        await busy.run(t("busy_opening"), () => openSealed(f, found));
       } catch (e) {
         if (isNetworkError(e)) pr.tried.delete(f.path);
         continue;
       }
       if (pairing !== pr) return;
-      await busy.run(t("busy_pairing"), () => completePairing(pr, f));
+      await busy.run(t("busy_pairing"), () => completePairing(pr, f, found));
       return;
     }
   }
-  async function completePairing(pr, file) {
-    paired = { passphrase: pr.passphrase, sealedPath: file.path };
-    const prev = pairings.find((x) => dirOf(x.sealedPath) === dirOf(file.path));
+  async function completePairing(pr, file, found) {
+    paired = found;
+    const prev = pairings.find((x) => dirOf2(x.sealedPath) === dirOf2(file.path));
     if (prev) paired.style = prev.style;
-    pairings = pairings.filter((x) => dirOf(x.sealedPath) !== dirOf(file.path)).concat(paired);
+    pairings = pairings.filter((x) => dirOf2(x.sealedPath) !== dirOf2(file.path)).concat(paired);
     assignStyles(pairings);
     clearInterval(pr.timer);
     pairing = null;
@@ -8016,7 +8119,7 @@ ${rBlocks.join(",\n")}
     await savePairings();
     updateForgetBtn();
     sealedSets = null;
-    activeStore = dirOf(file.path);
+    activeStore = dirOf2(file.path);
     if (appMode === "murena") await refreshScan();
     renderDoneStep();
   }
@@ -8024,7 +8127,7 @@ ${rBlocks.join(",\n")}
     const ok = (x) => x && typeof x.passphrase === "string" && typeof x.sealedPath === "string";
     try {
       const j = JSON.parse(value);
-      if (j && j.v === 3 && Array.isArray(j.pairings)) return j.pairings.filter(ok).map((x) => ({ passphrase: x.passphrase, sealedPath: x.sealedPath, style: Number.isInteger(x.style) ? x.style : void 0 }));
+      if (j && j.v === 3 && Array.isArray(j.pairings)) return j.pairings.filter(ok).map((x) => ({ passphrase: x.passphrase, sealedPath: x.sealedPath, style: Number.isInteger(x.style) ? x.style : void 0, seen: cleanSeen(x.seen) }));
       if (j && j.v === 2 && ok(j)) return [{ passphrase: j.passphrase, sealedPath: j.sealedPath }];
     } catch (e) {
     }
@@ -8168,22 +8271,18 @@ ${rBlocks.join(",\n")}
   async function forgetPhoneNow(dir, doneMessage, { refresh = true } = {}) {
     camera.reset();
     if (watch.dir === dir && watch.lease.active) await watchStopNow("stopped");
-    pairings = pairings.filter((x) => dirOf(x.sealedPath) !== dir);
+    pairings = pairings.filter((x) => dirOf2(x.sealedPath) !== dir);
     removeOverlay(dir);
     hiddenDevices.delete(dir);
     deviceInfo.delete(dir);
-    if (paired && dirOf(paired.sealedPath) === dir) paired = pairings[pairings.length - 1] || null;
+    if (paired && dirOf2(paired.sealedPath) === dir) paired = pairings[pairings.length - 1] || null;
     dropDeviceCaches(dir, sealedCache, deltaCache, daysCache, parkingCache, statusCache, markerCache);
-    if (window.electronSecret) {
-      if (pairings.length) await savePairings();
-      else await window.electronSecret.clear().catch(() => {
-      });
-    }
+    await savePairings();
     clearTrace();
     sealedSets = null;
     sealedMeta = null;
     clearDays();
-    activeStore = paired ? dirOf(paired.sealedPath) : null;
+    activeStore = paired ? dirOf2(paired.sealedPath) : null;
     updatePairHint();
     updateForgetBtn();
     if (refresh) await refreshScan();
@@ -8195,14 +8294,13 @@ ${rBlocks.join(",\n")}
   $("forgetSecretBtn").onclick = async () => {
     stopPairing();
     if (watch.lease.active) await watchStopNow("stopped");
-    if (window.electronSecret) await window.electronSecret.clear().catch(() => {
-    });
+    paired = null;
+    pairings = [];
+    await savePairings();
     if (window.electronWebdav) await window.electronWebdav.clear().catch(() => {
     });
     await apiFetch("/api/webdav/logout").catch(() => {
     });
-    paired = null;
-    pairings = [];
     clearOverlays();
     hiddenDevices.clear();
     deviceInfo.clear();
@@ -8492,21 +8590,22 @@ ${rBlocks.join(",\n")}
     return r ? { lat: r.lat, lon: r.lon } : null;
   }
   var daysInFlight = /* @__PURE__ */ new Map();
-  async function loadDays(storePath, storeNode, passphrase) {
+  async function loadDays(storePath, storeNode, pr) {
     if (daysState.dir !== storePath) {
       daysState.reads.clear();
       daysState.map = /* @__PURE__ */ new Map();
       daysState.parking = null;
       daysState.dir = storePath;
     }
-    await shareInFlight(daysInFlight, storePath, () => busy.run(t("busy_days"), (task) => loadDaysFiles(storePath, storeNode, passphrase, task), { errorText: (e) => t("err_days", { error: e.message }), swallow: true }));
+    await shareInFlight(daysInFlight, storePath, () => busy.run(t("busy_days"), (task) => loadDaysFiles(storePath, storeNode, pr, task), { errorText: (e) => t("err_days", { error: e.message }), swallow: true }));
     if (activeStore === storePath) {
       syncParking();
       daysView?.render();
       statsView?.render();
     }
   }
-  async function loadDaysFiles(storePath, storeNode, passphrase, task) {
+  async function loadDaysFiles(storePath, storeNode, pr, task) {
+    const { passphrase } = pr;
     {
       daysState.phonePos = latestPosition(sealedSets && sealedSets.filtered);
       const files = dayFilesFor(storeNode);
@@ -8516,8 +8615,8 @@ ${rBlocks.join(",\n")}
         reads: daysState.reads,
         cache: daysCache,
         passphrase,
-        load: async (f) => readMonth(await unsealKeystore(await fetchFile(f.path), passphrase)),
-        isFinal: (e) => !isNetworkError(e),
+        load: async (f) => readMonth(await openFile(f, pr)),
+        isFinal: (e) => !isNetworkError(e) && !isOlderCopy(e),
         onLoad: () => task.progress(t("busy_days_n", { done: ++fileNo, total: files.length }))
       });
       daysState.noFiles = files.length === 0;
@@ -8529,11 +8628,12 @@ ${rBlocks.join(",\n")}
         if (c && c.mtime === pf.mtime && c.passphrase === passphrase) daysState.parking = c.rec;
         else {
           try {
-            const rec = readParking(await unsealKeystore(await fetchFile(pf.path), passphrase));
+            const rec = readParking(await openFile(pf, pr));
             parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec };
             daysState.parking = rec;
           } catch (e) {
-            if (!isNetworkError(e)) {
+            if (isOlderCopy(e)) daysState.parking = c && c.passphrase === passphrase ? c.rec : null;
+            else if (!isNetworkError(e)) {
               parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec: null };
               daysState.parking = null;
             }

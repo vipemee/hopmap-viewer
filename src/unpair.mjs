@@ -13,6 +13,8 @@
  * failure, a marker that does not open with P, or a base that fails to decrypt.
  */
 
+import { isOlderCopy } from './seal-memory.mjs';
+
 export const UNPAIR_MARKER = 'viewer-unpaired.sealed';
 export const UNPAIR_KIND = 'hopmap-viewer-unpaired';
 
@@ -29,13 +31,13 @@ export function isUnpairMarker(env) {
  * @param {(bytes: Uint8Array) => Promise<object>} o.open unseals it with the stored P (rejects when it does not open)
  * @returns {Promise<'unpaired'|'leftover'|'retry'>} 'unpaired': opens with P and says so (rule 1);
  *   'leftover': does not open with P, or another kind (rule 2: ignore, no error); 'retry': could not be read
- *   (network, 5xx, gone meanwhile): decide at the next refresh (rule 5).
+ *   (network, 5xx, gone meanwhile) or refused as an older copy: decide at the next refresh (rule 5).
  */
 export async function checkUnpairMarker({ fetchBytes, open }) {
   let bytes;
   try { bytes = await fetchBytes(); } catch (e) { return 'retry'; }
   let env;
-  try { env = await open(bytes); } catch (e) { return 'leftover'; }
+  try { env = await open(bytes); } catch (e) { return isOlderCopy(e) ? 'retry' : 'leftover'; }
   return isUnpairMarker(env) ? 'unpaired' : 'leftover';
 }
 

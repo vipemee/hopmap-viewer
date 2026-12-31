@@ -7,6 +7,14 @@ and the shared TODO file (`C:\share-murena\Notes\perso\informatique\FindMe TODO.
 
 Legend: `[ ]` open · `[~]` partly done · `[x]` done · **(user)** needs the owner, not the agent.
 
+## Seal version 2 and data mode (2026-12-31, branch seal-v2)
+Contract: `docs/SEAL-V2.md` (same text in hopmap). The viewer must read both versions before the phone writes version 2.
+- [x] CR-X3 (1) `src/decrypt.js` opens FNDMKEY1 (PBKDF2, unchanged) and FNDMKEY2 (HKDF, AAD = generation + file name + device id).
+- [x] CR-X3 (2) `src/seal-memory.mjs`: the highest generation opened, per pairing and file name, in the pairing itself, so it is saved with the passphrase (`account.sealed`) and forgotten with it, by hand or automatically; for the session only in the web version. An older copy, or version 1 after version 2, is refused: base, viewer-delta, days, parking, unpair marker.
+- [x] CR-X3 (3) A refused copy keeps the last good content on screen, says so (EN, FR), never forgets a phone, and is read again at each refresh (never cached as bad).
+- [x] CR-X3 (4) `"seal": 2` in `watch.req`. Tests: vectors, refusals, restart, forget, mixed period (`test/seal-v2.test.mjs`); e2e in `test/e2e-update.cjs`. Not tried with a real phone.
+- [ ] V-M1 (app M3-5) Optional `dataMode` of status.sealed: `minimum` shows the last position and one plain line; missing or old base, deltas, days and parking are then neither errors nor stale; the pairing stays; `full`, absent or unknown = as before.
+
 ## Shared library pond-desktop (owner request 2026-12-31, branch pond-desktop)
 The viewer takes from [pond-desktop](https://github.com/vipemee/pond-desktop) (commit `7a4da60`) what it had its own copy of, as LilyPad Bridge does. Nothing changes for the user: same local API and status codes, same rules on `HopMap/`, same pairing v2, same files in userData. Where the library does something otherwise, the viewer keeps its own way.
 - [x] PD-1 Dependency at a fixed commit, by HTTPS; in the packaged program and in `scripts/refresh-win-unpacked.sh`.
@@ -403,7 +411,7 @@ Read-only review of the whole viewer (electron/, server.js, src/, public/index.h
 ### CR-XA. Mirrored from the hopmap app code review (hopmap/WORKPLAN.md, section CR-X, same ids there)
 - [x] **CR-X1** (diagnostic line done, branch feat/viewer-cr-x) Viewer copy deltas (phone fixes CR-B6, CR-B7, CR-B8): no viewer change is required, but the viewer must keep tolerating gaps in `seq` (CR-B8 skips numbers) and deltas whose points are older than the previous delta (CR-B6 fix sends late points). Viewer check to add: a base without `baseId` while `viewer-delta/` holds files means "deltas ignored, copy updated daily": say so in the diagnostics instead of silently showing an old trace.
 - [x] **CR-X2** Unpair (CR-B16): the phone will delete `viewer-delta/` on unpair; the viewer's unpaired detection (`src/unpair.mjs`) should also drop its delta cache for that device. If the owner decides that unpair must NOT delete `hist/`, `docs/UPLOAD-LAYOUT.md` section 5 changes and the viewer reads the new text. **Done** (branch cr-fixes-main: on a valid unpair marker `forgetPhoneNow` drops every cache of the device, all `viewer-delta/` entries of any baseId included (`dropDeviceCaches`); a new base, also the empty base of delete-all, drops cached deltas of other bases (`staleDeltaKeys`). The viewer never reads `hist/`, so the open owner question on `hist/` needs no viewer change.)
-- [ ] **CR-X3** New seal version for files sealed with the viewer passphrase (CR-I2, CR-S3): for example magic `FNDMKEY2`, HKDF-SHA256 instead of PBKDF2 600k, AAD = kind, file name and device id. The viewer must read both versions BEFORE the phone writes v2 (same rollout rule as F9-3); the contract goes in `docs/PAIRING-V2.md` / `docs/UPLOAD-LAYOUT.md` with test vectors.
+- [ ] **CR-X3** (viewer side: see "Seal version 2 and data mode" at the top) New seal version for files sealed with the viewer passphrase (CR-I2, CR-S3): for example magic `FNDMKEY2`, HKDF-SHA256 instead of PBKDF2 600k, AAD = kind, file name and device id. The viewer must read both versions BEFORE the phone writes v2 (same rollout rule as F9-3); the contract goes in `docs/PAIRING-V2.md` / `docs/UPLOAD-LAYOUT.md` with test vectors.
 - [x] **CR-X4** (done, branch feat/viewer-cr-x) `last_gasp` that never ends (CR-B4): until phones with the fix are installed, the viewer should treat a `last_gasp` status as stale when the same status (or a newer one) shows a `lastFixAt` later than `reasonSince`, and show the normal sentence instead of "the phone was shutting down".
 
 ### CR owner decisions (2026-12-17)

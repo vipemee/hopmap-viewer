@@ -24,6 +24,8 @@ export const STATUS_FILE = 'status.sealed';
 export const HKDF_SALT = 'HopMap-watch-v1';
 const INFO_PREFIX = { [KIND_REQUEST]: 'watch.req|', [KIND_STATUS]: 'status.sealed|' };
 const PAD_BLOCK = 256;
+/** Highest seal version this viewer reads, told to the phone in each request (docs/SEAL-V2.md section 4). */
+export const SEAL_READS = 2;
 
 /* ---- lease timing (viewer decisions inside the contract, section 2.3) ---- */
 export const LEASE_MS = 600000;                 // the contract: ask for 10 minutes
@@ -94,7 +96,7 @@ export async function openWatchFile(bytes, kind, passphrase, deviceId, { subtle 
 /** The request plaintext. `prevIssuedAt`: the highest issuedAt this viewer ever wrote (strictly increasing). */
 export function buildRequest(nowMs, prevIssuedAt, { random = (n) => globalThis.crypto.getRandomValues(new Uint8Array(n)), leaseMs = LEASE_MS } = {}) {
   const issuedAt = Math.max(nowMs, (Number.isFinite(prevIssuedAt) ? prevIssuedAt : 0) + 1);
-  return { v: 1, kind: 'watch', req: hex(random(16)), issuedAt, expiresAt: issuedAt + leaseMs, from: 'viewer' };
+  return { v: 1, kind: 'watch', req: hex(random(16)), issuedAt, expiresAt: issuedAt + leaseMs, from: 'viewer', seal: SEAL_READS };
 }
 
 /* ---------------- lease state machine ----------------

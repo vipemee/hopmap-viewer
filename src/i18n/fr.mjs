@@ -311,6 +311,7 @@ export default {
   'err_read_trace': 'Impossible de lire la trace de {name} : {error}. Nouvel essai à la prochaine actualisation.',
   'err_copy_incomplete': 'La copie de {name} sur le serveur est vide ou incomplète. Elle sera relue quand le téléphone la remplacera.',
   'err_key_stale': 'La clé enregistrée n\'ouvre plus la trace de ce téléphone (il a probablement été associé à un autre ordinateur). Utilisez Avancé > « Oublier ce téléphone », puis associez-le de nouveau (🔗). Pas de nouvel essai tant que le fichier ne change pas.',
+  'older_copy': 'Le serveur a renvoyé une copie plus ancienne des données de ce téléphone : elle a été refusée. Ce qui était déjà affiché reste à l\'écran jusqu\'à ce que le téléphone envoie une nouvelle copie.',
   'trace_status': 'Trace {n} pt(s) / {raw} — {snapshot}',
   'trace_raw_on_phone': 'la trace brute reste sur le téléphone',
   'trace_raw_count': 'brute {n} pt(s)',
