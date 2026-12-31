@@ -28,7 +28,7 @@ const crypto = require('crypto');
 const path = require('path');
 const { URL } = require('url');
 
-const DEFAULT_PORT = parseInt(process.env.HOPMAP_PORT || process.env.FINDME_PORT || '8787', 10);
+const DEFAULT_PORT = parseInt(process.env.HOPMAP_PORT || '8787', 10);
 const PUBLIC = path.join(__dirname, 'public');
 
 const MIME = {

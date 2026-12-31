@@ -718,7 +718,7 @@ function findNode(node, p) {
 
 let noRawOnPhone = false; // the displayed sealed trace has no raw section (phone build F9-3 and later)
 let rawLayerRef = null; // raw-measurements layer of the dual view
-let stepPts = [];        // points currently browsable with ← → (filtered or raw, per viewMode)
+let rejectedLayerRef = null; // raw points that the filter of the phone left out
 let stepIdx = -1;
 let stepMarker = null;   // map marker of the point selected with ← →
 let viewMode = 'filtered';   // 'filtered' | 'raw' — which trace ← → navigates
@@ -904,12 +904,11 @@ function clearTrace() {
   if (phaseLayer && map) { map.removeLayer(phaseLayer); phaseLayer = null; }
   if (traceLayer) { map.removeLayer(traceLayer); traceLayer = null; }
   if (rawLayerRef) { map.removeLayer(rawLayerRef); rawLayerRef = null; }
-  if (window._rejectedLayer) { map.removeLayer(window._rejectedLayer); window._rejectedLayer = null; }
+  if (rejectedLayerRef) { map.removeLayer(rejectedLayerRef); rejectedLayerRef = null; }
   removeWatchMarker();
   currentFrog = null;
   if (stepMarker) { map.removeLayer(stepMarker); stepMarker = null; }
   if (selCircle) { map.removeLayer(selCircle); selCircle = null; }
-  if (window._traceLayerControl) { map.removeControl(window._traceLayerControl); window._traceLayerControl = null; }
   updateEmptyState();
 }
 
@@ -1018,7 +1017,6 @@ function startReplay(pts) {
   updateReplayLabel();
   $('playBtn').onclick = togglePlay;
   seek.oninput = () => { if (replay) { replay.pos = parseFloat(seek.value); updateReplayLabel(); drawReplayMarker(); } };
-  $('speed').onchange = () => {};
 }
 
 function togglePlay() {
@@ -1027,7 +1025,7 @@ function togglePlay() {
   $('playBtn').textContent = replay.playing ? '⏸' : '▶';
   setFrogHop(replay.marker, replay.playing);
   if (replay.playing) {
-    if (replay.pos >= replay.pts.length - 1) replay.pos = 0; // boucle : on recommence
+    if (replay.pos >= replay.pts.length - 1) replay.pos = 0; // played to its end: again from the start
     replay.wallStart = performance.now();
     replay.traceStart = replay.pts[Math.floor(replay.pos)].t;
     const step = () => {
@@ -1410,7 +1408,7 @@ function setRejectedVisible(v) {
 }
 
 function applyRejectedLayer() {
-  const layer = window._rejectedLayer;
+  const layer = rejectedLayerRef;
   if (!layer || !map) return;
   if (viewMode === 'raw' && rejectedOn && !mainHidden()) { if (!map.hasLayer(layer)) layer.addTo(map); }
   else if (map.hasLayer(layer)) map.removeLayer(layer);
@@ -1450,12 +1448,11 @@ function drawFeatures(features) {
   rawPtsArr = []; // plain GeoJSON import has no raw section
   filteredTsSet = new Set(filteredPtsArr.map((p) => p.ts));
   rawNavPts = []; provGroups = new Map(); rawIdxOf = new Map();
-  stepPts = filteredPtsArr;
   renderGeojsonBrowsable(filteredPtsArr, []);
   if (viewMode !== 'filtered') setViewMode('filtered'); // raw mode is impossible without raw points
   if ($('downloadGeojson')) $('downloadGeojson').disabled = !filteredPtsArr.length;
   renderPhases();
-  const pts = stepPts;
+  const pts = filteredPtsArr;
   if (!pts.length) return;
   startReplay(pts);
 
@@ -1477,10 +1474,10 @@ function drawFeatures(features) {
 }
 
 /**
- * Draws BOTH histories from the sealed trace:
- *  - filtered (blue): the displayed trace, PositionPolicy applied in the app;
- *  - raw (orange): every measured point, unfiltered.
- * A Leaflet layer control (top right) toggles each. The GeoJSON text view shows both.
+ * drawTraceSets draws BOTH histories of a trace:
+ *  - filtered: the displayed trace, PositionPolicy applied in the app;
+ *  - raw (orange): every measured point, unfiltered (imported backups and old phones only).
+ * The Filtered / Raw buttons of the right dock show one of them. The GeoJSON text view shows both.
  */
 
 /* Date range (time filter over the displayed trace): null = open end. Applies to the sealed trace and
@@ -1583,7 +1580,6 @@ function drawTraceSets(allSets) {
   computeRejectedCauses();
   buildRawNav();
   if (noRawOnPhone && viewMode !== 'filtered') setViewMode('filtered'); // no raw to show: back to the filtered view
-stepPts = currentStepPts();
   updateMomentControl();
   renderGeojsonBrowsable(filteredPtsArr, rawPtsArr);
   renderPhases();
@@ -1640,7 +1636,7 @@ stepPts = currentStepPts();
 
   traceLayer = filteredLayer;
   rawLayerRef = rawLayer;
-  window._rejectedLayer = rejectedLayer;
+  rejectedLayerRef = rejectedLayer;
   // No layer-control checkboxes: the Filtered/Raw mode buttons in the right dock
   // exclusively show the corresponding layer (syncModeLayers).
   syncModeLayers();
@@ -1971,7 +1967,7 @@ function togglePhase(n) {
   // Show ONLY this phase's points: hide the current mode layers while it is active.
   if (traceLayer && map.hasLayer(traceLayer)) map.removeLayer(traceLayer);
   if (rawLayerRef && map.hasLayer(rawLayerRef)) map.removeLayer(rawLayerRef);
-  if (window._rejectedLayer && map.hasLayer(window._rejectedLayer)) map.removeLayer(window._rejectedLayer);
+  if (rejectedLayerRef && map.hasLayer(rejectedLayerRef)) map.removeLayer(rejectedLayerRef);
   phaseLayer.addTo(map);
   map.fitBounds(phaseLayer.getBounds().pad(0.2));
   renderPhaseTimeline();

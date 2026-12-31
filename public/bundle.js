@@ -6361,7 +6361,7 @@
   }
   var noRawOnPhone = false;
   var rawLayerRef = null;
-  var stepPts = [];
+  var rejectedLayerRef = null;
   var stepIdx = -1;
   var stepMarker = null;
   var viewMode = "filtered";
@@ -6527,9 +6527,9 @@
       map.removeLayer(rawLayerRef);
       rawLayerRef = null;
     }
-    if (window._rejectedLayer) {
-      map.removeLayer(window._rejectedLayer);
-      window._rejectedLayer = null;
+    if (rejectedLayerRef) {
+      map.removeLayer(rejectedLayerRef);
+      rejectedLayerRef = null;
     }
     removeWatchMarker();
     currentFrog = null;
@@ -6540,10 +6540,6 @@
     if (selCircle) {
       map.removeLayer(selCircle);
       selCircle = null;
-    }
-    if (window._traceLayerControl) {
-      map.removeControl(window._traceLayerControl);
-      window._traceLayerControl = null;
     }
     updateEmptyState();
   }
@@ -6665,8 +6661,6 @@
         updateReplayLabel();
         drawReplayMarker();
       }
-    };
-    $("speed").onchange = () => {
     };
   }
   function togglePlay() {
@@ -7013,7 +7007,7 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     applyRejectedLayer();
   }
   function applyRejectedLayer() {
-    const layer = window._rejectedLayer;
+    const layer = rejectedLayerRef;
     if (!layer || !map) return;
     if (viewMode === "raw" && rejectedOn && !mainHidden()) {
       if (!map.hasLayer(layer)) layer.addTo(map);
@@ -7055,12 +7049,11 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     rawNavPts = [];
     provGroups = /* @__PURE__ */ new Map();
     rawIdxOf = /* @__PURE__ */ new Map();
-    stepPts = filteredPtsArr;
     renderGeojsonBrowsable(filteredPtsArr, []);
     if (viewMode !== "filtered") setViewMode("filtered");
     if ($("downloadGeojson")) $("downloadGeojson").disabled = !filteredPtsArr.length;
     renderPhases();
-    const pts = stepPts;
+    const pts = filteredPtsArr;
     if (!pts.length) return;
     startReplay(pts);
     traceLayer = L.layerGroup();
@@ -7183,7 +7176,6 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     computeRejectedCauses();
     buildRawNav();
     if (noRawOnPhone && viewMode !== "filtered") setViewMode("filtered");
-    stepPts = currentStepPts();
     updateMomentControl();
     renderGeojsonBrowsable(filteredPtsArr, rawPtsArr);
     renderPhases();
@@ -7232,7 +7224,7 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     }
     traceLayer = filteredLayer;
     rawLayerRef = rawLayer;
-    window._rejectedLayer = rejectedLayer;
+    rejectedLayerRef = rejectedLayer;
     syncModeLayers();
     if ($("downloadGeojson")) $("downloadGeojson").disabled = false;
     updateEmptyState();
@@ -7535,7 +7527,7 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     });
     if (traceLayer && map.hasLayer(traceLayer)) map.removeLayer(traceLayer);
     if (rawLayerRef && map.hasLayer(rawLayerRef)) map.removeLayer(rawLayerRef);
-    if (window._rejectedLayer && map.hasLayer(window._rejectedLayer)) map.removeLayer(window._rejectedLayer);
+    if (rejectedLayerRef && map.hasLayer(rejectedLayerRef)) map.removeLayer(rejectedLayerRef);
     phaseLayer.addTo(map);
     map.fitBounds(phaseLayer.getBounds().pad(0.2));
     renderPhaseTimeline();
