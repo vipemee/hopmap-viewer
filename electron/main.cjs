@@ -168,6 +168,18 @@ handle('hopmap-import-read', (p) => {
   } catch (e) { return null; }
 });
 
+/* Every page of the program, also one that a later change or a library would open: no <webview>, no window of its
+ * own, nowhere else than the app, no permission. The window below gets its own answers on top (pond-desktop/shell). */
+app.on('web-contents-created', (_, contents) => {
+  const stay = (event, url) => { if (!isAppUrl(url)) event.preventDefault(); };
+  contents.on('will-attach-webview', (event) => event.preventDefault());
+  contents.on('will-navigate', stay);
+  contents.on('will-redirect', stay);
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.session.setPermissionRequestHandler((_wc, _what, answer) => answer(false));
+  contents.session.setPermissionCheckHandler(() => false);
+});
+
 // One instance only: a second launch just focuses the existing window.
 const gotLock = onlyOne(app, () => {
   if (mainWindow) {

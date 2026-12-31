@@ -10,6 +10,7 @@ Per-release novelties, by category. Newest first.
 
 ### Improvements
 
+- The program is harder to misuse by other software on the computer: it only starts its own, unchanged files, and no longer obeys the developer switches of Electron. Electron (with its Chromium) is 45.8.3, and each change is now checked against known security problems of Electron
 - Internal: the code that the viewer shares with LilyPad Bridge (WebDAV client, window, key storage, pairing, QR code) now comes from one library, pond-desktop. Nothing changes in use: the pairing, the Murena sign-in and the recent imports of an earlier version are kept
 
 ## 0.1.0-beta9 (vs 0.1.0-beta8)

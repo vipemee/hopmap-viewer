@@ -1,0 +1,12 @@
+# Electron carries Chromium into the released program: its patch releases are security updates (CR-S3).
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+    allow:
+      - dependency-name: electron
+    ignore: # another major version is a decision of its own
+      - dependency-name: electron
+        update-types: [version-update:semver-major]

@@ -12,7 +12,9 @@
     "dist:publish": "npm run build && electron-builder --publish always",
     "test": "npm run test:unit",
     "test:unit": "node --test \"test/*.test.*\"",
-    "test:e2e": "npm run build && node test/run-e2e.mjs"
+    "test:e2e": "npm run build && node test/run-e2e.mjs",
+    "test:built": "npm run build && electron-builder --dir --publish never && node test/built.mjs",
+    "check:electron": "node scripts/check-electron.mjs"
   },
   "keywords": [],
   "author": "",
@@ -21,7 +23,8 @@
     "pond-desktop": "git+https://github.com/vipemee/pond-desktop.git#7a4da60e4c75608a6b0534f9f0b42817cd598b44"
   },
   "devDependencies": {
-    "electron": "^45.6.1",
+    "@electron/fuses": "^1.8.0",
+    "electron": "^45.8.3",
     "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2"
   },
@@ -38,6 +41,14 @@
     ],
     "directories": {
       "output": "release"
+    },
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true,
+      "grantFileProtocolExtraPrivileges": false
     },
     "publish": [
       {

@@ -40,7 +40,10 @@ What the viewer protects, against whom, and where the limits are.
   `connect-src 'self'`; no framing, no forms.
 - **Electron**: sandboxed renderer, `will-navigate` and `window.open` go to the system browser,
   IPC handlers check the sender, permissions denied (`pond-desktop/shell`), imports only through the native picker or the
-  recorded history.
+  recorded history. A page that anything else would open gets no permission, no window and no way out of the app either.
+- **Built program**: its Electron fuses are set (`electronFuses` in package.json, checked by `npm run test:built`): it does not run as Node
+  (`ELECTRON_RUN_AS_NODE`), ignores `NODE_OPTIONS` and `--inspect`, loads `app.asar` only, and on Windows refuses to start when that file
+  was changed. This stops the easy ways to use the signed-in program for something else; it is no defence against malware that runs as the user.
 - **Storage**: `P` and the WebDAV login live in the OS keychain on the desktop app (`safeStorage`).
   On Linux without a keyring (`basic_text` backend) they are kept in memory only. The web version
   never persists them.
