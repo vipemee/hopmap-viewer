@@ -5,7 +5,7 @@ import { t } from './i18n/index.mjs';
 import { colorOf } from './activity-style.mjs';
 import { app } from './state.mjs';
 import { drawTraceSets } from './trace-view.mjs';
-import { pairings, redrawOverlays, renderDeviceList, appMode, activeStore, sealedSets } from './main.js';
+import { redrawOverlays, renderDeviceList, appMode } from './main.js';
 
 /* ---------- hop design: lily pads, dashed arcs, frog marker (hopmap/HOPMAP-ICON-CONCEPT.html) ---------- */
 
@@ -32,7 +32,7 @@ export const REPLAY_STYLE = { kind: 'frog', fill: '#f2b705', stroke: '#a87b00' }
  */
 const payloadLook = new Map();   // dir -> { wish, joined } read from the latest position that carries them
 export function deviceStyle(dir) {
-  const entries = pairings.map((x) => {
+  const entries = app.pairings.map((x) => {
     const d = dirOf(x.sealedPath), p = payloadLook.get(d);
     return { key: d, wish: p ? p.wish : null, joined: p ? p.joined : null, stored: Number.isInteger(x.style) ? x.style : undefined };
   });
@@ -60,7 +60,7 @@ export function redrawLooks() {
   redrawOverlays();
   renderDeviceList();
   // another phone's payload may change the look of the selected one (a clash): draw it again
-  if (appMode === 'murena' && activeStore && sealedSets && app.mainDrawnStyle && deviceStyle(activeStore) !== app.mainDrawnStyle) drawTraceSets(sealedSets);
+  if (appMode === 'murena' && app.activeStore && app.sealedSets && app.mainDrawnStyle && deviceStyle(app.activeStore) !== app.mainDrawnStyle) drawTraceSets(app.sealedSets);
 }
 
 /** Gives every pairing without an animal the first free one (older saved pairings get theirs here). */

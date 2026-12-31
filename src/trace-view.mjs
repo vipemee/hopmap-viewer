@@ -20,9 +20,9 @@ import {
 } from './point-ui.mjs';
 import { momentReset, updateMomentControl } from './moment-ui.mjs';
 import { traceHasPhases, actMeta, clearPhase, renderPhases } from './phases-ui.mjs';
+import { showFolders } from './account-ui.mjs';
 import {
-  mainHidden, overlays, hiddenDevices, appMode, paired, removeWatchMarker, redrawOverlays, syncParking, showFolders, activeStore, sealedSets,
-  isLive, savePrefs, updateLiveBtn,
+  mainHidden, overlays, hiddenDevices, appMode, removeWatchMarker, redrawOverlays, syncParking, isLive, savePrefs, updateLiveBtn,
 } from './main.js';
 
 export let traceLayer = null;   // polyline + markers
@@ -89,7 +89,7 @@ export function currentMarkerHtml(cur, title) {
 /** First-run state: until a trace is shown, a card on the map says what to do. */
 export function updateEmptyState() {
   const el = $('emptyState');
-  if (el) el.hidden = !(appMode === 'murena' && !traceLayer && !paired);
+  if (el) el.hidden = !(appMode === 'murena' && !traceLayer && !app.paired);
 }
 
 export function clearTrace() {
@@ -376,10 +376,10 @@ export function drawTraceSets(allSets) {
   const filteredLayer = L.layerGroup();
   if (filteredPts.length) {
     const latlngs = filteredPts.map((p) => [p.lat, p.lon]);
-    if (appMode === 'murena' && activeStore && notePayloadLook(activeStore, sealedSets ? sealedSets.filtered : [])) queueMicrotask(redrawLooks);
-    const st = appMode === 'murena' && activeStore ? deviceStyle(activeStore) : DEVICE_STYLES[0];
+    if (appMode === 'murena' && app.activeStore && notePayloadLook(app.activeStore, app.sealedSets ? app.sealedSets.filtered : [])) queueMicrotask(redrawLooks);
+    const st = appMode === 'murena' && app.activeStore ? deviceStyle(app.activeStore) : DEVICE_STYLES[0];
     app.mainDrawnStyle = st;
-    const live = isLive(activeStore);
+    const live = isLive(app.activeStore);
     if (!live) addHopTrace(filteredLayer, filteredPts, (p) => userStepTo(filteredPtsArr.indexOf(p)), st, colorByMotion);
     const cur = currentPosition(filteredPts, showAllPts);
     const last = cur.point;
@@ -388,7 +388,7 @@ export function drawTraceSets(allSets) {
     marker.bindPopup(currentMarkerHtml(cur, escHtml(t('current_position'))));
     app.currentFrog = marker;
     if (acc) L.circle([last.lat, last.lon], { radius: acc, color: st.arc, opacity: 0.35, fillOpacity: 0.06 }).addTo(filteredLayer);
-    const camKey = appMode + '|' + (activeStore || '');
+    const camKey = appMode + '|' + (app.activeStore || '');
     const act = cameraAction({ live, reason: camera.take(camKey) });
     if (act === 'follow') {
       const zoom = Math.max(map.getZoom(), 14);
@@ -411,13 +411,13 @@ export function drawTraceSets(allSets) {
   const navPts = currentStepPts();
   if (navPts.length) stepTo(navPts.length - 1); // ← → cursor starts on the latest point of the current mode
 }
-$('followBtn').onclick = () => { app.followPosition = true; updateFollowBtn(); camera.request('follow'); if (sealedSets && appMode === 'murena') drawTraceSets(sealedSets); };
+$('followBtn').onclick = () => { app.followPosition = true; updateFollowBtn(); camera.request('follow'); if (app.sealedSets && appMode === 'murena') drawTraceSets(app.sealedSets); };
 
 /* ---------- right dock: trace mode + rejected toggle ---------- */
 
 $('modeFiltered').onclick = () => setViewMode('filtered');
 $('modeRaw').onclick = () => {
-  if (isLive(activeStore) && app.rawNavPts.length) { app.viewPrefs = withMode(app.viewPrefs, activeStore, VIEW_TRACE); savePrefs(); updateLiveBtn(); app.followPosition = false; if (lastSets) drawTraceSets(lastSets); redrawOverlays(); } // raw belongs to the trace view
+  if (isLive(app.activeStore) && app.rawNavPts.length) { app.viewPrefs = withMode(app.viewPrefs, app.activeStore, VIEW_TRACE); savePrefs(); updateLiveBtn(); app.followPosition = false; if (lastSets) drawTraceSets(lastSets); redrawOverlays(); } // raw belongs to the trace view
   setViewMode('raw');
 };
 $('rejectedToggle').onclick = () => setRejectedVisible(!rejectedOn);

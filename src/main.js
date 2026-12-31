@@ -12,8 +12,8 @@
  *   import-ui, backup-report   imported files                views                    pages and panels
  * The modules without "-ui" that these use (store-loader, trace-display, days, phases, ...) have no DOM and unit tests.
  */
-import { dirOf, readListing, findNode, findFile, createStoreLoader } from './store-loader.mjs';
-import { createSealReader, isOlderCopy, cleanSeen } from './seal-memory.mjs';
+import { readListing, dirOf, findNode, findFile } from './store-loader.mjs';
+import { isOlderCopy } from './seal-memory.mjs';
 import {
   POLL_IDLE_MS, newLease, WATCH_FILE, buildRequest, sealWatchFile, KIND_REQUEST, leaseWritten, leaseStop, STATUS_FILE, openWatchFile,
   KIND_STATUS, pickStatus, LEASE_MS, answerFor, leaseView, POLL_WATCHING_MS, leaseTick, MIN_WRITE_GAP_MS, leaseStart,
@@ -21,7 +21,6 @@ import {
 import { isMinimum, NO_BASE, minimumLine, overlaySets, shownFix, isOldTrace, oldTraceNote } from './data-mode.mjs';
 import { fmtClock, fmtSpan } from './clock-text.mjs';
 import { evaluateStatus } from './status-report.mjs';
-import * as Pair from './pairing.mjs';
 import { escHtml } from './html.mjs';
 import { currentPosition, isDefinitive, drawnPoints } from './trace-display.mjs';
 import { parkingPopup, todayIn } from './days.mjs';
@@ -29,10 +28,9 @@ import { buildGpx, dayFileName, dayTracks, tripTrack, tripFileName, pointsBetwee
 import { createDaysView, createStatsView } from './days-view.mjs';
 import { deltasIgnoredNote, freshnessWarning, latestFeatureTime } from './trace-merge.mjs';
 import { t, num, dateLocale } from './i18n/index.mjs';
-import { UNPAIR_MARKER, dropDeviceCaches } from './unpair.mjs';
+import { UNPAIR_MARKER } from './unpair.mjs';
 import { isNetworkError } from './api-fetch.mjs';
 import { makeSerialRunner, shareInFlight } from 'pond-desktop/once';
-import { qrMatrix, qrDataUrl } from 'pond-desktop/qr';
 import { remember, setCustomName, displayName, nameSource, isUnnamed } from './device-name.mjs';
 import { STATE, classifyPhones, diagnosticLine } from './phones.mjs';
 import { parkingFlags, groupFlags, groupPopupText } from './parking-flags.mjs';
@@ -45,43 +43,20 @@ import { notePayloadLook, redrawLooks, deviceStyle, frogIcon, frogSvg, assignSty
 import { replay } from './replay.mjs';
 import {
   clearTrace, traceLayer, drawTraceSetsBusy, toPtsLocal, applyRange, rangeNumbers, addHopTrace, showAllPts, currentMarkerHtml, syncModeLayers,
-  updateEmptyState, viewMode, setViewMode, lastSets, drawTraceSets, filteredPtsArr, rangeFrom, rangeTo, setRange,
+  viewMode, setViewMode, lastSets, drawTraceSets, filteredPtsArr, rangeFrom, rangeTo, setRange,
 } from './trace-view.mjs';
 import { renderPhases, renderPhasesView } from './phases-ui.mjs';
 import { backups, displayBackup, roleOf } from './backup-report.mjs';
 import { lastImported, renderImportHistory } from './import-ui.mjs';
+import { DAV_ROOT, loader, SEALED_NAME, pairingFor, forgetFiles, copyState, sealReader, parseSavedPairing, savePairings } from './phone-files.mjs';
+import { hideFolders, reconnectBrowserAccount, doDavConnect, updateForgetBtn, forgetLogin } from './account-ui.mjs';
+import { updatePairHint, openPairModal, stopPairing } from './pairing-ui.mjs';
 
-/* The phone app writes everything under this folder of the account (HopMap/solo/<deviceId>/,
- * HopMap/pairing/). Fixed: the phone hard-codes it, so a custom root could only break pairing. */
-const DAV_ROOT = 'HopMap';
-const SEALED_NAME = Pair.VIEWER_SEALED_NAME; // keystore.sealed.viewer, sealed by the phone for this desktop
-export let sealedSets = null;   // {filtered, raw} decrypted from keystore.sealed.viewer
 let sealedMeta = null;   // decrypted envelope (exportedAt, device info for the title)
 /* V-D1 / V-D3: day summaries (days/<yyyy-mm>.sealed) and the parking record (parking.sealed) of the selected phone. */
 export const daysState = { dir: null, reads: new Map(), noFiles: true, map: new Map(), parking: null, phonePos: null };
 let parkingMarker = null;
 let daysView = null, statsView = null; // created at the end of the file (setupTabs runs before)
-/* Paired state: the viewer passphrase P (base64url) received from the phone, and the path of the
- * keystore.sealed.viewer it opens. Desktop: kept in the OS keychain; web version: memory only. */
-export let paired = null;       // { passphrase, sealedPath } | null: the most recently paired phone
-/* One key per phone (several phones can share a Murena account): the pairing of a device folder is
- * found by the folder of its keystore.sealed.viewer. `paired` is the latest one (opens first). */
-export let pairings = [];       // [{ passphrase, sealedPath, style, seen }] (seen: generations of the files opened, src/seal-memory.mjs)
-const sealReader = createSealReader({ onChange: (pr) => { if (pairings.includes(pr)) savePairings(); } });
-const copyState = {};    // V-I5: phone folder -> 'ok' | 'bad' (its saved key opened / failed to open the viewer copy)
-const pairingFor = (storePath) => pairings.find((x) => dirOf(x.sealedPath) === storePath) || null;
-/** Writes the pairings as they are now, one write at a time: a late write never brings back a forgotten phone. */
-const savePairings = makeSerialRunner(async () => {
-  if (!window.electronSecret) return;
-  try {
-    if (pairings.length) await window.electronSecret.set(JSON.stringify({ v: 3, pairings }));
-    else await window.electronSecret.clear();
-  } catch (e) { /* keychain unavailable: memory only */ }
-});
-let scanData = null;
-export let activeStore = null;  // folder of the selected device (HopMap/solo/<deviceId>)
-let davConnected = false; // WebDAV session active (the ONLY data source — no local mirror)
-let lastDavCreds = null;  // creds of the current session, memory only (desktop: also OS keychain)
 
 /* ---------- scan ---------- */
 
@@ -89,17 +64,17 @@ let lastDavCreds = null;  // creds of the current session, memory only (desktop:
  * gets one more pass after it. Never await refreshScan() from inside refreshScanNow (it would wait for itself). */
 let scanFailed = ''; // what the last refresh said when it failed; '' after a good one
 const scanRunner = makeSerialRunner(() => refreshScanNow());
-function refreshScan(opts) { return scanRunner(opts); }
+export function refreshScan(opts) { return scanRunner(opts); }
 
 async function refreshScanNow() {
-  if (!davConnected) {
-    scanData = { root: t('not_connected'), tree: { name: '', path: '.', type: 'dir', children: [] } };
-    $('rootPath').textContent = scanData.root;
-    renderTree(scanData.tree);
+  if (!app.davConnected) {
+    app.scanData = { root: t('not_connected'), tree: { name: '', path: '.', type: 'dir', children: [] } };
+    $('rootPath').textContent = app.scanData.root;
+    renderTree(app.scanData.tree);
     renderDeviceSelect();
     hideFolders();
     updatePairHint();
-    if (!paired) setStatus('', ''); // the empty-state card on the map says what to do
+    if (!app.paired) setStatus('', ''); // the empty-state card on the map says what to do
     return;
   }
   let j;
@@ -113,20 +88,20 @@ async function refreshScanNow() {
   }
   if (scanFailed && $('davStatus').textContent === scanFailed) setStatus('', '');
   scanFailed = '';
-  scanData = j;
-  $('rootPath').textContent = scanData.root;
-  renderTree(scanData.tree);
+  app.scanData = j;
+  $('rootPath').textContent = app.scanData.root;
+  renderTree(app.scanData.tree);
   renderDeviceSelect();
   updatePairHint();
   // 3A / CR-X1: a phone that unpaired this desktop left a marker sealed with its P. The next pass shows what is left.
-  if (await forgetUnpairedPhones()) { renderTree(scanData.tree); renderDeviceSelect(); updatePairHint(); return; }
+  if (await forgetUnpairedPhones()) { renderTree(app.scanData.tree); renderDeviceSelect(); updatePairHint(); return; }
   // Only in murena live mode: in import mode the displayed trace stays the imported one.
-  if (appMode !== 'murena' || !paired) return;
+  if (appMode !== 'murena' || !app.paired) return;
   // V-I5: never stay on a folder that is gone from the server: take the last phone that is really paired
   const live = phoneEntries().filter((e) => e.paired).map((e) => e.dir);
-  const cur = phoneEntries().find((e) => e.dir === activeStore);
-  if (!activeStore || (cur && cur.state === STATE.GONE)) activeStore = live.length ? live[live.length - 1] : (paired.sealedPath ? dirOf(paired.sealedPath) : null);
-  if (activeStore) await showStore(activeStore);
+  const cur = phoneEntries().find((e) => e.dir === app.activeStore);
+  if (!app.activeStore || (cur && cur.state === STATE.GONE)) app.activeStore = live.length ? live[live.length - 1] : (app.paired.sealedPath ? dirOf(app.paired.sealedPath) : null);
+  if (app.activeStore) await showStore(app.activeStore);
   await refreshOverlays();
 }
 
@@ -136,10 +111,10 @@ async function refreshScanNow() {
  *  A marker that does not open is a leftover of an earlier pairing (rule 2); an unreadable one is retried (rule 5).
  *  Returns true when a phone was forgotten. Runs inside refreshScanNow, so it forgets without a nested refresh. */
 async function forgetUnpairedPhones() {
-  if (!scanData || !pairings.length) return false;
-  for (const pr of [...pairings]) {
+  if (!app.scanData || !app.pairings.length) return false;
+  for (const pr of [...app.pairings]) {
     const dir = dirOf(pr.sealedPath);
-    const node = findNode(scanData.tree, dir);
+    const node = findNode(app.scanData.tree, dir);
     const marker = node && findFile(node, UNPAIR_MARKER);
     if (!marker) continue;
     if ((await loader.readMarker(marker, pr)) === 'unpaired') { await forgetPhone(dir, t('unpair.autoForgotten'), { refresh: false }); return true; }
@@ -209,10 +184,10 @@ export const isLive = (dir) => appMode === 'murena' && !!dir && modeOf(app.viewP
 export function updateLiveBtn() {
   const b = $('liveBtn');
   if (!b) return;
-  const on = isLive(activeStore);
+  const on = isLive(app.activeStore);
   b.classList.toggle('on', on);
   b.setAttribute('aria-pressed', String(on));
-  b.hidden = !(appMode === 'murena' && !!activeStore);
+  b.hidden = !(appMode === 'murena' && !!app.activeStore);
 }
 
 /* V-I1: the phone's name (model) is remembered per folder id, so a phone is never shown by its id once seen. */
@@ -223,7 +198,7 @@ function rememberName(dir, sources) {
   if (next === deviceNames) return;
   deviceNames = next;
   try { localStorage.setItem('hopmap.deviceNames', JSON.stringify(deviceNames)); } catch (e) { /* private mode: kept in memory */ }
-  if (scanData) renderDeviceSelect();
+  if (app.scanData) renderDeviceSelect();
 }
 /* V-I1b: the name the owner gave a phone in this viewer (a guaranteed fallback while the phone sends no name), local, per folder. */
 let customNames = {};
@@ -238,14 +213,14 @@ function phoneName(dir) {
   return displayName(dir, nameSources(dir), deviceNames, customNames);
 }
 function nameSources(dir) {
-  const env = dir === activeStore && sealedMeta ? sealedMeta : deviceInfo.get(dir)?.env;
+  const env = dir === app.activeStore && sealedMeta ? sealedMeta : deviceInfo.get(dir)?.env;
   return { env, deltas: deviceInfo.get(dir)?.deltas, status: statusCache.get(dir)?.status };
 }
 /** Redraws every place that shows a phone name. */
 function refreshPhoneNames() {
-  if (scanData) renderDeviceSelect();
+  if (app.scanData) renderDeviceSelect();
   renderDeviceList();
-  if (activeStore && appMode === 'murena') setDevTitle('🐸 ' + deviceTitle(activeStore));
+  if (app.activeStore && appMode === 'murena') setDevTitle('🐸 ' + deviceTitle(app.activeStore));
 }
 
 /** All store folders anywhere in the tree. */
@@ -258,7 +233,7 @@ function collectStores(node, out = []) {
 }
 
 /** Every keystore.sealed.viewer in the tree: [{ path, mtime, ... }]. */
-function collectSealed(node, out = []) {
+export function collectSealed(node, out = []) {
   if (node.type === 'file' && node.name === SEALED_NAME) out.push(node);
   for (const c of node.children || []) collectSealed(c, out);
   return out;
@@ -266,24 +241,24 @@ function collectSealed(node, out = []) {
 
 function renderDeviceSelect() {
   const sel = $('deviceSelect');
-  if (!sel || !scanData) return;
-  const stores = collectStores(scanData.tree);
+  if (!sel || !app.scanData) return;
+  const stores = collectStores(app.scanData.tree);
   const byDir = new Map(phoneEntries().map((e) => [e.dir, e]));
   const tag = { [STATE.PAIRED]: t('dev_tag_paired'), [STATE.NOT_PAIRED]: t('dev_tag_not_paired'), [STATE.COPY_MISSING]: t('dev_tag_copy_missing'), [STATE.KEY_STALE]: t('dev_tag_key_stale') };
   sel.innerHTML = stores.map((s) => { const n = phoneName(s); return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n)}${escHtml(tag[(byDir.get(s) || {}).state] || '')}</option>`; }).join('');
-  if (activeStore && stores.includes(activeStore)) sel.value = activeStore;
+  if (app.activeStore && stores.includes(app.activeStore)) sel.value = app.activeStore;
 }
 
 function selectStore(p) {
   // The layers of the main trace (line, frog, parking flags, watch marker, replay, step marker) belong to ONE phone.
   // Switching to another phone must not leave them on the map while the new copy opens (it can take 30 s): the
   // eye of either phone would then hide the wrong thing. The previous phone comes back as an ordinary overlay.
-  if (appMode === 'murena' && activeStore && p !== activeStore) {
-    clearTrace(); sealedSets = null; sealedMeta = null; lastNewsMs = 0; clearDays();
-    activeStore = p;
+  if (appMode === 'murena' && app.activeStore && p !== app.activeStore) {
+    clearTrace(); app.sealedSets = null; sealedMeta = null; lastNewsMs = 0; clearDays();
+    app.activeStore = p;
     refreshOverlays(); // the previous phone (cached copy) is drawn as an overlay at once; the new one is removed from the overlays
   }
-  activeStore = p;
+  app.activeStore = p;
   updateLiveBtn();
   hiddenDevices.delete(p); // selecting a phone shows it
   setDevTitle('🐸 ' + deviceTitle(p));
@@ -308,12 +283,12 @@ function snapshotText(entry, file, hasStatus = false, storeNode = null) {
 }
 
 async function showStore(storePath) {
-  if (!scanData) return;
+  if (!app.scanData) return;
   updateLiveBtn();
-  const storeNode = findNode(scanData.tree, storePath);
+  const storeNode = findNode(app.scanData.tree, storePath);
   if (!storeNode) return;
   const file = findFile(storeNode, SEALED_NAME);
-  if (!paired) {
+  if (!app.paired) {
     setStatus(t('not_paired_yet'), 'err');
     return;
   }
@@ -321,7 +296,7 @@ async function showStore(storePath) {
   updateDeviceButtons();
   if (!pr) {
     // Another phone of the account that this desktop is not paired with: don't leave the previous phone's trace on screen.
-    if (activeStore === storePath) { clearTrace(); sealedSets = null; sealedMeta = null; clearDays(); setDevTitle('🐸 ' + deviceTitle(storePath)); }
+    if (app.activeStore === storePath) { clearTrace(); app.sealedSets = null; sealedMeta = null; clearDays(); setDevTitle('🐸 ' + deviceTitle(storePath)); }
     setStatus(t('not_paired_phone', { name: phoneName(storePath) }), 'err');
     return;
   }
@@ -338,7 +313,7 @@ async function showStore(storePath) {
     if (gone) {
       forgetFiles(storePath);
       delete copyState[storePath];
-      if (activeStore === storePath) { clearTrace(); sealedSets = null; sealedMeta = null; lastNewsMs = 0; clearDays(); removeOverlay(storePath); renderStatusBox(); }
+      if (app.activeStore === storePath) { clearTrace(); app.sealedSets = null; sealedMeta = null; lastNewsMs = 0; clearDays(); removeOverlay(storePath); renderStatusBox(); }
       setStatus(t('unpair.copyDeleted'), 'err');
       return;
     }
@@ -360,22 +335,22 @@ async function showStore(storePath) {
         : t('err_key_stale'), 'err');
     return;
   }
-  if (activeStore !== storePath || appMode !== 'murena') return; // the user moved on meanwhile
-  const changed = sealedSets !== entry.sets;
+  if (app.activeStore !== storePath || appMode !== 'murena') return; // the user moved on meanwhile
+  const changed = app.sealedSets !== entry.sets;
   sealedMeta = entry.env;
-  sealedSets = entry.sets;
+  app.sealedSets = entry.sets;
   lastNewsMs = newsTimeOf(entry, file || {});
   deviceInfo.set(storePath, { env: entry.env, deltas: entry.deltas });
   rememberName(storePath, { env: entry.env, deltas: entry.deltas });
-  if (changed || !traceLayer) await drawTraceSetsBusy(sealedSets); // redraw also after a mode switch cleared the map
+  if (changed || !traceLayer) await drawTraceSetsBusy(app.sealedSets); // redraw also after a mode switch cleared the map
   setDevTitle('🐸 ' + deviceTitle(storePath));
-  const line = isMinimum(statusOf(storePath)) ? minimumLine(statusOf(storePath), sealedSets, fmtTs) : t('trace_status', { n: sealedSets.filtered.length, raw: sealedSets.noRaw ? t('trace_raw_on_phone') : t('trace_raw_count', { n: sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) });
+  const line = isMinimum(statusOf(storePath)) ? minimumLine(statusOf(storePath), app.sealedSets, fmtTs) : t('trace_status', { n: app.sealedSets.filtered.length, raw: app.sealedSets.noRaw ? t('trace_raw_on_phone') : t('trace_raw_count', { n: app.sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) });
   const older = sealReader.olderNote(pr, storeNode);
   setStatus(line + older, older ? 'err' : 'ok');
   renderStatusBox();
   await loadDays(storePath, storeNode, pr); // after the trace: a failure here never hides the trace
   const olderNow = sealReader.olderNote(pr, storeNode); // a refused day summary or parking file is known only now
-  if (olderNow !== older && activeStore === storePath && appMode === 'murena') setStatus(line + olderNow, olderNow ? 'err' : 'ok');
+  if (olderNow !== older && app.activeStore === storePath && appMode === 'murena') setStatus(line + olderNow, olderNow ? 'err' : 'ok');
 }
 
 /* ---------- several phones at once ----------
@@ -394,11 +369,11 @@ function baseLabel(dir) {
 /** Name of a phone; two phones of the same model get the start of their folder id appended. */
 function deviceLabel(dir) {
   const b = baseLabel(dir);
-  const dup = pairings.some((x) => dirOf(x.sealedPath) !== dir && baseLabel(dirOf(x.sealedPath)) === b);
+  const dup = app.pairings.some((x) => dirOf(x.sealedPath) !== dir && baseLabel(dirOf(x.sealedPath)) === b);
   return dup ? b + ' · ' + (dir.split('/').pop() || '').slice(0, 4) : b;
 }
 
-export const mainHidden = () => appMode === 'murena' && !!activeStore && hiddenDevices.has(activeStore);
+export const mainHidden = () => appMode === 'murena' && !!app.activeStore && hiddenDevices.has(app.activeStore);
 
 function removeOverlay(dir) {
   const o = overlays.get(dir);
@@ -430,13 +405,13 @@ export function redrawOverlays() { for (const [dir, o] of [...overlays]) drawOve
 
 /** Opens (cached by mtime) and draws the trace of every paired phone except the selected one. */
 async function refreshOverlays() {
-  if (appMode !== 'murena' || !scanData) return;
-  const dirs = new Set(pairings.map((x) => dirOf(x.sealedPath)));
-  for (const d of [...overlays.keys()]) if (!dirs.has(d) || d === activeStore) removeOverlay(d);
-  for (const pr of pairings) {
+  if (appMode !== 'murena' || !app.scanData) return;
+  const dirs = new Set(app.pairings.map((x) => dirOf(x.sealedPath)));
+  for (const d of [...overlays.keys()]) if (!dirs.has(d) || d === app.activeStore) removeOverlay(d);
+  for (const pr of app.pairings) {
     const dir = dirOf(pr.sealedPath);
-    if (dir === activeStore) continue;
-    const node = findNode(scanData.tree, dir);
+    if (dir === app.activeStore) continue;
+    const node = findNode(app.scanData.tree, dir);
     const file = node && findFile(node, SEALED_NAME);
     if (Date.now() - ((statusCache.get(dir) || {}).lastPollAt || 0) >= POLL_IDLE_MS) await pollStatus(dir); // its data mode
     const status = statusOf(dir);
@@ -444,7 +419,7 @@ async function refreshOverlays() {
     try {
       const entry = file ? await loader.openSealed(file, pr, node) : NO_BASE;
       copyState[dir] = 'ok';
-      if (appMode !== 'murena' || dir === activeStore) continue; // the user moved on meanwhile
+      if (appMode !== 'murena' || dir === app.activeStore) continue; // the user moved on meanwhile
       deviceInfo.set(dir, { env: entry.env, deltas: entry.deltas });
       rememberName(dir, { env: entry.env, deltas: entry.deltas });
       const drawn = overlays.get(dir)?.sets, sets = overlaySets(status, entry.sets, drawn);
@@ -480,14 +455,14 @@ function setDeviceVisible(dir, on) {
 
 /** V-I5: every phone the viewer knows, built from the FOLDERS on the server plus the saved pairings that no longer have one. */
 function phoneEntries() {
-  const scanOk = !!(davConnected && scanData && scanData.tree && scanData.root !== t('not_connected'));
+  const scanOk = !!(app.davConnected && app.scanData && app.scanData.tree && app.scanData.root !== t('not_connected'));
   // the folders that look like a phone, plus any folder that a saved pairing points to and that still exists (an emptied
   // folder holds no copy and no pos.bin any more, but it is not "gone": the server still has it)
-  const dirsOf = scanOk ? [...new Set([...collectStores(scanData.tree), ...pairings.map((x) => dirOf(x.sealedPath)).filter((d) => { const n = findNode(scanData.tree, d); return n && n.type === 'dir'; })])] : [];
-  const folders = dirsOf.map((dir) => { const n = findNode(scanData.tree, dir); return { dir, hasCopy: !!(n && findFile(n, SEALED_NAME)) }; });
-  return classifyPhones({ folders, pairingDirs: pairings.map((x) => dirOf(x.sealedPath)), copyState, scanOk, minimumDirs: pairings.map((x) => dirOf(x.sealedPath)).filter((d) => isMinimum(statusOf(d))) });
+  const dirsOf = scanOk ? [...new Set([...collectStores(app.scanData.tree), ...app.pairings.map((x) => dirOf(x.sealedPath)).filter((d) => { const n = findNode(app.scanData.tree, d); return n && n.type === 'dir'; })])] : [];
+  const folders = dirsOf.map((dir) => { const n = findNode(app.scanData.tree, dir); return { dir, hasCopy: !!(n && findFile(n, SEALED_NAME)) }; });
+  return classifyPhones({ folders, pairingDirs: app.pairings.map((x) => dirOf(x.sealedPath)), copyState, scanOk, minimumDirs: app.pairings.map((x) => dirOf(x.sealedPath)).filter((d) => isMinimum(statusOf(d))) });
 }
-const hasLivePair = () => phoneEntries().some((e) => e.paired);
+export const hasLivePair = () => phoneEntries().some((e) => e.paired);
 
 /** Advanced > Phones: one plain line per phone, so the owner can paste it instead of a screenshot. */
 function renderPhonesDiag() {
@@ -522,7 +497,7 @@ export function renderDeviceList() {
     const st = deviceStyle(dir);
     const env = deviceInfo.get(dir)?.env;
     const hidden = hiddenDevices.has(dir);
-    const main = dir === activeStore;
+    const main = dir === app.activeStore;
     const label = deviceLabel(dir);
     const sub = [main ? t('dev_selected') : '', st.name, isMinimum(statusOf(dir)) ? t('data_mode_short') : env && env.exportedAt ? t('dev_as_of', { at: when(env.exportedAt) }) : ''].filter(Boolean).join(' · ');
     return `<li class="dev-row${hidden ? ' off' : ''}${main ? ' main' : ''}" data-dir="${escHtml(dir)}">
@@ -545,7 +520,7 @@ function openRename(dir) {
 function closeRename() { renamingDir = null; $('renameForm').hidden = true; }
 $('renameForm').onsubmit = (e) => { e.preventDefault(); if (renamingDir) saveCustomName(renamingDir, $('renameInput').value); closeRename(); };
 $('renameCancel').onclick = closeRename;
-$('renameFolderBtn').onclick = () => { const s = $('deviceSelect').value || activeStore; if (s) openRename(s); };
+$('renameFolderBtn').onclick = () => { const s = $('deviceSelect').value || app.activeStore; if (s) openRename(s); };
 
 $('deviceList').onclick = (e) => {
   const li = e.target.closest('.dev-row, .dev-extra');
@@ -557,10 +532,6 @@ $('deviceList').onclick = (e) => {
   else if (e.target.closest('.dev-eye')) setDeviceVisible(dir, hiddenDevices.has(dir));
   else if (e.target.closest('.dev-pick')) selectStore(dir);
 };
-/** What was opened of the phones' files (src/store-loader.mjs), and the way to open more. */
-const loader = createStoreLoader({ apiFetch, reader: sealReader });
-/** Drops everything read from a phone's folder: files and status. */
-function forgetFiles(dir) { loader.forget(dir); dropDeviceCaches(dir, statusCache); }
 
 /* ---------- sidebar toggle: Murena live vs Import backup ---------- */
 
@@ -609,7 +580,7 @@ function setupTabs() {
     const anaTab = $('viewAnalysis');
     if (anaTab) anaTab.style.display = mode === 'murena' ? 'none' : '';
     if (mode === 'murena') {
-      setDevTitle(activeStore ? '🐸 ' + deviceTitle(activeStore) : t('mode_badge_live'));
+      setDevTitle(app.activeStore ? '🐸 ' + deviceTitle(app.activeStore) : t('mode_badge_live'));
       startLive();
     } else {
       stopLive(); // import mode: everything displayed concerns the imported file only
@@ -659,485 +630,17 @@ setupTabs();
 setupViewTabs();
 $('deviceSelect').onchange = (e) => { if (e.target.value) selectStore(e.target.value); };
 
-/* ---------- WebDAV connection (step 1 of the pairing modal) ---------- */
-
-/** Says how the connection goes, in the panel and in the pairing window. */
-function sayConnection(msg) {
-  for (const id of ['davStatus', 'pairModalStatus']) if ($(id)) $(id).textContent = msg;
-}
-
-/** Signed in: creds = { server, login, password }, or { server, login, browser: true } (the page has no password then). */
-async function signedIn(creds) {
-  davConnected = true;
-  lastDavCreds = creds;
-  $('davDisconnectBtn').hidden = false;
-  sayConnection(t('connected', { login: creds.login }));
-  updateForgetBtn();
-  await refreshScan();
-  if (paired) showFolders(); // before pairing completes, folders stay hidden
-}
-
-/** Logs in to the Murena WebDAV account with a typed app password. Desktop: the login is kept in the OS keychain
- *  (safeStorage) so a relaunch reconnects; web version: memory only (never sessionStorage). */
-async function doDavConnect(creds, { persist = true } = {}) {
-  sayConnection(t('connecting'));
-  try {
-    const server = (creds.server || 'https://murena.io').trim();
-    const login = (creds.login || '').trim();
-    const password = creds.password || '';
-    if (!login || !password) throw new Error(t('creds_required'));
-    const r = await apiFetch('/api/webdav/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ server, login, password }),
-    });
-    const j = await r.json().catch(() => ({}));
-    if (!r.ok) throw new Error(friendlyDavError(r.status, j.error));
-    if (persist && window.electronWebdav) await window.electronWebdav.set(JSON.stringify({ server, login, password })).catch(() => {});
-    await signedIn({ server, login, password });
-    return true;
-  } catch (e) {
-    sayConnection(t('connect_failed', { error: e.message }));
-    return false;
-  }
-}
-
-/** At start, after an earlier sign-in through the browser: the main process has the password. */
-async function reconnectBrowserAccount(kept) {
-  sayConnection(t('connecting'));
-  const { status, error } = await window.electronSignIn.reconnect();
-  if (status === 200) { await signedIn(kept); return true; }
-  sayConnection(t('connect_failed', { error: status === 401 ? t('signin_refused') : friendlyDavError(status, error) }));
-  return false;
-}
-
-/** Forgets the Murena login kept by the desktop app: false when the app password of a browser sign-in could not be
- *  taken back on the server (it is forgotten here all the same). */
-async function forgetLogin() {
-  return !window.electronWebdav || (await window.electronWebdav.clear().catch(() => true)) !== false;
-}
-
-function friendlyDavError(status, err) {
-  if (status === 403) return t('dav_403');
-  if (status === 401) return t('dav_401');
-  if (status === 502) return t('dav_502', { error: err || t('network_error_word') });
-  return err || 'HTTP ' + status;
-}
-
-export function showFolders() { const f = $('foldersSection'); if (f) f.hidden = false; }
-function hideFolders() { const f = $('foldersSection'); if (f) f.hidden = true; }
-
-function updateDeviceButtons() {
+export function updateDeviceButtons() {
   const b = $('forgetDeviceBtn');
-  if (b) b.hidden = !(activeStore && pairingFor(activeStore));
+  if (b) b.hidden = !(app.activeStore && pairingFor(app.activeStore));
 }
-
-/** "Not paired" warning: without pairing, this desktop cannot locate a lost phone. */
-function updatePairHint() {
-  const h = $('pairHint');
-  if (h) h.hidden = !!paired && hasLivePair();
-  updateEmptyState();
-  updateDeviceButtons();
-  renderDeviceList();
-  const b = $('pairBtn');
-  if (b) b.textContent = t(paired && hasLivePair() ? 'pair_button_another' : 'pair_button');
-}
-
-function updateForgetBtn() {
-  const b = $('forgetSecretBtn');
-  if (b) b.hidden = !(window.electronSecret && (paired || lastDavCreds));
-}
-
-async function davDeleteFile(p) {
-  const r = await apiFetch('/api/webdav/file?path=' + encodeURIComponent(p), { method: 'DELETE' });
-  if (!r.ok && r.status !== 404) throw new Error('DELETE ' + p + ' → HTTP ' + r.status);
-}
-
-/* ---------- pairing v2 (HopMap docs/PAIRING-V2.md), centered modal ----------
- * 1/ connect to Murena → 2/ connection check → 3/ QR code (viewer key + secret + expiry; the phone
- * reads it with its own scanner, the server never sees it) → poll HopMap/pairing/<id>.resp.json →
- * 4/ both screens show the same 6-digit code; the phone seals keystore.sealed.viewer only after the
- * user taps "Matches" → the viewer finds it, opens it with P, keeps P in the OS keychain. */
-
-const PAIR_TTL_SEC = 540;            // QR lifetime; the phone refuses more than its max (600 s by default)
-const PAIR_POLL_MS = 3000;
-const SEAL_WAIT_MS = 10 * 60 * 1000; // after the codes are shown, wait this long for the phone
-
-let pairing = null; // { sess, respPath, phase: 'wait-resp'|'wait-seal', timer, busy, sas, passphrase, tried, sealDeadline }
-
-function openPairModal() {
-  lastFocus = document.activeElement;
-  $('pairModal').hidden = false;
-  $('pairModalClose').hidden = true;
-  $('pairModalCancel').hidden = false;
-  setModalBusy(false);
-  if (davConnected) startPairSession();
-  else renderConnectStep();
-  focusModal();
-}
-
-/** Cancel (in progress) or Close (after success / failure). Cancelling a first pairing also
- *  logs out of Murena and forgets the login, so nothing stays connected for an unpaired desktop. */
-async function closePairModal(cancelled) {
-  stopPairing();
-  window.electronSignIn?.cancel();
-  $('pairModal').hidden = true;
-  if (lastFocus && lastFocus.focus) lastFocus.focus();
-  if (cancelled && !paired) {
-    // All at once: the window may be opened again before the server answered.
-    hideFolders();
-    davConnected = false;
-    lastDavCreds = null;
-    $('davDisconnectBtn').hidden = true;
-    $('davStatus').textContent = t('disconnected');
-    updateForgetBtn();
-    const told = forgetLogin();
-    try { await apiFetch('/api/webdav/logout'); } catch (e) { /* ignore */ }
-    if (!(await told)) setStatus(t('signin_left'), 'err');
-  }
-}
-
-function renderConnectStep(prefill = {}) {
-  setModalBusy(false);
-  // Desktop: the browser first, a typed app password second. Web version: the app password only.
-  const inBrowser = !!window.electronSignIn;
-  const typed = `
-    <p class="hint">${t(window.electronWebdav ? 'pair_step1_hint_keychain' : 'pair_step1_hint_memory')}</p>
-    <input type="text" id="davEmail" placeholder="${escHtml(t('ph_email'))}" autocomplete="username" aria-label="${escHtml(t('ph_email'))}">
-    <input type="password" id="davPassword" placeholder="${escHtml(t('ph_password'))}" autocomplete="off" aria-label="${escHtml(t('aria_password'))}">
-    <p><button id="pairConnectBtn" class="${inBrowser ? '' : 'primary'}">${escHtml(t(inBrowser ? 'signin_typed_button' : 'pair_connect'))}</button></p>`;
-  $('pairModalBody').innerHTML = `
-    <p class="pair-step-title">${escHtml(t('pair_step1'))}</p>
-    ${inBrowser ? `<p class="hint">${escHtml(t('signin_text'))}</p>
-    <p class="center"><button id="signInBtn" class="primary">${escHtml(t('signin_button'))}</button></p>` : typed}
-    <span id="pairModalStatus" class="status" role="status"></span>
-    ${inBrowser ? `<details id="typedSignIn"><summary class="hint">${escHtml(t('signin_typed'))}</summary>${typed}</details>` : ''}
-    <details id="otherServer"><summary class="hint">${escHtml(t('pair_other_server'))}</summary>
-      <input type="text" id="davServer" placeholder="https://murena.io" autocomplete="off" aria-label="${escHtml(t('aria_server'))}">
-    </details>`;
-  $('davEmail').value = prefill.login || '';
-  $('davServer').value = prefill.server && prefill.server !== 'https://murena.io' ? prefill.server : '';
-  $('otherServer').open = !!$('davServer').value;
-  if (inBrowser) $('typedSignIn').open = !!prefill.typed;
-  if (prefill.error) $('pairModalStatus').textContent = prefill.error;
-  const go = async () => {
-    // Read the fields BEFORE renderCheckStep() replaces the modal body.
-    const creds = {
-      login: $('davEmail').value.trim(),
-      password: $('davPassword').value,
-      server: $('davServer').value.trim(),
-    };
-    $('pairConnectBtn').disabled = true;
-    renderCheckStep();
-    const ok = await doDavConnect(creds);
-    if ($('pairModal').hidden) return; // cancelled meanwhile
-    if (ok) startPairSession();
-    else renderConnectStep({ login: creds.login, server: creds.server, typed: true, error: $('davStatus').textContent });
-  };
-  $('pairConnectBtn').onclick = go;
-  $('davPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
-  if (inBrowser) $('signInBtn').onclick = () => signInWithBrowser($('davServer').value.trim());
-  if (inBrowser && !prefill.typed) $('signInBtn').focus();
-  else (prefill.login ? $('davPassword') : $('davEmail')).focus();
-}
-
-/** The browser shows Murena's own page; here only the wait is shown, until the user agreed, went back or cancelled. */
-let signInSeq = 0;
-async function signInWithBrowser(server) {
-  const seq = ++signInSeq;
-  $('pairModalBody').innerHTML =
-    `<p class="pair-step-title">${escHtml(t('pair_step1'))}</p>
-     <p><span class="spinner"></span><span class="pair-wait-text" role="status">${escHtml(t('signin_wait'))}</span></p>
-     <p class="hint">${escHtml(t('signin_wait_hint'))}</p>
-     <p class="center"><button id="signInBack" class="mini">${escHtml(t('signin_back'))}</button></p>`;
-  $('signInBack').onclick = () => { signInSeq++; window.electronSignIn.cancel(); renderConnectStep({ server }); };
-  $('signInBack').focus();
-  const r = await window.electronSignIn.start(server).catch(() => ({ error: 'server' }));
-  if (seq !== signInSeq || r.cancelled || $('pairModal').hidden) return; // the user went on otherwise: the main process gives the password back
-  if (r.error) {
-    const why = { offline: 'signin_err_offline', address: 'signin_err_address', noBrowser: 'signin_err_browser', late: 'signin_err_late' }[r.error];
-    renderConnectStep({ server, error: r.error === 'account' ? t('connect_failed', { error: friendlyDavError(r.status, r.detail) }) : t(why || 'signin_err_server') });
-    return;
-  }
-  renderCheckStep();
-  await signedIn({ server: r.server, login: r.login, browser: true });
-  if (!$('pairModal').hidden) startPairSession();
-}
-
-/** Disables every modal action button except Cancel while a step is busy. */
-function setModalBusy(busy) {
-  document.querySelectorAll('#pairModal .modal-actions button').forEach((b) => {
-    if (b.id !== 'pairModalCancel') b.disabled = busy;
-  });
-}
-
-function renderCheckStep() {
-  setModalBusy(true);
-  $('pairModalBody').innerHTML =
-    `<p class="pair-step-title">${escHtml(t('pair_step2'))}</p>
-     <p><span class="spinner"></span><span class="pair-wait-text">${escHtml(t('pair_step2_wait'))}</span></p>
-     <span id="pairModalStatus" class="status" role="status"></span>`;
-}
-
-let pairStartSeq = 0;
-async function startPairSession() {
-  stopPairing(); // never two sessions / pollers
-  const seq = ++pairStartSeq;
-  const sess = await Pair.newSession({ ttlSec: PAIR_TTL_SEC });
-  if (seq !== pairStartSeq) { Pair.wipeSession(sess); return; } // cancelled or restarted while the key was made
-  pairing = { sess, respPath: Pair.responsePath(DAV_ROOT, sess), phase: 'wait-resp', timer: null, busy: false, tried: new Map() };
-  renderQrStep(pairing);
-  pairing.timer = setInterval(pollPairing, PAIR_POLL_MS);
-}
-
-/** Ends the session: stops polling, wipes the secrets, removes the response file if any. */
-function stopPairing() {
-  pairStartSeq++; // CR-B11: a session still being created when Cancel is pressed must not start polling
-  const pr = pairing;
-  if (!pr) return;
-  pairing = null;
-  clearInterval(pr.timer);
-  Pair.wipeSession(pr.sess);
-  pr.passphrase = null;
-  if (davConnected) davDeleteFile(pr.respPath).catch(() => { /* best effort: the phone deletes it too */ });
-}
-
-function renderQrStep(pr) {
-  setModalBusy(false);
-  $('pairModalBody').innerHTML = `
-    <p class="pair-step-title">${escHtml(t('pair_step3'))}</p>
-    <p class="hint">${t('pair_step3_hint')}</p>
-    <div id="pairQr" class="pair-qr" role="img" aria-label="${escHtml(t('pair_qr_aria'))}"></div>
-    <p class="hint center" id="pairExpiry"></p>
-    <p><span class="spinner"></span><span class="pair-wait-text">${escHtml(t('pair_waiting'))}</span></p>
-    <span id="pairModalStatus" class="status" role="status"></span>`;
-  const link = pr.sess.qr; // contains a secret: never logged, never sent anywhere
-  const border = 2;
-  const size = (qrMatrix(link).length + 2 * border) * 4; // 4 pixels per module
-  $('pairQr').innerHTML = `<img src="${qrDataUrl(link, { border })}" width="${size}" height="${size}">`;
-  updateQrCountdown(pr);
-}
-
-function updateQrCountdown(pr) {
-  const el = $('pairExpiry');
-  if (!el || pr.phase !== 'wait-resp') return;
-  const left = Math.max(0, pr.sess.exp - Math.floor(Date.now() / 1000));
-  el.textContent = t('pair.countdown', { time: `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` });
-}
-
-function renderSasStep(pr) {
-  $('pairModalBody').innerHTML = `
-    <p class="pair-step-title">${escHtml(t('pair_step4'))}</p>
-    <p>${escHtml(t('pair_same_code'))}</p>
-    <p class="pair-code" id="pairSas">${escHtml(pr.sas)}</p>
-    <p class="hint">${t('pair_sas_hint')}</p>
-    <p class="center"><button id="pairSasMismatch" class="mini">${escHtml(t('pair_codes_differ_btn'))}</button></p>
-    <p><span class="spinner"></span><span class="pair-wait-text">${escHtml(t('pair_wait_publish'))}</span></p>
-    <span id="pairModalStatus" class="status" role="status"></span>`;
-  $('pairSasMismatch').onclick = () => renderFailedStep(t('pair_codes_differ'));
-}
-
-function renderDoneStep() {
-  setModalBusy(false);
-  $('pairModalCancel').hidden = true;
-  $('pairModalClose').hidden = false;
-  $('pairModalClose').disabled = false;
-  showFolders();
-  const keep = t(window.electronSecret ? 'pair_keep_keychain' : 'pair_keep_memory');
-  $('pairModalBody').innerHTML =
-    `<p class="pair-step-title">${escHtml(t('pair_done_title'))}</p>
-     <p class="pair-wait-text">${escHtml(t('pair_done_text', { keep }))}</p>`;
-  $('pairModalClose').focus();
-}
-
-function renderFailedStep(msg) {
-  stopPairing();
-  if (!paired) hideFolders();
-  setModalBusy(false);
-  $('pairModalCancel').hidden = true;
-  $('pairModalClose').hidden = false;
-  $('pairModalClose').disabled = false;
-  $('pairModalBody').innerHTML =
-    `<p class="pair-step-title">${escHtml(t('pair_failed_title'))}</p>
-     <p class="pair-wait-text">${escHtml(msg)}</p>
-     <p><button id="pairRetryBtn">${escHtml(t('pair_retry'))}</button></p>`;
-  $('pairRetryBtn').onclick = () => {
-    $('pairModalCancel').hidden = false;
-    $('pairModalClose').hidden = true;
-    if (davConnected) startPairSession(); else renderConnectStep(lastDavCreds || {});
-  };
-  $('pairRetryBtn').focus();
-}
-
-async function pollPairing() {
-  const pr = pairing;
-  if (!pr || pr.busy) return;
-  pr.busy = true;
-  try {
-    if (pr.phase === 'wait-resp') await pollResponse(pr);
-    else await pollSealed(pr);
-  } catch (e) {
-    if (pairing === pr) renderFailedStep(e.message);
-  } finally {
-    pr.busy = false;
-  }
-}
-
-/** Remembers how far this PC's clock is from the WebDAV server's (Date header, seconds resolution). */
-function noteServerClock(pr, r) {
-  const t = Date.parse(r.headers.get('X-Dav-Date') || '');
-  if (!isNaN(t)) pr.skewMs = Date.now() - t;
-}
-
-/** Hint text when this PC's clock differs from the server's by more than a minute, else ''. */
-function clockSkewHint(skewMs) {
-  if (typeof skewMs !== 'number' || Math.abs(skewMs) < 60000) return '';
-  const min = Math.round(Math.abs(skewMs) / 60000);
-  return t(skewMs > 0 ? 'pair.err.clockAhead' : 'pair.err.clockBehind', { minutes: min });
-}
-
-/** Phase 1: wait for HopMap/pairing/<id>.resp.json until the QR expires. */
-async function pollResponse(pr) {
-  updateQrCountdown(pr);
-  if (Date.now() / 1000 > pr.sess.exp) {
-    // One last request: the server's Date header tells whether this PC's clock is the reason.
-    try { noteServerClock(pr, await apiFetch('/api/webdav/file?path=' + encodeURIComponent(pr.respPath))); } catch (e) { /* offline: no hint */ }
-    const skew = clockSkewHint(pr.skewMs);
-    throw new Error((skew ? skew + ' ' : '') + t('pair.err.expired'));
-  }
-  let r;
-  try { r = await apiFetch('/api/webdav/file?path=' + encodeURIComponent(pr.respPath)); } catch (e) { return; }
-  noteServerClock(pr, r);
-  if (pairing !== pr || !r.ok) return; // 404: not answered yet; 423/502: transient
-  const text = await r.text();
-  let resp;
-  try { resp = JSON.parse(text); } catch (e) { throw new Error(t('pair.err.unreadable')); }
-  const opened = await Pair.openResponse(pr.sess, resp); // throws on any mismatch: never retried with another file
-  if (pairing !== pr) { opened.p.fill(0); return; }
-  opened.p.fill(0);
-  Pair.wipeSession(pr.sess); // vk private key and s are no longer needed
-  pr.passphrase = opened.passphrase;
-  pr.sas = opened.sas;
-  pr.phase = 'wait-seal';
-  pr.sealDeadline = Date.now() + SEAL_WAIT_MS;
-  davDeleteFile(pr.respPath).catch(() => {});
-  renderSasStep(pr);
-}
-
-/** Phase 2: wait for a keystore.sealed.viewer under HopMap/solo/ that opens with P. Each file
- *  version is tried once, so another device's (or an older) copy costs one failed attempt. */
-async function pollSealed(pr) {
-  if (Date.now() > pr.sealDeadline) {
-    throw new Error(t('pair.err.sealTimeout', { minutes: SEAL_WAIT_MS / 60000 }));
-  }
-  let tree;
-  try {
-    const r = await apiFetch('/api/webdav/scan?path=' + encodeURIComponent(DAV_ROOT + '/solo'));
-    if (!r.ok) return; // 404: no device folder yet
-    tree = (await r.json()).tree;
-  } catch (e) { return; }
-  for (const f of collectSealed(tree)) {
-    if (pairing !== pr) return;
-    if (pr.tried.get(f.path) === f.mtime) continue;
-    pr.tried.set(f.path, f.mtime);
-    const found = { passphrase: pr.passphrase, sealedPath: f.path };
-    try {
-      await busy.run(t('busy_opening'), () => loader.openSealed(f, found));
-    } catch (e) {
-      if (isNetworkError(e)) pr.tried.delete(f.path); // network: retry next time
-      continue;
-    }
-    if (pairing !== pr) return;
-    await busy.run(t('busy_pairing'), () => completePairing(pr, f, found));
-    return;
-  }
-}
-
-async function completePairing(pr, file, found) {
-  paired = found;
-  const prev = pairings.find((x) => dirOf(x.sealedPath) === dirOf(file.path));
-  if (prev) paired.style = prev.style; // re-pairing a phone keeps its animal
-  pairings = pairings.filter((x) => dirOf(x.sealedPath) !== dirOf(file.path)).concat(paired); // and replaces its key
-  assignStyles(pairings);
-  clearInterval(pr.timer);
-  pairing = null;
-  pr.passphrase = null;
-  await savePairings();
-  updateForgetBtn();
-  sealedSets = null;
-  activeStore = dirOf(file.path);
-  if (appMode === 'murena') await refreshScan();
-  renderDoneStep();
-}
-
-/** Saved pairings from the OS keychain: { v: 3, pairings: [{ passphrase, sealedPath }] } (or the older single { v: 2, ... }). Anything else (a v1
- *  FindMe passphrase) cannot open a HopMap trace: the user pairs again. */
-function parseSavedPairing(value) {
-  const ok = (x) => x && typeof x.passphrase === 'string' && typeof x.sealedPath === 'string';
-  try {
-    const j = JSON.parse(value);
-    if (j && j.v === 3 && Array.isArray(j.pairings)) return j.pairings.filter(ok).map((x) => ({ passphrase: x.passphrase, sealedPath: x.sealedPath, style: Number.isInteger(x.style) ? x.style : undefined, seen: cleanSeen(x.seen) }));
-    if (j && j.v === 2 && ok(j)) return [{ passphrase: j.passphrase, sealedPath: j.sealedPath }]; // single-phone format
-  } catch (e) { /* not JSON: v1 */ }
-  return [];
-}
-
-/* ---------- modal keyboard: Esc, focus trap, focus restore ---------- */
-
-let lastFocus = null;
-
-function focusModal() {
-  const f = $('pairModal').querySelector('input, button:not([hidden]):not([disabled])');
-  if (f) f.focus();
-}
-
-function dismissPairModal() {
-  if ($('pairModal').hidden) return;
-  closePairModal($('pairModalClose').hidden); // Cancel while in progress, Close after
-}
-
-document.addEventListener('keydown', (e) => {
-  if ($('pairModal').hidden) return;
-  if (e.key === 'Escape') { dismissPairModal(); return; }
-  if (e.key !== 'Tab') return;
-  const items = [...$('pairModal').querySelectorAll('button, input, summary, select')]
-    .filter((x) => !x.disabled && x.offsetParent !== null);
-  if (!items.length) return;
-  const first = items[0], last = items[items.length - 1];
-  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
-  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
-});
-$('pairModal').addEventListener('click', (e) => { if (e.target === e.currentTarget) dismissPairModal(); });
-$('pairBtn').onclick = openPairModal;
-$('emptyPairBtn').onclick = openPairModal;
-$('emptyImportBtn').onclick = () => $('tabImport').click();
-$('pairModalCancel').onclick = () => closePairModal(true);
-$('pairModalClose').onclick = () => closePairModal(false);
-
-/* Disconnect: log out of Murena and forget the saved login. The pairing (key) is kept: connecting
- * again shows the trace without re-pairing. "Forget saved account" removes both. */
-$('davDisconnectBtn').onclick = async () => {
-  stopPairing();
-  if (watch.lease.active) await watchStopNow('stopped'); // CR-B5: while still logged in, or the phone keeps the lease
-  await apiFetch('/api/webdav/logout').catch(() => {});
-  davConnected = false;
-  lastDavCreds = null;
-  const told = forgetLogin();
-  $('davDisconnectBtn').hidden = true;
-  setDevTitle(t('mode_badge_live'));
-  $('davStatus').textContent = t('disconnected');
-  updateForgetBtn();
-  hideFolders();
-  await refreshScan();
-  if (!(await told)) setStatus(t('signin_left'), 'err');
-};
 $('liveBtn').onclick = () => {
-  if (!activeStore || appMode !== 'murena') return;
-  app.viewPrefs = withMode(app.viewPrefs, activeStore, isLive(activeStore) ? VIEW_TRACE : VIEW_LIVE);
+  if (!app.activeStore || appMode !== 'murena') return;
+  app.viewPrefs = withMode(app.viewPrefs, app.activeStore, isLive(app.activeStore) ? VIEW_TRACE : VIEW_LIVE);
   savePrefs();
   updateLiveBtn();
   syncParking();
-  if (isLive(activeStore) && viewMode !== 'filtered') setViewMode('filtered'); // raw points belong to the trace view
+  if (isLive(app.activeStore) && viewMode !== 'filtered') setViewMode('filtered'); // raw points belong to the trace view
   app.followPosition = false;
   camera.request('open'); // switching between the live and the trace view
   if (lastSets) drawTraceSets(lastSets);
@@ -1170,7 +673,7 @@ async function boot() {
   if (window.electronSecret) {
     try {
       const r = await window.electronSecret.get();
-      if (r && r.available && r.value) { pairings = parseSavedPairing(r.value); assignStyles(pairings); paired = pairings[pairings.length - 1] || null; }
+      if (r && r.available && r.value) { app.pairings = parseSavedPairing(r.value); assignStyles(app.pairings); app.paired = app.pairings[app.pairings.length - 1] || null; }
     } catch (e) { /* keychain unavailable */ }
   }
   let connected = false;
@@ -1197,38 +700,38 @@ async function forgetPhone(dir, doneMessage, opts) {
 async function forgetPhoneNow(dir, doneMessage, { refresh = true } = {}) {
   camera.reset();
   if (watch.dir === dir && watch.lease.active) await watchStopNow('stopped'); // end an open position request first
-  pairings = pairings.filter((x) => dirOf(x.sealedPath) !== dir);
+  app.pairings = app.pairings.filter((x) => dirOf(x.sealedPath) !== dir);
   removeOverlay(dir); hiddenDevices.delete(dir); deviceInfo.delete(dir);
-  if (paired && dirOf(paired.sealedPath) === dir) paired = pairings[pairings.length - 1] || null;
+  if (app.paired && dirOf(app.paired.sealedPath) === dir) app.paired = app.pairings[app.pairings.length - 1] || null;
   // CR-B4 / UPLOAD-LAYOUT 5.1 rule 1: every decrypted or cached thing of this phone goes (base, every delta of
   // any baseId, days, parking, status, marker verdicts), so nothing is reused after a re-pair.
   forgetFiles(dir);
   await savePairings(); // the generations of its files go with it: they are a part of the pairing
-  clearTrace(); sealedSets = null; sealedMeta = null; clearDays();
-  activeStore = paired ? dirOf(paired.sealedPath) : null;
+  clearTrace(); app.sealedSets = null; sealedMeta = null; clearDays();
+  app.activeStore = app.paired ? dirOf(app.paired.sealedPath) : null;
   updatePairHint(); updateForgetBtn();
   if (refresh) await refreshScan(); // not from inside a refresh (refreshScanNow re-renders itself)
   setStatus(doneMessage, 'ok');
 }
 
-$('forgetDeviceBtn').onclick = () => { if (activeStore) return forgetPhone(activeStore, t('forgot_key')); };
+$('forgetDeviceBtn').onclick = () => { if (app.activeStore) return forgetPhone(app.activeStore, t('forgot_key')); };
 
 /* Forget saved account: removes the pairing key and the Murena login from the OS keychain, logs
  * out and clears the map. */
 $('forgetSecretBtn').onclick = async () => {
   stopPairing();
   if (watch.lease.active) await watchStopNow('stopped'); // CR-B5: while still logged in, or the phone keeps the lease
-  paired = null;
-  pairings = [];
+  app.paired = null;
+  app.pairings = [];
   await savePairings(); // nothing left to keep: the file goes
   const told = forgetLogin(); // its answer may take a while without a network: everything here goes at once
   await apiFetch('/api/webdav/logout').catch(() => {});
   clearOverlays(); hiddenDevices.clear(); deviceInfo.clear();
-  davConnected = false;
-  lastDavCreds = null;
-  sealedSets = null;
+  app.davConnected = false;
+  app.lastDavCreds = null;
+  app.sealedSets = null;
   sealedMeta = null;
-  activeStore = null;
+  app.activeStore = null;
   clearDays();
   // CR-B4: every cache of decrypted data goes, not only the sealed copies.
   loader.forgetAll();
@@ -1248,8 +751,8 @@ $('forgetSecretBtn').onclick = async () => {
  * live in src/watch-request.mjs (unit-tested). Nothing here logs the passphrase, a file name with its content,
  * or a position. */
 const deviceIdOf = (dir) => dir.split('/').pop();
-const watch = { dir: null, lease: newLease(), lastTryAt: 0, notice: '' };
-const statusCache = new Map();   // dir -> { etag, status, lastPollAt }
+export const watch = { dir: null, lease: newLease(), lastTryAt: 0, notice: '' };
+export const statusCache = new Map();   // dir -> { etag, status, lastPollAt }
 let forcePoll = false;           // the Refresh button asks for a status read right now
 let statusBusy = false;
 let watchMarker = null;          // the fresh position of a watch answer
@@ -1322,7 +825,7 @@ async function watchDelete(dir, keepalive = false) {
   try { await apiFetch('/api/webdav/file?path=' + encodeURIComponent(watchPath(dir)), { method: 'DELETE', keepalive }); } catch (e) { /* lease expires by itself */ }
 }
 
-async function watchStopNow(reason) {
+export async function watchStopNow(reason) {
   const r = leaseStop(watch.lease, reason);
   watch.lease = r.st;
   if (r.action === 'delete') await watchDelete(watch.dir);
@@ -1359,13 +862,13 @@ export function removeWatchMarker() {
 let lastPtMemo = { sets: null, t: 0 };
 /** Time of the last point of the selected phone's trace (0: none). CR-B13: computed once per trace (asked every 5 s), in a loop. */
 function lastPointMs() {
-  if (lastPtMemo.sets !== sealedSets) lastPtMemo = { sets: sealedSets, t: sealedSets && sealedSets.filtered.length ? latestFeatureTime(sealedSets.filtered) : 0 };
+  if (lastPtMemo.sets !== app.sealedSets) lastPtMemo = { sets: app.sealedSets, t: app.sealedSets && app.sealedSets.filtered.length ? latestFeatureTime(app.sealedSets.filtered) : 0 };
   return lastPtMemo.t;
 }
 let centredOn = null; // V-M1: the phone sharing only its last position that the map was centred on (once, U9-5)
 /** The fresh position of a watch answer, while it is newer than everything the trace shows. */
 function updateWatchMarker(dir, status) {
-  const fix = dir === activeStore ? shownFix(status) : null;
+  const fix = dir === app.activeStore ? shownFix(status) : null;
   const lastPt = lastPointMs();
   if (centredOn !== dir) centredOn = null;
   if (!fix || fix.t <= lastPt || appMode !== 'murena' || mainHidden()) { removeWatchMarker(); return; }
@@ -1401,8 +904,8 @@ function watchLineText(view) {
 
 function renderStatusBox() {
   const box = $('phoneStatus');
-  const dir = activeStore;
-  const show = appMode === 'murena' && davConnected && !!dir && !!pairingFor(dir);
+  const dir = app.activeStore;
+  const show = appMode === 'murena' && app.davConnected && !!dir && !!pairingFor(dir);
   box.hidden = !show;
   if (!show) { removeWatchMarker(); return; }
   const status = statusOf(dir);
@@ -1429,8 +932,8 @@ async function statusTick() {
   if (statusBusy) return;
   statusBusy = true;
   try {
-    const dir = activeStore;
-    const usable = appMode === 'murena' && davConnected && !!dir && !!pairingFor(dir);
+    const dir = app.activeStore;
+    const usable = appMode === 'murena' && app.davConnected && !!dir && !!pairingFor(dir);
     if (watch.lease.active && (!usable || watch.dir !== dir)) await watchStopNow('stopped'); // another phone, import mode, signed out
     if (usable) {
       const c = statusCache.get(dir) || { lastPollAt: 0 };
@@ -1451,7 +954,7 @@ async function statusTick() {
 }
 
 $('watchBtn').onclick = async () => {
-  const dir = activeStore;
+  const dir = app.activeStore;
   if (watch.lease.active && watch.dir === dir) { watch.notice = ''; await watchStopNow('stopped'); renderStatusBox(); return; }
   if (!dir || !pairingFor(dir)) return;
   const r = leaseStart(watch.lease, Date.now());
@@ -1501,23 +1004,23 @@ async function loadDays(storePath, storeNode, pr) {
   // Days are optional: a failure says so in one plain line and never touches the trace (V-D7).
   // CR-B3: one run per phone at a time (a second caller shares it).
   await shareInFlight(daysInFlight, storePath, () => busy.run(t('busy_days'), (task) => loadDaysFiles(storePath, storeNode, pr, task), { errorText: (e) => t('err_days', { error: e.message }), swallow: true }));
-  if (activeStore === storePath) { syncParking(); daysView?.render(); statsView?.render(); }
+  if (app.activeStore === storePath) { syncParking(); daysView?.render(); statsView?.render(); }
 }
 
 async function loadDaysFiles(storePath, storeNode, pr, task) {
-  daysState.phonePos = latestPosition(sealedSets && sealedSets.filtered);
+  daysState.phonePos = latestPosition(app.sealedSets && app.sealedSets.filtered);
   await loader.readDays(daysState, storeNode, pr, (done, total) => task.progress(t('busy_days_n', { done, total })));
 }
 
 /** The parking sign on the map: an icon only, popup "Parked at HH:MM - N m from the phone position". Hidden when absent. */
 export function syncParking() {
   if (parkingMarker) { map.removeLayer(parkingMarker); parkingMarker = null; }
-  const here = appMode === 'murena' && activeStore && daysState.dir === activeStore;
-  const rec = here && !isMinimum(statusOf(activeStore)) ? daysState.parking : null; // V-M1: a record from before is not the present parking
+  const here = appMode === 'murena' && app.activeStore && daysState.dir === app.activeStore;
+  const rec = here && !isMinimum(statusOf(app.activeStore)) ? daysState.parking : null; // V-M1: a record from before is not the present parking
   if (!here || mainHidden()) return;
   // V-I3: trace view = every parking of the displayed trace (the record + the day entries placed on the trace), flags closer
   // than the setting grouped into one; live view = only the latest parking (the record).
-  const live = isLive(activeStore);
+  const live = isLive(app.activeStore);
   const flags = parkingFlags({ record: rec, days: live ? [] : daysState.map.values(), pts: live ? [] : filteredPtsArr });
   if (!flags.length) return;
   parkingMarker = L.layerGroup().addTo(map);
@@ -1531,10 +1034,10 @@ export function syncParking() {
 }
 
 function daysModel() {
-  const ok = appMode === 'murena' && activeStore && daysState.dir === activeStore;
+  const ok = appMode === 'murena' && app.activeStore && daysState.dir === app.activeStore;
   let latest = '', off = 0;
   if (ok) for (const [d, v] of daysState.map) if (d > latest) { latest = d; off = v.tz_offset_min || 0; }
-  return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, minimum: ok && isMinimum(statusOf(activeStore)), today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
+  return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, minimum: ok && isMinimum(statusOf(app.activeStore)), today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
 }
 
 /** Every point of the filtered trace, as the map draws it (same display filter), sorted by time. */
