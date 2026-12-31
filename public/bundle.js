@@ -558,6 +558,20 @@
     "pair_step1": "Step 1 of 4 \u2014 Connect to your Murena account",
     "pair_step1_hint_keychain": "Murena e-mail + <b>app password</b> (Murena \u2192 Settings \u2192 Security). Used only to reach your own workspace over TLS; kept in this computer\u2019s keychain.",
     "pair_step1_hint_memory": "Murena e-mail + <b>app password</b> (Murena \u2192 Settings \u2192 Security). Used only to reach your own workspace over TLS; kept in memory only.",
+    "signin_text": "Your browser opens on Murena\u2019s page. HopMap Viewer never sees your password: it gets one of its own, that you can take back in your account\u2019s settings.",
+    "signin_button": "Sign in with the browser",
+    "signin_wait": "Finish in your browser, then come back here.",
+    "signin_wait_hint": "Sign in there if it asks, then grant access to HopMap Viewer.",
+    "signin_back": "Back",
+    "signin_typed": "Or type an app password",
+    "signin_typed_button": "Sign in with this password",
+    "signin_err_offline": "Murena could not be reached. Check your connection and try again.",
+    "signin_err_address": "This server address cannot be used: it must start with https://.",
+    "signin_err_browser": "Your browser could not be opened. You can type an app password instead.",
+    "signin_err_late": "Nothing came from the browser within 20 minutes. Try again.",
+    "signin_err_server": "This server did not answer as expected to a sign-in through the browser. Try again, or type an app password.",
+    "signin_refused": "Murena no longer accepts the password of HopMap Viewer (perhaps taken back in your account\u2019s settings). Sign in again.",
+    "signin_left": "The server could not be told. You can delete the app password \u201CHopMap Viewer\u201D in Murena \u2192 Settings \u2192 Security.",
     "ph_email": "Murena e-mail",
     "ph_password": "App password",
     "aria_password": "Murena app password",
@@ -1229,6 +1243,20 @@
     "pair_step1": "\xC9tape 1 sur 4 \u2014 Connectez-vous \xE0 votre compte Murena",
     "pair_step1_hint_keychain": "Adresse e-mail Murena et <b>mot de passe d'application</b> (Murena \u2192 R\xE9glages \u2192 S\xE9curit\xE9). Utilis\xE9s uniquement pour acc\xE9der \xE0 votre propre espace de travail via TLS ; conserv\xE9s dans le trousseau de cet ordinateur.",
     "pair_step1_hint_memory": "Adresse e-mail Murena et <b>mot de passe d'application</b> (Murena \u2192 R\xE9glages \u2192 S\xE9curit\xE9). Utilis\xE9s uniquement pour acc\xE9der \xE0 votre propre espace de travail via TLS ; conserv\xE9s en m\xE9moire seulement.",
+    "signin_text": "Votre navigateur ouvre la page de Murena. HopMap Viewer ne voit jamais votre mot de passe : il en re\xE7oit un \xE0 lui, que vous pouvez retirer dans les r\xE9glages de votre compte.",
+    "signin_button": "Se connecter avec le navigateur",
+    "signin_wait": "Terminez dans votre navigateur, puis revenez ici.",
+    "signin_wait_hint": "Connectez-vous si la page le demande, puis autorisez l\u2019acc\xE8s de HopMap Viewer.",
+    "signin_back": "Retour",
+    "signin_typed": "Ou saisir un mot de passe d\u2019application",
+    "signin_typed_button": "Se connecter avec ce mot de passe",
+    "signin_err_offline": "Murena est injoignable. V\xE9rifiez votre connexion et r\xE9essayez.",
+    "signin_err_address": "Cette adresse de serveur est inutilisable : elle doit commencer par https://.",
+    "signin_err_browser": "Votre navigateur n\u2019a pas pu \xEAtre ouvert. Vous pouvez saisir un mot de passe d\u2019application.",
+    "signin_err_late": "Rien n\u2019est venu du navigateur en 20 minutes. R\xE9essayez.",
+    "signin_err_server": "Ce serveur n\u2019a pas r\xE9pondu comme pr\xE9vu \xE0 une connexion par le navigateur. R\xE9essayez, ou saisissez un mot de passe d\u2019application.",
+    "signin_refused": "Murena n\u2019accepte plus le mot de passe de HopMap Viewer (peut-\xEAtre retir\xE9 dans les r\xE9glages de votre compte). Connectez-vous \xE0 nouveau.",
+    "signin_left": "Le serveur n\u2019a pas pu \xEAtre pr\xE9venu. Vous pouvez supprimer le mot de passe d\u2019application \xAB HopMap Viewer \xBB dans Murena \u2192 R\xE9glages \u2192 S\xE9curit\xE9.",
     "ph_email": "Adresse e-mail Murena",
     "ph_password": "Mot de passe d'application",
     "aria_password": "Mot de passe d'application Murena",
@@ -7691,14 +7719,20 @@ ${rBlocks.join(",\n")}
   $("deviceSelect").onchange = (e) => {
     if (e.target.value) selectStore(e.target.value);
   };
+  function sayConnection(msg) {
+    for (const id of ["davStatus", "pairModalStatus"]) if ($(id)) $(id).textContent = msg;
+  }
+  async function signedIn(creds) {
+    davConnected = true;
+    lastDavCreds = creds;
+    $("davDisconnectBtn").hidden = false;
+    sayConnection(t("connected", { login: creds.login }));
+    updateForgetBtn();
+    await refreshScan();
+    if (paired) showFolders();
+  }
   async function doDavConnect(creds, { persist = true } = {}) {
-    const st = $("davStatus");
-    const say = (msg) => {
-      if (st) st.textContent = msg;
-      const modalSt = $("pairModalStatus");
-      if (modalSt) modalSt.textContent = msg;
-    };
-    say(t("connecting"));
+    sayConnection(t("connecting"));
     try {
       const server = (creds.server || "https://murena.io").trim();
       const login = (creds.login || "").trim();
@@ -7711,20 +7745,27 @@ ${rBlocks.join(",\n")}
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(friendlyDavError(r.status, j.error));
-      davConnected = true;
-      lastDavCreds = { server, login, password };
-      $("davDisconnectBtn").hidden = false;
-      say(t("connected", { login }));
-      if (persist && window.electronWebdav) await window.electronWebdav.set(JSON.stringify(lastDavCreds)).catch(() => {
+      if (persist && window.electronWebdav) await window.electronWebdav.set(JSON.stringify({ server, login, password })).catch(() => {
       });
-      updateForgetBtn();
-      await refreshScan();
-      if (paired) showFolders();
+      await signedIn({ server, login, password });
       return true;
     } catch (e) {
-      say(t("connect_failed", { error: e.message }));
+      sayConnection(t("connect_failed", { error: e.message }));
       return false;
     }
+  }
+  async function reconnectBrowserAccount(kept) {
+    sayConnection(t("connecting"));
+    const { status, error } = await window.electronSignIn.reconnect();
+    if (status === 200) {
+      await signedIn(kept);
+      return true;
+    }
+    sayConnection(t("connect_failed", { error: status === 401 ? t("signin_refused") : friendlyDavError(status, error) }));
+    return false;
+  }
+  async function forgetLogin() {
+    return !window.electronWebdav || await window.electronWebdav.clear().catch(() => true) !== false;
   }
   function friendlyDavError(status, err) {
     if (status === 403) return t("dav_403");
@@ -7777,36 +7818,45 @@ ${rBlocks.join(",\n")}
   }
   async function closePairModal(cancelled) {
     stopPairing();
+    window.electronSignIn?.cancel();
     $("pairModal").hidden = true;
     if (lastFocus && lastFocus.focus) lastFocus.focus();
     if (cancelled && !paired) {
       hideFolders();
+      davConnected = false;
+      lastDavCreds = null;
+      $("davDisconnectBtn").hidden = true;
+      $("davStatus").textContent = t("disconnected");
+      updateForgetBtn();
+      const told = forgetLogin();
       try {
         await apiFetch("/api/webdav/logout");
       } catch (e) {
       }
-      davConnected = false;
-      lastDavCreds = null;
-      if (window.electronWebdav) window.electronWebdav.clear().catch(() => {
-      });
-      $("davDisconnectBtn").hidden = true;
-      $("davStatus").textContent = t("disconnected");
-      updateForgetBtn();
+      if (!await told) setStatus(t("signin_left"), "err");
     }
   }
   function renderConnectStep(prefill = {}) {
-    $("pairModalBody").innerHTML = `
-    <p class="pair-step-title">${escHtml(t("pair_step1"))}</p>
+    setModalBusy(false);
+    const inBrowser = !!window.electronSignIn;
+    const typed = `
     <p class="hint">${t(window.electronWebdav ? "pair_step1_hint_keychain" : "pair_step1_hint_memory")}</p>
     <input type="text" id="davEmail" placeholder="${escHtml(t("ph_email"))}" autocomplete="username" aria-label="${escHtml(t("ph_email"))}">
     <input type="password" id="davPassword" placeholder="${escHtml(t("ph_password"))}" autocomplete="off" aria-label="${escHtml(t("aria_password"))}">
-    <details><summary class="hint">${escHtml(t("pair_other_server"))}</summary>
+    <p><button id="pairConnectBtn" class="${inBrowser ? "" : "primary"}">${escHtml(t(inBrowser ? "signin_typed_button" : "pair_connect"))}</button></p>`;
+    $("pairModalBody").innerHTML = `
+    <p class="pair-step-title">${escHtml(t("pair_step1"))}</p>
+    ${inBrowser ? `<p class="hint">${escHtml(t("signin_text"))}</p>
+    <p class="center"><button id="signInBtn" class="primary">${escHtml(t("signin_button"))}</button></p>` : typed}
+    <span id="pairModalStatus" class="status" role="status"></span>
+    ${inBrowser ? `<details id="typedSignIn"><summary class="hint">${escHtml(t("signin_typed"))}</summary>${typed}</details>` : ""}
+    <details id="otherServer"><summary class="hint">${escHtml(t("pair_other_server"))}</summary>
       <input type="text" id="davServer" placeholder="https://murena.io" autocomplete="off" aria-label="${escHtml(t("aria_server"))}">
-    </details>
-    <p><button id="pairConnectBtn" class="primary">${escHtml(t("pair_connect"))}</button></p>
-    <span id="pairModalStatus" class="status" role="status"></span>`;
+    </details>`;
     $("davEmail").value = prefill.login || "";
     $("davServer").value = prefill.server && prefill.server !== "https://murena.io" ? prefill.server : "";
+    $("otherServer").open = !!$("davServer").value;
+    if (inBrowser) $("typedSignIn").open = !!prefill.typed;
     if (prefill.error) $("pairModalStatus").textContent = prefill.error;
     const go = async () => {
       const creds = {
@@ -7819,13 +7869,39 @@ ${rBlocks.join(",\n")}
       const ok = await doDavConnect(creds);
       if ($("pairModal").hidden) return;
       if (ok) startPairSession();
-      else renderConnectStep({ login: creds.login, server: creds.server, error: $("davStatus").textContent });
+      else renderConnectStep({ login: creds.login, server: creds.server, typed: true, error: $("davStatus").textContent });
     };
     $("pairConnectBtn").onclick = go;
     $("davPassword").addEventListener("keydown", (e) => {
       if (e.key === "Enter") go();
     });
-    (prefill.login ? $("davPassword") : $("davEmail")).focus();
+    if (inBrowser) $("signInBtn").onclick = () => signInWithBrowser($("davServer").value.trim());
+    if (inBrowser && !prefill.typed) $("signInBtn").focus();
+    else (prefill.login ? $("davPassword") : $("davEmail")).focus();
+  }
+  var signInSeq = 0;
+  async function signInWithBrowser(server) {
+    const seq = ++signInSeq;
+    $("pairModalBody").innerHTML = `<p class="pair-step-title">${escHtml(t("pair_step1"))}</p>
+     <p><span class="spinner"></span><span class="pair-wait-text" role="status">${escHtml(t("signin_wait"))}</span></p>
+     <p class="hint">${escHtml(t("signin_wait_hint"))}</p>
+     <p class="center"><button id="signInBack" class="mini">${escHtml(t("signin_back"))}</button></p>`;
+    $("signInBack").onclick = () => {
+      signInSeq++;
+      window.electronSignIn.cancel();
+      renderConnectStep({ server });
+    };
+    $("signInBack").focus();
+    const r = await window.electronSignIn.start(server).catch(() => ({ error: "server" }));
+    if (seq !== signInSeq || r.cancelled || $("pairModal").hidden) return;
+    if (r.error) {
+      const why = { offline: "signin_err_offline", address: "signin_err_address", noBrowser: "signin_err_browser", late: "signin_err_late" }[r.error];
+      renderConnectStep({ server, error: r.error === "account" ? t("connect_failed", { error: friendlyDavError(r.status, r.detail) }) : t(why || "signin_err_server") });
+      return;
+    }
+    renderCheckStep();
+    await signedIn({ server: r.server, login: r.login, browser: true });
+    if (!$("pairModal").hidden) startPairSession();
   }
   function setModalBusy(busy2) {
     document.querySelectorAll("#pairModal .modal-actions button").forEach((b) => {
@@ -8080,14 +8156,14 @@ ${rBlocks.join(",\n")}
     });
     davConnected = false;
     lastDavCreds = null;
-    if (window.electronWebdav) await window.electronWebdav.clear().catch(() => {
-    });
+    const told = forgetLogin();
     $("davDisconnectBtn").hidden = true;
     setDevTitle(t("mode_badge_live"));
     $("davStatus").textContent = t("disconnected");
     updateForgetBtn();
     hideFolders();
     await refreshScan();
+    if (!await told) setStatus(t("signin_left"), "err");
   };
   $("rejectedToggle").onclick = () => setRejectedVisible(!rejectedOn);
   $("showAllPtsToggle").onclick = () => {
@@ -8159,9 +8235,10 @@ ${rBlocks.join(",\n")}
     if (window.electronWebdav) {
       try {
         const r = await window.electronWebdav.get();
-        if (r && r.available && r.value) {
+        if (r && r.value) {
           const c = JSON.parse(r.value);
-          if (c && c.login && c.password) connected = await doDavConnect(c, { persist: false });
+          if (c && c.browser) connected = await reconnectBrowserAccount(c);
+          else if (c && c.login && c.password) connected = await doDavConnect(c, { persist: false });
         }
       } catch (e) {
       }
@@ -8205,8 +8282,7 @@ ${rBlocks.join(",\n")}
     if (watch.lease.active) await watchStopNow("stopped");
     if (window.electronSecret) await window.electronSecret.clear().catch(() => {
     });
-    if (window.electronWebdav) await window.electronWebdav.clear().catch(() => {
-    });
+    const told = forgetLogin();
     await apiFetch("/api/webdav/logout").catch(() => {
     });
     paired = null;
@@ -8228,6 +8304,7 @@ ${rBlocks.join(",\n")}
     updateForgetBtn();
     await refreshScan();
     setStatus(t("forgot_account"), "ok");
+    if (!await told) setStatus(t("forgot_account") + " " + t("signin_left"), "err");
   };
   var deviceIdOf = (dir) => dir.split("/").pop();
   var watch = { dir: null, lease: newLease(), lastTryAt: 0, notice: "" };

@@ -72,7 +72,9 @@ The web version keeps everything in memory: reloading the page means pairing aga
 ## Usage
 
 1. Click **🔗 Pair this desktop with my phone**.
-2. Sign in with your Murena e-mail and an **app password** (Murena → Settings → Security).
+2. Sign in to Murena **with the browser**: your browser opens Murena's own page, and the viewer gets an app password of
+   its own, named "HopMap Viewer" in your account's settings. Or type your Murena e-mail and an **app password** that you
+   made yourself (Murena → Settings → Security); this is the only way in the web version.
 3. A QR code appears. On the phone, open the HopMap menu → **Associated device** → **Pair a desktop app…**
    (in French: **Appareil associé** → **Associer une visionneuse de bureau…**), scan the code with this
    scanner (not the camera app), then confirm with **Pair**. Pairing needs Android 13 or newer.

@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 
 const [dir, account, webdav] = process.argv.slice(process.argv.indexOf(__filename) + 1);
+app.setName(require('../package.json').productName); // on Linux the keyring has one key for each program name
 app.setPath('userData', dir);
 app.whenReady().then(async () => {
   for (const [name, text] of [['account.sealed', account], ['webdav.sealed', webdav]]) fs.writeFileSync(path.join(dir, name), await safeStorage.encryptStringAsync(text));

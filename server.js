@@ -162,6 +162,31 @@ const PROPFIND_BODY = Buffer.from('<?xml version="1.0" encoding="utf-8"?>' +
   '<propfind xmlns="DAV:"><prop><getcontentlength/><getlastmodified/><resourcetype/></prop></propfind>');
 const probe = () => ({ headers: { Depth: '0', 'Content-Type': 'application/xml; charset=utf-8' }, body: PROPFIND_BODY });
 
+/** Checks { server, login, password } and keeps the session, in memory only: { status, body } as the local API answers. */
+async function signIn(creds) {
+  const server = String(creds.server || 'https://murena.io').replace(/\/+$/, '');
+  const login = String(creds.login || '');
+  const password = String(creds.password || '');
+  if (!login || !password) return { status: 400, body: { error: 'login and password required' } };
+  const { basic } = await pond();
+  const asked = probe();
+  const headers = { Authorization: basic(login, password), 'User-Agent': USER_AGENT, ...asked.headers };
+  let lastErr = null;
+  for (const base of [server + '/remote.php/webdav/', server + '/remote.php/dav/files/' + encodeURIComponent(login) + '/']) {
+    try {
+      const r = await davRequest('PROPFIND', base, headers, asked.body);
+      if (r.status === 207) {
+        davSession = { base, dav: await davClient(base, login, password) };
+        return { status: 200, body: { ok: true, base } };
+      }
+      if (r.status === 401 || r.status === 403) return { status: 401, body: { error: 'HTTP ' + r.status + ': app password rejected (invalid or revoked?)' } };
+      lastErr = 'HTTP ' + r.status;
+    } catch (e) { lastErr = String(e.message || e); }
+  }
+  return { status: 502, body: { error: 'WebDAV unreachable: ' + lastErr } };
+}
+function signOut() { davSession = null; }
+
 /* ---------- path policy (CR-S1) ----------
  * The proxy only ever touches the HopMap/ subtree of the account, whatever the page asks:
  *  - read (scan, GET): HopMap or anything under it;
@@ -256,32 +281,8 @@ function createServer(opts = {}) {
       req.on('data', (c) => { body += c; if (body.length > 1e5) req.destroy(); });
       req.on('end', async () => {
         try {
-          const creds = JSON.parse(body || '{}');
-          const server = String(creds.server || 'https://murena.io').replace(/\/+$/, '');
-          const login = String(creds.login || '');
-          const password = String(creds.password || '');
-          if (!login || !password) { sendJson(res, 400, { error: 'login and password required' }); return; }
-          const { basic } = await pond();
-          const asked = probe();
-          const headers = { Authorization: basic(login, password), 'User-Agent': USER_AGENT, ...asked.headers };
-          const bases = [server + '/remote.php/webdav/', server + '/remote.php/dav/files/' + encodeURIComponent(login) + '/'];
-          let lastErr = null;
-          for (const base of bases) {
-            try {
-              const r = await davRequest('PROPFIND', base, headers, asked.body);
-              if (r.status === 207) {
-                davSession = { base, dav: await davClient(base, login, password) }; // memory only, never persisted
-                sendJson(res, 200, { ok: true, base });
-                return;
-              }
-              if (r.status === 401 || r.status === 403) {
-                sendJson(res, 401, { error: 'HTTP ' + r.status + ': app password rejected (invalid or revoked?)' });
-                return;
-              }
-              lastErr = 'HTTP ' + r.status;
-            } catch (e) { lastErr = String(e.message || e); }
-          }
-          sendJson(res, 502, { error: 'WebDAV unreachable: ' + lastErr });
+          const answer = await signIn(JSON.parse(body || '{}'));
+          sendJson(res, answer.status, answer.body);
         } catch (e) {
           sendJson(res, 500, { error: String(e.message || e) });
         }
@@ -290,7 +291,7 @@ function createServer(opts = {}) {
     }
 
     if (u.pathname === '/api/webdav/logout') {
-      davSession = null;
+      signOut();
       sendJson(res, 200, { ok: true });
       return;
     }
@@ -425,4 +426,4 @@ if (require.main === module) {
   });
 }
 
-module.exports = { createServer, startServer, davPath, davPolicy, scanInto, PORT: DEFAULT_PORT };
+module.exports = { createServer, startServer, signIn, signOut, davPath, davPolicy, scanInto, PORT: DEFAULT_PORT };

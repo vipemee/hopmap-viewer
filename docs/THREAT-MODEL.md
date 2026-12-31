@@ -62,5 +62,11 @@ What the viewer protects, against whom, and where the limits are.
   stays decryptable with the key it was sealed for. Unpairing on the phone does not erase them.
 - **Stale copy**: the viewer shows the phone's last sealed snapshot, not a live feed; the status line
   warns when it is more than 6 hours old.
+- **Sign-in through the browser** (desktop app, Nextcloud Login Flow v2, `electron/sign-in.cjs`): the user signs in on the server's own
+  page in the system's browser; HTTPS only. The app password that comes back stays in the main process and the keychain, never in the page,
+  and is written to no log. It is taken back on the server when the user cancels, disconnects, forgets the account or signs in otherwise. Without
+  a network it cannot be: the account is forgotten here and the user is told to delete the password in the account's settings. After a cancel, a
+  late answer is waited for 5 minutes; if the program is closed before, a password agreed to later is unused but stays on the account.
+  A password typed by hand is the user's own: never revoked by the viewer.
 - **WebDAV password**: an app password gives full access to the Murena account's files. The viewer's proxy only
   uses it for `HopMap/` (see Path confinement), but the password itself is not scoped: use a dedicated one.

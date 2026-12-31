@@ -2296,16 +2296,26 @@ $('deviceSelect').onchange = (e) => { if (e.target.value) selectStore(e.target.v
 
 /* ---------- WebDAV connection (step 1 of the pairing modal) ---------- */
 
-/** Logs in to the Murena WebDAV account. Desktop: the login is kept in the OS keychain
+/** Says how the connection goes, in the panel and in the pairing window. */
+function sayConnection(msg) {
+  for (const id of ['davStatus', 'pairModalStatus']) if ($(id)) $(id).textContent = msg;
+}
+
+/** Signed in: creds = { server, login, password }, or { server, login, browser: true } (the page has no password then). */
+async function signedIn(creds) {
+  davConnected = true;
+  lastDavCreds = creds;
+  $('davDisconnectBtn').hidden = false;
+  sayConnection(t('connected', { login: creds.login }));
+  updateForgetBtn();
+  await refreshScan();
+  if (paired) showFolders(); // before pairing completes, folders stay hidden
+}
+
+/** Logs in to the Murena WebDAV account with a typed app password. Desktop: the login is kept in the OS keychain
  *  (safeStorage) so a relaunch reconnects; web version: memory only (never sessionStorage). */
 async function doDavConnect(creds, { persist = true } = {}) {
-  const st = $('davStatus');
-  const say = (msg) => {
-    if (st) st.textContent = msg;
-    const modalSt = $('pairModalStatus');
-    if (modalSt) modalSt.textContent = msg;
-  };
-  say(t('connecting'));
+  sayConnection(t('connecting'));
   try {
     const server = (creds.server || 'https://murena.io').trim();
     const login = (creds.login || '').trim();
@@ -2318,19 +2328,28 @@ async function doDavConnect(creds, { persist = true } = {}) {
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(friendlyDavError(r.status, j.error));
-    davConnected = true;
-    lastDavCreds = { server, login, password };
-    $('davDisconnectBtn').hidden = false;
-    say(t('connected', { login }));
-    if (persist && window.electronWebdav) await window.electronWebdav.set(JSON.stringify(lastDavCreds)).catch(() => {});
-    updateForgetBtn();
-    await refreshScan();
-    if (paired) showFolders(); // before pairing completes, folders stay hidden
+    if (persist && window.electronWebdav) await window.electronWebdav.set(JSON.stringify({ server, login, password })).catch(() => {});
+    await signedIn({ server, login, password });
     return true;
   } catch (e) {
-    say(t('connect_failed', { error: e.message }));
+    sayConnection(t('connect_failed', { error: e.message }));
     return false;
   }
+}
+
+/** At start, after an earlier sign-in through the browser: the main process has the password. */
+async function reconnectBrowserAccount(kept) {
+  sayConnection(t('connecting'));
+  const { status, error } = await window.electronSignIn.reconnect();
+  if (status === 200) { await signedIn(kept); return true; }
+  sayConnection(t('connect_failed', { error: status === 401 ? t('signin_refused') : friendlyDavError(status, error) }));
+  return false;
+}
+
+/** Forgets the Murena login kept by the desktop app: false when the app password of a browser sign-in could not be
+ *  taken back on the server (it is forgotten here all the same). */
+async function forgetLogin() {
+  return !window.electronWebdav || (await window.electronWebdav.clear().catch(() => true)) !== false;
 }
 
 function friendlyDavError(status, err) {
@@ -2396,33 +2415,45 @@ function openPairModal() {
  *  logs out of Murena and forgets the login, so nothing stays connected for an unpaired desktop. */
 async function closePairModal(cancelled) {
   stopPairing();
+  window.electronSignIn?.cancel();
   $('pairModal').hidden = true;
   if (lastFocus && lastFocus.focus) lastFocus.focus();
   if (cancelled && !paired) {
+    // All at once: the window may be opened again before the server answered.
     hideFolders();
-    try { await apiFetch('/api/webdav/logout'); } catch (e) { /* ignore */ }
     davConnected = false;
     lastDavCreds = null;
-    if (window.electronWebdav) window.electronWebdav.clear().catch(() => {});
     $('davDisconnectBtn').hidden = true;
     $('davStatus').textContent = t('disconnected');
     updateForgetBtn();
+    const told = forgetLogin();
+    try { await apiFetch('/api/webdav/logout'); } catch (e) { /* ignore */ }
+    if (!(await told)) setStatus(t('signin_left'), 'err');
   }
 }
 
 function renderConnectStep(prefill = {}) {
-  $('pairModalBody').innerHTML = `
-    <p class="pair-step-title">${escHtml(t('pair_step1'))}</p>
+  setModalBusy(false);
+  // Desktop: the browser first, a typed app password second. Web version: the app password only.
+  const inBrowser = !!window.electronSignIn;
+  const typed = `
     <p class="hint">${t(window.electronWebdav ? 'pair_step1_hint_keychain' : 'pair_step1_hint_memory')}</p>
     <input type="text" id="davEmail" placeholder="${escHtml(t('ph_email'))}" autocomplete="username" aria-label="${escHtml(t('ph_email'))}">
     <input type="password" id="davPassword" placeholder="${escHtml(t('ph_password'))}" autocomplete="off" aria-label="${escHtml(t('aria_password'))}">
-    <details><summary class="hint">${escHtml(t('pair_other_server'))}</summary>
+    <p><button id="pairConnectBtn" class="${inBrowser ? '' : 'primary'}">${escHtml(t(inBrowser ? 'signin_typed_button' : 'pair_connect'))}</button></p>`;
+  $('pairModalBody').innerHTML = `
+    <p class="pair-step-title">${escHtml(t('pair_step1'))}</p>
+    ${inBrowser ? `<p class="hint">${escHtml(t('signin_text'))}</p>
+    <p class="center"><button id="signInBtn" class="primary">${escHtml(t('signin_button'))}</button></p>` : typed}
+    <span id="pairModalStatus" class="status" role="status"></span>
+    ${inBrowser ? `<details id="typedSignIn"><summary class="hint">${escHtml(t('signin_typed'))}</summary>${typed}</details>` : ''}
+    <details id="otherServer"><summary class="hint">${escHtml(t('pair_other_server'))}</summary>
       <input type="text" id="davServer" placeholder="https://murena.io" autocomplete="off" aria-label="${escHtml(t('aria_server'))}">
-    </details>
-    <p><button id="pairConnectBtn" class="primary">${escHtml(t('pair_connect'))}</button></p>
-    <span id="pairModalStatus" class="status" role="status"></span>`;
+    </details>`;
   $('davEmail').value = prefill.login || '';
   $('davServer').value = prefill.server && prefill.server !== 'https://murena.io' ? prefill.server : '';
+  $('otherServer').open = !!$('davServer').value;
+  if (inBrowser) $('typedSignIn').open = !!prefill.typed;
   if (prefill.error) $('pairModalStatus').textContent = prefill.error;
   const go = async () => {
     // Read the fields BEFORE renderCheckStep() replaces the modal body.
@@ -2436,11 +2467,36 @@ function renderConnectStep(prefill = {}) {
     const ok = await doDavConnect(creds);
     if ($('pairModal').hidden) return; // cancelled meanwhile
     if (ok) startPairSession();
-    else renderConnectStep({ login: creds.login, server: creds.server, error: $('davStatus').textContent });
+    else renderConnectStep({ login: creds.login, server: creds.server, typed: true, error: $('davStatus').textContent });
   };
   $('pairConnectBtn').onclick = go;
   $('davPassword').addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
-  (prefill.login ? $('davPassword') : $('davEmail')).focus();
+  if (inBrowser) $('signInBtn').onclick = () => signInWithBrowser($('davServer').value.trim());
+  if (inBrowser && !prefill.typed) $('signInBtn').focus();
+  else (prefill.login ? $('davPassword') : $('davEmail')).focus();
+}
+
+/** The browser shows Murena's own page; here only the wait is shown, until the user agreed, went back or cancelled. */
+let signInSeq = 0;
+async function signInWithBrowser(server) {
+  const seq = ++signInSeq;
+  $('pairModalBody').innerHTML =
+    `<p class="pair-step-title">${escHtml(t('pair_step1'))}</p>
+     <p><span class="spinner"></span><span class="pair-wait-text" role="status">${escHtml(t('signin_wait'))}</span></p>
+     <p class="hint">${escHtml(t('signin_wait_hint'))}</p>
+     <p class="center"><button id="signInBack" class="mini">${escHtml(t('signin_back'))}</button></p>`;
+  $('signInBack').onclick = () => { signInSeq++; window.electronSignIn.cancel(); renderConnectStep({ server }); };
+  $('signInBack').focus();
+  const r = await window.electronSignIn.start(server).catch(() => ({ error: 'server' }));
+  if (seq !== signInSeq || r.cancelled || $('pairModal').hidden) return; // the user went on otherwise: the main process gives the password back
+  if (r.error) {
+    const why = { offline: 'signin_err_offline', address: 'signin_err_address', noBrowser: 'signin_err_browser', late: 'signin_err_late' }[r.error];
+    renderConnectStep({ server, error: r.error === 'account' ? t('connect_failed', { error: friendlyDavError(r.status, r.detail) }) : t(why || 'signin_err_server') });
+    return;
+  }
+  renderCheckStep();
+  await signedIn({ server: r.server, login: r.login, browser: true });
+  if (!$('pairModal').hidden) startPairSession();
 }
 
 /** Disables every modal action button except Cancel while a step is busy. */
@@ -2700,13 +2756,14 @@ $('davDisconnectBtn').onclick = async () => {
   await apiFetch('/api/webdav/logout').catch(() => {});
   davConnected = false;
   lastDavCreds = null;
-  if (window.electronWebdav) await window.electronWebdav.clear().catch(() => {});
+  const told = forgetLogin();
   $('davDisconnectBtn').hidden = true;
   setDevTitle(t('mode_badge_live'));
   $('davStatus').textContent = t('disconnected');
   updateForgetBtn();
   hideFolders();
   await refreshScan();
+  if (!(await told)) setStatus(t('signin_left'), 'err');
 };
 $('rejectedToggle').onclick = () => setRejectedVisible(!rejectedOn);
 $('showAllPtsToggle').onclick = () => {
@@ -2779,9 +2836,10 @@ async function boot() {
   if (window.electronWebdav) {
     try {
       const r = await window.electronWebdav.get();
-      if (r && r.available && r.value) {
+      if (r && r.value) {
         const c = JSON.parse(r.value);
-        if (c && c.login && c.password) connected = await doDavConnect(c, { persist: false }); // refreshes too
+        if (c && c.browser) connected = await reconnectBrowserAccount(c);
+        else if (c && c.login && c.password) connected = await doDavConnect(c, { persist: false }); // refreshes too
       }
     } catch (e) { /* manual connect */ }
   }
@@ -2820,7 +2878,7 @@ $('forgetSecretBtn').onclick = async () => {
   stopPairing();
   if (watch.lease.active) await watchStopNow('stopped'); // CR-B5: while still logged in, or the phone keeps the lease
   if (window.electronSecret) await window.electronSecret.clear().catch(() => {});
-  if (window.electronWebdav) await window.electronWebdav.clear().catch(() => {});
+  const told = forgetLogin(); // its answer may take a while without a network: everything here goes at once
   await apiFetch('/api/webdav/logout').catch(() => {});
   paired = null;
   pairings = [];
@@ -2840,6 +2898,7 @@ $('forgetSecretBtn').onclick = async () => {
   updateForgetBtn();
   await refreshScan();
   setStatus(t('forgot_account'), 'ok');
+  if (!(await told)) setStatus(t('forgot_account') + ' ' + t('signin_left'), 'err');
 };
 
 /* ---------- V-F7: watch request, status.sealed polling, fresh position ----------

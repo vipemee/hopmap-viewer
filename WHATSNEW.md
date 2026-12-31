@@ -4,10 +4,15 @@ Per-release novelties, by category. Newest first.
 
 ## Not released yet (vs 0.1.0-beta9)
 
+### New features
+
+- Sign in to Murena with your browser: the first step of the pairing opens Murena's own page, you agree there, and the viewer gets an app password of its own. No more app password to make and copy. "Forget saved account" and Disconnect also delete that password on Murena; when Murena cannot be reached, the viewer says so. Typing an app password is still possible, and an account saved by an earlier version keeps working
+
 ### Fixes
 
 - When Murena's list of files comes back damaged or cut off, a message says so and everything stays as it was. Before, phones could show as "No longer on the server" until the next refresh; the same when one phone's folder was deleted at the moment of the refresh
 - Texts of a trace or of an imported file are always shown as text. Before, a specially made file could put links or fake buttons in the small label of a point on the map (scripts were blocked already)
+- Pairing started again right after Cancel could show a QR code although the viewer had just signed out
 
 ### Improvements
 

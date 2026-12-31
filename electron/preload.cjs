@@ -1,6 +1,6 @@
 /**
  * Preload — exposes a minimal, explicit bridge to the renderer:
- *  - OS-secret (keychain) storage for the Murena passphrase and WebDAV login;
+ *  - OS-secret (keychain) storage for the pairing keys and the Murena login, sign-in through the browser;
  *  - import: native file picker (main process) + "Recent imports" re-read.
  * The renderer never gets a path it can read from; the main process checks
  * the sender of every call (see electron/main.cjs).
@@ -22,7 +22,14 @@ contextBridge.exposeInMainWorld('electronSecret', {
 contextBridge.exposeInMainWorld('electronWebdav', {
   get: () => ipcRenderer.invoke('hopmap-webdav-get'),
   set: (v) => ipcRenderer.invoke('hopmap-webdav-set', v),
-  clear: () => ipcRenderer.invoke('hopmap-webdav-clear'),
+  clear: () => ipcRenderer.invoke('hopmap-webdav-clear'), // false: the server could not be told (browser sign-in)
+});
+
+// Murena sign-in through the system's browser. The password stays in the main process.
+contextBridge.exposeInMainWorld('electronSignIn', {
+  start: (server) => ipcRenderer.invoke('hopmap-signin-start', server), // { login, server } | { cancelled } | { error }
+  cancel: () => ipcRenderer.invoke('hopmap-signin-cancel'),
+  reconnect: () => ipcRenderer.invoke('hopmap-signin-reconnect'), // { status, error }
 });
 
 contextBridge.exposeInMainWorld('electronStore', {
