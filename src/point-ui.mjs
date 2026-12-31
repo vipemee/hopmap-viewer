@@ -7,7 +7,7 @@ import { app } from './state.mjs';
 import { fmtTs, $, setStatus, fmtSec, fmtMeters } from './page.mjs';
 import { map, updateFollowBtn } from './map.mjs';
 import { viewMode, filteredPtsArr, rawPtsArr, filteredTsSet, setViewMode, setRejectedVisible, rejectedOn } from './trace-view.mjs';
-import { actMeta } from './main.js';
+import { actMeta } from './phases-ui.mjs';
 
 let stepIdx = -1;
 export let rejectedCauseMap = new Map(); // raw ts -> { ref: kept point it was compared against, distM }

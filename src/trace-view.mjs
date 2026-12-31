@@ -19,9 +19,10 @@ import {
   userStepTo,
 } from './point-ui.mjs';
 import { momentReset, updateMomentControl } from './moment-ui.mjs';
+import { traceHasPhases, actMeta, clearPhase, renderPhases } from './phases-ui.mjs';
 import {
-  mainHidden, overlays, hiddenDevices, traceHasPhases, actMeta, appMode, paired, removeWatchMarker, clearPhase, renderPhases, redrawOverlays,
-  syncParking, showFolders, activeStore, sealedSets, isLive, savePrefs, updateLiveBtn,
+  mainHidden, overlays, hiddenDevices, appMode, paired, removeWatchMarker, redrawOverlays, syncParking, showFolders, activeStore, sealedSets,
+  isLive, savePrefs, updateLiveBtn,
 } from './main.js';
 
 export let traceLayer = null;   // polyline + markers

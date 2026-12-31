@@ -33,7 +33,7 @@ assert.deepStrictEqual(hits, [], 'removed local computations came back: ' + hits
 // the viewer never reads `movement` to decide an activity or a colour: the only readers are the point details (a raw property row)
 // and the backup diagnostic text. Nothing else in src/ may name it.
 const movementUsers = files.filter((f) => /properties\??\.movement|props\.movement|\.movement\b/.test(fs.readFileSync(f, 'utf8'))).map((f) => path.relative(root, f).replace(/\\/g, '/'));
-assert.deepStrictEqual(movementUsers.filter((f) => f !== 'src/main.js'), [], 'movement read outside main.js: ' + movementUsers.join(', '));
+assert.deepStrictEqual(movementUsers.filter((f) => f !== 'src/backup-report.mjs'), [], 'movement read outside backup-report.mjs: ' + movementUsers.join(', '));
 
 assert.ok(!fs.existsSync(path.join(root, 'src', 'phase-accuracy.mjs')), 'phase-accuracy module is gone');
 console.log('no-local-compute guard OK (' + files.length + ' files, ' + FORBIDDEN.length + ' names)');

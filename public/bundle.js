@@ -6033,6 +6033,178 @@
     $("replayTime").textContent = pts[i].ts ? fmtTs(pts[i].dts || pts[i].ts) : "";
   }
 
+  // src/phases-ui.mjs
+  var ACT_META = {
+    walk: { icon: "\u{1F6B6}", label: t("act_walk") },
+    run: { icon: "\u{1F3C3}", label: t("act_run") },
+    bike: { icon: "\u{1F6B2}", label: t("act_bike") },
+    vehicle: { icon: "\u{1F697}", label: t("act_vehicle") },
+    rest: { icon: "\u{1F6D1}", label: t("act_rest") },
+    parking: { icon: "\u{1F17F}\uFE0F", label: t("act_parking") },
+    unknown: { icon: "\u2753", label: t("act_unknown") }
+  };
+  var actMeta = (a) => ACT_META[a] || ACT_META.unknown;
+  var lastPhases = [];
+  var phaseTimeText = (ms) => new Date(ms).toLocaleTimeString(dateLocale(), { hour12: false });
+  var phasePeriodText = (c) => `${new Date(c.t0).toLocaleString(dateLocale(), { hour12: false })} \u2192 ${phaseTimeText(c.t1)}`;
+  function phaseNumbersText(c) {
+    const parts = [];
+    if (c.distance_m != null) parts.push(t("phase_distance", { d: fmtMeters(c.distance_m) }));
+    if (c.moving_ms != null) parts.push(t("phase_moving", { time: fmtSec(c.moving_ms / 1e3) }));
+    if (c.parking_ref) parts.push(t("phase_ends_parking"));
+    if (parts.length && c.wholeTrip) parts.push(t("phase_whole_trip"));
+    return parts.join(" \xB7 ");
+  }
+  function phaseQualityText(c) {
+    const parts = [];
+    if (c.activity_conf != null) parts.push(t("phase_confidence", { n: c.activity_conf }));
+    if (c.refined) parts.push(t("phase_refined"));
+    if (c.user) parts.push(t("phase_user"));
+    return parts.join(" \xB7 ");
+  }
+  function phasePoints() {
+    return viewMode === "raw" ? app.rawNavPts.length ? app.rawNavPts : rawPtsArr : filteredPtsArr;
+  }
+  function traceHasPhases() {
+    return hasLabels(phasePoints());
+  }
+  function renderPhases() {
+    const host = $("phasesView");
+    if (!host) return;
+    const pts = phasePoints();
+    const traceLabel = t(viewMode === "raw" ? "phases_trace_raw" : "phases_trace_filtered");
+    const title = escHtml(t("phases_title", { trace: traceLabel }));
+    if (!pts || !pts.length) {
+      lastPhases = [];
+      host.innerHTML = `<h2>${title}</h2><p class="hint">${escHtml(t("phases_no_points"))}</p>`;
+      renderPhaseTimeline();
+      return;
+    }
+    if (!hasLabels(pts)) {
+      lastPhases = [];
+      host.innerHTML = `<h2>${title}</h2><p class="hint" id="noPhasesNote">${escHtml(t("phases_none_note"))}</p>`;
+      renderPhaseTimeline();
+      return;
+    }
+    const cards = phaseCards(pts, phaseRecords(daysState.map));
+    lastPhases = cards;
+    if (host.hidden) {
+      host.innerHTML = "";
+      renderPhaseTimeline();
+      return;
+    }
+    const steps = cards.map((c, n) => {
+      const meta = actMeta(c.activity);
+      const q = phaseQualityText(c), nums = phaseNumbersText(c);
+      return `<div class="phase-step cat-${escHtml(c.activity)}">
+      <div class="phase-head"><span class="phase-icon">${meta.icon}</span>
+        <b>#${n + 1} ${escHtml(meta.label)}</b>
+        <span class="phase-meta">${escHtml(t("phases_pts", { n: c.count }))} \xB7 ${escHtml(phasePeriodText(c))}</span>
+      </div>
+      ${q || nums ? `<div class="phase-stats">${q ? `<span>${escHtml(q)}</span>` : ""}${nums ? `<span>${escHtml(nums)}</span>` : ""}</div>` : ""}
+    </div>`;
+    }).join("");
+    host.innerHTML = `
+    <h2>${title}</h2>
+    <p class="hint">${escHtml(t("phases_summary", { points: pts.length, phases: cards.length }) + (daysState.map.size ? "" : t("phases_summary_days")))}</p>
+    <div class="timeline">${steps || `<p class="hint">${escHtml(t("phases_none_in_phase"))}</p>`}</div>`;
+    host.querySelectorAll(".phase-step").forEach((el, n) => {
+      el.style.cursor = "pointer";
+      el.title = t("phases_click_title");
+      el.onclick = () => togglePhase(n);
+      makeActionable(el);
+    });
+    renderPhaseTimeline();
+  }
+  function renderPhaseTimeline() {
+    syncActivityToggle();
+    const host = $("phaseTimeline");
+    if (!host) return;
+    if (!lastPhases.length) {
+      const note = noPhasesNote(phasePoints());
+      host.innerHTML = note ? `<p class="hint" id="noPhasesDock">${escHtml(note)}</p>` : "";
+      return;
+    }
+    host.innerHTML = `<h3>${escHtml(t("phases_dock_title"))} <span class="hint">${escHtml(t("phases_dock_hint"))}</span></h3>` + lastPhases.map((c, n) => {
+      const meta = actMeta(c.activity);
+      return `<div class="phase-mini cat-${escHtml(c.activity)}${app.activePhase === n ? " active" : ""}" data-phase="${n}"><span class="phase-icon">${meta.icon}</span> <b>#${n + 1} ${escHtml(meta.label)}</b><span class="phase-meta">${escHtml(t("phases_pts", { n: c.count }))} \xB7 ${escHtml(phaseTimeText(c.t0))}\u2192${escHtml(phaseTimeText(c.t1))}</span></div>`;
+    }).join("");
+    host.querySelectorAll(".phase-mini").forEach((el) => {
+      el.onclick = () => togglePhase(+el.dataset.phase);
+      makeActionable(el);
+    });
+    document.querySelectorAll(".phase-step").forEach((el, i) => el.classList.toggle("active", i === app.activePhase));
+  }
+  function togglePhase(n) {
+    if (!map || app.activePhase === n) {
+      clearPhase();
+      return;
+    }
+    const ph = lastPhases[n];
+    if (!ph) return;
+    app.activePhase = n;
+    if (app.phaseLayer) {
+      map.removeLayer(app.phaseLayer);
+      app.phaseLayer = null;
+    }
+    app.phaseLayer = L.layerGroup();
+    const latlngs = ph.points.map((p) => [p.lat, p.lon]);
+    L.polyline(latlngs, { color: "#7c3aed", weight: 5, opacity: 0.85 }).addTo(app.phaseLayer);
+    ph.points.forEach((p) => {
+      L.circleMarker([p.lat, p.lon], { radius: 6, color: "#7c3aed", fillOpacity: 0.9 }).bindTooltip(escHtml(fmtTs(p.dts || p.ts)), { direction: "top" }).addTo(app.phaseLayer);
+    });
+    if (traceLayer && map.hasLayer(traceLayer)) map.removeLayer(traceLayer);
+    if (rawLayerRef && map.hasLayer(rawLayerRef)) map.removeLayer(rawLayerRef);
+    if (rejectedLayerRef && map.hasLayer(rejectedLayerRef)) map.removeLayer(rejectedLayerRef);
+    app.phaseLayer.addTo(map);
+    map.fitBounds(app.phaseLayer.getBounds().pad(0.2));
+    renderPhaseTimeline();
+    renderPhasesView();
+    setStatus(t("phase_isolated", { n: n + 1, count: ph.count }), "ok");
+  }
+  function clearPhase() {
+    app.activePhase = -1;
+    if (app.phaseLayer && map) {
+      map.removeLayer(app.phaseLayer);
+      app.phaseLayer = null;
+    }
+    syncModeLayers();
+    renderPhaseTimeline();
+    renderPhasesView();
+  }
+  function renderPhasesView() {
+    if (app.activePhase >= 0 && lastPhases[app.activePhase]) showPhaseDetail(app.activePhase);
+    else renderPhases();
+  }
+  function showPhaseDetail(n) {
+    const host = $("phasesView");
+    if (!host || host.hidden) return;
+    const ph = lastPhases[n];
+    if (!ph) {
+      renderPhases();
+      return;
+    }
+    const meta = actMeta(ph.activity);
+    const q = phaseQualityText(ph), nums = phaseNumbersText(ph);
+    const ptRows = ph.points.map((p) => `<tr><td style="white-space:nowrap">${escHtml(fmtTs(p.dts || p.ts))}</td><td>${p.f.properties?.accuracy_m != null ? Math.round(p.f.properties.accuracy_m) + " m" : "\u2014"}</td><td>${p.f.properties?.sampling_interval_ms != null ? num(p.f.properties.sampling_interval_ms / 1e3) + " s" : "\u2014"}</td><td>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</td></tr>`).join("");
+    host.innerHTML = `
+    <h2>${escHtml(t("phase_detail_title", { n: n + 1 }))} \u2014 <span class="cat-${escHtml(ph.activity)}">${meta.icon} ${escHtml(meta.label)}</span></h2>
+    <p><button id="phaseResetBtn" class="mini">${escHtml(t("phase_reset"))}</button></p>
+    <div class="card"><h3>${escHtml(t("phase_says"))}</h3><div class="kv">
+      ${kv(t("phase_period"), phasePeriodText(ph))}
+      ${kv(t("phase_points"), String(ph.count))}
+      ${q ? kv(t("phase_label"), q) : ""}
+      ${nums ? kv(t("phase_numbers"), nums) : ""}
+    </div></div>
+    <div class="card"><h3>${escHtml(t("phase_points_of", { n: ph.count }))}</h3>
+      <div class="ev-scroll"><table class="cmp">
+        <tr>${["col_datetime", "col_accuracy", "col_interval", "col_latlon"].map((k) => `<th>${escHtml(t(k))}</th>`).join("")}</tr>${ptRows}
+      </table></div>
+    </div>`;
+    const rb = $("phaseResetBtn");
+    if (rb) rb.onclick = () => clearPhase();
+  }
+
   // src/point-ui.mjs
   var stepIdx = -1;
   var rejectedCauseMap = /* @__PURE__ */ new Map();
@@ -6874,6 +7046,360 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     parking: "#6a4c93"
   };
 
+  // src/backup-report.mjs
+  var backups = {};
+  function analyzeBackup(j) {
+    const log = j.diagnosticLog || "";
+    const lines = log.split("\n");
+    const fix = { count: 0, sumMs: 0, maxMs: 0, sumAcc: 0, accCount: 0, byProvider: {} };
+    const reused = { count: 0, sumAge: 0, maxAge: 0 };
+    let offline = 0, daemon = 0, errors = 0;
+    for (const ln of lines) {
+      let m = ln.match(/fresh (?:fused )?fix in (\d+) ms, provider=(\w+), accuracy=(-?[\d.]+) m/);
+      if (m) {
+        const ms = +m[1], prov = m[2], acc = +m[3];
+        fix.count++;
+        fix.sumMs += ms;
+        fix.maxMs = Math.max(fix.maxMs, ms);
+        if (acc >= 0) {
+          fix.sumAcc += acc;
+          fix.accCount++;
+        }
+        fix.byProvider[prov] = (fix.byProvider[prov] || 0) + 1;
+        continue;
+      }
+      m = ln.match(/reused (?:fused )?last known \(age (\d+) s\)|fallback to last known \(age (\d+) s\)/);
+      if (m) {
+        const age = +(m[1] || m[2]);
+        reused.count++;
+        reused.sumAge += age;
+        reused.maxAge = Math.max(reused.maxAge, age);
+        continue;
+      }
+      if (/cycle error \(position queued\)/.test(ln)) offline++;
+      if (/daemon: position published/.test(ln)) daemon++;
+      if (/error|erreur/i.test(ln)) errors++;
+    }
+    const events = j.events || [];
+    const evByType = {};
+    for (const e of events) {
+      const type = e.type || e.event || "unknown";
+      evByType[type] = (evByType[type] || 0) + 1;
+    }
+    const sensorNames = (j.sensors?.names || []).map((s) => String(s).toLowerCase());
+    const hasAccel = sensorNames.some((s) => s.includes("accelerometer") || s.includes("acceleration"));
+    const providers = j.locationProviders || [];
+    const gpsOn = providers.some((p) => /gps/.test(p.name) && p.enabled);
+    const netOn = providers.some((p) => /network/.test(p.name) && p.enabled);
+    return {
+      app: j.app,
+      exportedAt: j.exportedAt,
+      device: j.device || {},
+      settings: j.settings || {},
+      fix,
+      reused,
+      offline,
+      daemon,
+      errors,
+      evByType,
+      eventCount: events.length,
+      sensorCount: j.sensors?.count ?? 0,
+      hasAccel,
+      gpsOn,
+      netOn
+    };
+  }
+  function fmtMs(x) {
+    return x >= 1e3 ? num(x / 1e3, 1) + " s" : Math.round(x) + " ms";
+  }
+  var yesNo = (v) => v === true ? t("bool_true") : v === false ? t("bool_false") : v;
+  function renderAnalysis(name) {
+    const j = backups[name];
+    const rv = $("reportView");
+    if (!j || !rv) return;
+    const a = analyzeBackup(j);
+    const avgFix = a.fix.count ? a.fix.sumMs / a.fix.count : 0;
+    const avgAcc = a.fix.accCount ? a.fix.sumAcc / a.fix.accCount : 0;
+    const avgReuse = a.reused.count ? a.reused.sumAge / a.reused.count : 0;
+    const reusePct = a.fix.count + a.reused.count ? Math.round(100 * a.reused.count / (a.fix.count + a.reused.count)) : 0;
+    const implications = [];
+    if (avgFix > 5e3) implications.push(t("an_slow", { avg: fmtMs(avgFix) }));
+    if (reusePct > 30) implications.push(t("an_reused", { pct: reusePct, age: Math.round(avgReuse) }));
+    if (avgAcc > 100) implications.push(t("an_low_acc", { m: Math.round(avgAcc) }));
+    if (!a.gpsOn && a.netOn) implications.push(t("an_gps_off"));
+    if (!a.hasAccel) implications.push(t("an_no_accel"));
+    if (a.offline > 0) implications.push(t("an_offline", { n: a.offline }));
+    if (a.daemon > 0) implications.push(t("an_daemon", { n: a.daemon }));
+    if (a.errors > 0) implications.push(t("an_errors", { n: a.errors }));
+    if (a.settings.recordingActive === false) implications.push(t("an_recording_off"));
+    const provStr = Object.entries(a.fix.byProvider).map(([p, c]) => `${p}: ${c}`).join(", ") || t("an_none");
+    const EV_ICON = { alarm_wake: "\u23F0", significant_motion: "\u{1F300}", movement_state: "\u{1F501}", recording: "\u23FA", refresh: "\u{1F504}" };
+    const EV_TRIGGERS = {
+      alarm_wake: t("trig_full"),
+      manual_refresh: t("trig_on_demand"),
+      significant_motion: t("trig_motion"),
+      movement_state: t("trig_label_only"),
+      recording_on: t("trig_recording_only"),
+      recording_off: t("trig_recording_only"),
+      recording_gap: t("trig_info_only"),
+      pairing_completed: t("trig_info_only"),
+      heartbeat: t("trig_heartbeat")
+    };
+    const trigFor = (type, et, pts) => {
+      if (type === "significant_motion" && et > 0) {
+        const after = pts.filter((p) => p.t > et);
+        if (after.length) return t("trig_motion_after");
+        const before = pts.filter((p) => p.t <= et).pop();
+        if (before) return t("trig_debounced_before", { s: Math.round((et - before.t) / 1e3) });
+        return t("trig_debounced");
+      }
+      if ((type === "alarm_wake" || type === "manual_refresh") && et > 0) {
+        return t(pts.some((p) => p.t > et) ? "trig_refresh_after" : "trig_refresh_none");
+      }
+      return EV_TRIGGERS[type] || Object.entries(EV_TRIGGERS).find(([k]) => type.includes(k))?.[1] || "\u2014";
+    };
+    const rawPts = (j.traceRaw || []).map((f) => ({ t: Date.parse(f.properties?.timestamp || "") || 0, ts: f.properties?.timestamp || "", acc: f.properties?.accuracy_m, mv: f.properties?.movement })).filter((p) => p.t > 0).sort((a2, b) => a2.t - b.t);
+    const assocPts = (t2) => rawPts.filter((p) => p.t >= t2 - 6e4 && p.t <= t2 + 3e5);
+    const fmtPt = (p) => `${new Date(p.t).toLocaleTimeString(dateLocale(), { hour12: false })}` + (p.acc != null ? ` \xB1${Math.round(p.acc)}m` : "") + (p.mv ? ` ${p.mv}` : "");
+    const evRows = (j.events || []).slice().sort((x, y) => String(x.ts || x.timestamp || "").localeCompare(String(y.ts || y.timestamp || ""))).map((e) => {
+      const type = e.type || e.event || "unknown";
+      const icon = Object.entries(EV_ICON).find(([k]) => type.includes(k))?.[1] || "\u2022";
+      const et = Date.parse(e.ts || e.timestamp || "") || 0;
+      const pts = et > 0 ? assocPts(et) : [];
+      const ptsTxt = pts.length ? t("an_pts", { n: pts.length }) + pts.slice(0, 3).map(fmtPt).join(" \xB7 ") + (pts.length > 3 ? " \u2026" : "") : rawPts.length ? "\u2014" : t("an_no_trace");
+      return `<tr><td style="white-space:nowrap">${escHtml(fmtTs(e.ts || e.timestamp || ""))}</td><td>${icon} <b>${escHtml(type)}</b></td><td>${escHtml(trigFor(type, et, pts))}</td><td>${escHtml(e.detail || "")}</td><td>${escHtml(ptsTxt)}</td></tr>`;
+    }).join("");
+    rv.innerHTML = `
+    <h2>${escHtml(t("an_title", { name }))}</h2>
+    <div class="card"><h3>${escHtml(t("an_device"))}</h3><div class="kv">
+      ${kv(t("an_app"), t("an_app_value", { name: a.app?.name || "HopMap", version: a.app?.version || "?", code: a.app?.versionCode ?? "?" }))}
+      ${kv(t("an_exported"), a.exportedAt)}
+      ${kv(t("an_phone"), `${a.device.manufacturer || "?"} ${a.device.model || "?"} \u2014 Android ${a.device.android || "?"} (API ${a.device.sdkInt ?? "?"})`)}
+      ${kv(t("an_performance"), t("an_performance_value", { ram: a.device.totalRamMb ?? "?", cores: a.device.cores ?? "?", sensors: a.sensorCount, accel: t(a.hasAccel ? "yes" : "no_upper") }))}
+      ${kv(t("an_providers"), t("an_providers_value", { gps: t(a.gpsOn ? "on" : "off_upper"), net: t(a.netOn ? "on" : "off_upper") }))}
+    </div></div>
+    <div class="card"><h3>${escHtml(t("an_measured"))}</h3><div class="kv">
+      ${kv(t("an_fresh"), t("an_fresh_value", { n: a.fix.count, avg: fmtMs(avgFix), max: fmtMs(a.fix.maxMs), acc: Math.round(avgAcc) }))}
+      ${kv(t("an_fix_providers"), provStr)}
+      ${kv(t("an_reused_label"), t("an_reused_value", { n: a.reused.count, age: Math.round(avgReuse), max: a.reused.maxAge }))}
+      ${kv(t("an_offline_label"), `${a.offline} / ${a.daemon} / ${a.errors}`)}
+      ${kv(t("an_events"), `${a.eventCount} (${Object.entries(a.evByType).map(([type, c]) => `${type}\xD7${c}`).join(", ") || t("an_none")})`)}
+    </div></div>
+    <div class="card"><h3>${escHtml(t("an_events_title", { n: a.eventCount }))}</h3>
+      <div class="ev-scroll"><table class="cmp">
+        <tr>${["col_date", "col_type", "col_triggers", "col_detail", "col_points"].map((k) => `<th>${escHtml(t(k))}</th>`).join("")}</tr>
+        ${evRows || `<tr><td colspan="5">${escHtml(t("an_no_events"))}</td></tr>`}
+      </table></div>
+    </div>
+    <div class="card"><h3>${escHtml(t("an_settings"))}</h3><div class="kv">
+      ${kv(t("an_retention"), t("an_days", { n: a.settings.retentionDays }))}
+      ${kv(t("an_intervals"), t("an_intervals_value", { v: a.settings.intervalVehicle, w: a.settings.intervalWalking, s: a.settings.intervalStopped }))}
+      ${kv(t("an_recording_active"), yesNo(a.settings.recordingActive))}
+    </div></div>
+    <div class="card implications"><h3>${escHtml(t("an_means"))}</h3><ul>
+      ${implications.length ? implications.map((s) => `<li>${escHtml(s)}</li>`).join("") : `<li>${escHtml(t("an_nothing"))}</li>`}
+    </ul></div>`;
+    showView("analysis");
+  }
+  function refreshBackupSelectors() {
+    const names = Object.keys(backups);
+    for (const id of ["backupSelect", "refSelect"]) {
+      const sel = $(id);
+      if (!sel) continue;
+      sel.innerHTML = names.map((n) => `<option>${escHtml(n)}</option>`).join("");
+    }
+    if (names.length >= 2 && $("refSelect")) $("refSelect").value = names[0];
+    if (names.length && $("backupSelect")) $("backupSelect").value = names[names.length - 1];
+  }
+  function roleOf(name) {
+    return name && $("refSelect") && name === $("refSelect").value ? "reference" : "compared";
+  }
+  function backupTitle(name, j) {
+    const d = j?.device || {};
+    const dev = [d.manufacturer, d.model].filter(Boolean).join(" ") || (d.model || "");
+    return `\u{1F4E5} ${name}` + (dev ? ` \u2014 ${dev}` : "");
+  }
+  function displayBackup(name, role) {
+    if (!backups[name]) return;
+    if (appMode === "import") setDevTitle(backupTitle(name, backups[name]));
+    if ($("backupSelect")) $("backupSelect").value = name;
+    renderAnalysis(name);
+    const j = backups[name];
+    const filtered = j.traceFiltered || [], raw = j.traceRaw || [];
+    if (filtered.length || raw.length) camera.request("open"), drawTraceSets({ filtered, raw });
+    else clearTrace();
+    const badge = $("roleBadge");
+    const roleText = t("role_" + (role || roleOf(name)));
+    if (badge) badge.textContent = t("role_badge", { role: roleText, name });
+    setStatus(t("displaying", { role: roleText, name }) + (filtered.length || raw.length ? t("displaying_trace", { filtered: filtered.length, raw: raw.length }) : t("displaying_no_trace")), "ok");
+  }
+  function renderCompare() {
+    const refName = $("refSelect")?.value;
+    const cmpName = $("backupSelect")?.value;
+    const host = $("compareTable");
+    if (!host || !refName || !cmpName || !backups[refName] || !backups[cmpName]) return;
+    const r = analyzeBackup(backups[refName]);
+    const c = analyzeBackup(backups[cmpName]);
+    const avgFix = (a) => a.fix.count ? a.fix.sumMs / a.fix.count : 0;
+    const avgAcc = (a) => a.fix.accCount ? Math.round(a.fix.sumAcc / a.fix.accCount) : 0;
+    const row = (label, rv, cv) => {
+      const diff = String(rv) !== String(cv);
+      return `<tr><td>${escHtml(label)}</td><td class="${diff ? "diff" : ""}">${escHtml(String(rv))}</td><td class="${diff ? "diff" : ""}">${escHtml(String(cv))}</td></tr>`;
+    };
+    host.innerHTML = `
+    <h2>${escHtml(t("cmp_title", { ref: refName, cmp: cmpName }))}</h2>
+    <p class="hint">${escHtml(t("cmp_hint"))}</p>
+    <table class="cmp">
+      <tr><th>${escHtml(t("cmp_metric"))}</th><th>${escHtml(t("cmp_reference", { name: refName }))}</th><th>${escHtml(t("cmp_compared", { name: cmpName }))}</th></tr>
+      ${row(t("cmp_app_version"), r.app?.version, c.app?.version)}
+      ${row(t("cmp_device"), `${r.device.manufacturer} ${r.device.model}`, `${c.device.manufacturer} ${c.device.model}`)}
+      ${row(t("cmp_android"), `${r.device.android}/${r.device.sdkInt}`, `${c.device.android}/${c.device.sdkInt}`)}
+      ${row(t("cmp_ram"), r.device.totalRamMb, c.device.totalRamMb)}
+      ${row(t("cmp_cores"), r.device.cores, c.device.cores)}
+      ${row(t("cmp_sensors"), r.sensorCount, c.sensorCount)}
+      ${row(t("cmp_accel"), yesNo(r.hasAccel), yesNo(c.hasAccel))}
+      ${row(t("cmp_gps"), yesNo(r.gpsOn), yesNo(c.gpsOn))}
+      ${row(t("an_fresh"), r.fix.count, c.fix.count)}
+      ${row(t("cmp_latency"), fmtMs(avgFix(r)), fmtMs(avgFix(c)))}
+      ${row(t("cmp_accuracy"), avgAcc(r), avgAcc(c))}
+      ${row(t("an_reused_label"), r.reused.count, c.reused.count)}
+      ${row(t("cmp_offline"), r.offline, c.offline)}
+      ${row(t("cmp_daemon"), r.daemon, c.daemon)}
+      ${row(t("cmp_errors"), r.errors, c.errors)}
+      ${row(t("an_events"), r.eventCount, c.eventCount)}
+      ${row(t("cmp_retention"), r.settings.retentionDays, c.settings.retentionDays)}
+      ${row(t("cmp_intervals"), `${r.settings.intervalVehicle}/${r.settings.intervalWalking}/${r.settings.intervalStopped}`, `${c.settings.intervalVehicle}/${c.settings.intervalWalking}/${c.settings.intervalStopped}`)}
+    </table>`;
+  }
+  $("advCompareBtn").onclick = () => {
+    $("comparePickers").hidden = false;
+    showView("compare");
+    if (Object.keys(backups).length < 2) {
+      const ct = $("compareTable");
+      if (ct) ct.innerHTML = `<p class="hint">${escHtml(t("cmp_pick"))}</p>`;
+    }
+  };
+  $("viewRefBtn").onclick = () => displayBackup($("refSelect").value, "reference");
+  $("viewCmpBtn").onclick = () => displayBackup($("backupSelect").value, "compared");
+  $("backupSelect").onchange = () => {
+    renderAnalysis($("backupSelect").value);
+    renderCompare();
+    renderPhases();
+  };
+  $("refSelect").onchange = () => renderCompare();
+
+  // src/import-ui.mjs
+  async function importGeojsonText(name, j) {
+    const all = j && j.type === "FeatureCollection" && Array.isArray(j.features) ? j.features : j && j.type === "Feature" ? [j] : [];
+    const features = all.filter(isDrawablePoint);
+    const dropped = all.length - features.length;
+    camera.request("open");
+    drawFeatures(features);
+    setStatus(t("imported_points", { n: features.length, name }) + (dropped ? t("imported_skipped", { n: dropped }) : ""), features.length ? "ok" : "err");
+  }
+  function isAppBackup(j) {
+    return !!(j && (j.app?.name === "HopMap" || j.app?.name === "FindMe") && j.exportedAt);
+  }
+  async function importBackupText(name, j) {
+    if (!isAppBackup(j)) {
+      setStatus(t("err_not_backup"), "err");
+      return;
+    }
+    const events = j.events || [];
+    backups[name] = j;
+    const keys = Object.keys(backups);
+    if (keys.length > 20) {
+      for (const k of keys.slice(0, keys.length - 20)) delete backups[k];
+    }
+    lastImported = name;
+    const badge = $("modeBadge");
+    if (badge && appMode === "import") {
+      badge.textContent = `\u{1F4E5} ${name}`;
+      badge.classList.add("import");
+    }
+    if (appMode === "import") setDevTitle(backupTitle(name, j));
+    refreshBackupSelectors();
+    renderAnalysis(name);
+    if (Object.keys(backups).length >= 2) renderCompare();
+    const filtered = j.traceFiltered || [];
+    const raw = j.traceRaw || [];
+    if (filtered.length || raw.length) {
+      camera.request("open");
+      await drawTraceSetsBusy({ filtered, raw });
+      setStatus(t("backup_imported_trace", { name, filtered: filtered.length, raw: raw.length, events: events.length }), "ok");
+    } else {
+      setStatus(t("backup_imported_notrace", { name, version: j.app.version, events: events.length }), "ok");
+    }
+  }
+  async function importBackup(file) {
+    await busy.run(t("busy_import"), async () => {
+      const text2 = await file.text();
+      let j;
+      try {
+        j = JSON.parse(text2);
+      } catch (e) {
+        setStatus(t("err_backup_json", { error: e.message }), "err");
+        return;
+      }
+      if (isAppBackup(j)) await importBackupText(file.name, j);
+      else await importGeojsonText(file.name, j);
+    }, { errorText: (e) => t("err_import", { error: e.message }), swallow: true });
+  }
+  async function renderImportHistory() {
+    const host = $("importHistory"), sec = $("historySection");
+    if (!host || !sec || !window.electronStore) return;
+    const h2 = await window.electronStore.historyList();
+    sec.hidden = !h2.length;
+    host.innerHTML = h2.length ? h2.map((p) => `<button class="hist-item" data-path="${escHtml(p)}" title="${escHtml(p)}">${escHtml(p)}</button>`).join("") : `<p class="hint">${escHtml(t("history_none"))}</p>`;
+    host.querySelectorAll(".hist-item").forEach((b) => {
+      b.onclick = async () => {
+        const r = await window.electronStore.readImport(b.dataset.path);
+        if (!r) {
+          setStatus(t("err_history_read", { path: b.dataset.path }), "err");
+          return;
+        }
+        await importElectronFile(r);
+      };
+    });
+  }
+  async function importElectronFile(r) {
+    await busy.run(t("busy_import"), async () => {
+      let j;
+      try {
+        j = JSON.parse(r.text);
+      } catch (e) {
+        setStatus(t("err_import_json", { error: e.message }), "err");
+        return;
+      }
+      if (isAppBackup(j)) await importBackupText(r.name, j);
+      else await importGeojsonText(r.name, j);
+      renderImportHistory();
+    }, { errorText: (e) => t("err_import", { error: e.message }), swallow: true });
+  }
+  if (window.electronStore) {
+    $("backupFile").addEventListener("click", async (e) => {
+      e.preventDefault();
+      const r = await window.electronStore.pickImport();
+      if (r) await importElectronFile(r);
+    });
+  }
+  var lastImported = null;
+  $("backupFile").onchange = (e) => {
+    const f = e.target.files[0];
+    if (f) importBackup(f);
+  };
+  async function loadCompareFile(input) {
+    const f = input.files && input.files[0];
+    if (!f) return;
+    await importBackup(f);
+    if (Object.keys(backups).length >= 2) {
+      refreshBackupSelectors();
+      renderCompare();
+    }
+  }
+  $("refFile").onchange = (e) => loadCompareFile(e.target);
+  $("cmpFile").onchange = (e) => loadCompareFile(e.target);
+
   // src/main.js
   var DAV_ROOT = "HopMap";
   var SEALED_NAME = VIEWER_SEALED_NAME;
@@ -7387,103 +7913,8 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     loader.forget(dir);
     dropDeviceCaches(dir, statusCache);
   }
-  async function importGeojsonText(name, j) {
-    const all = j && j.type === "FeatureCollection" && Array.isArray(j.features) ? j.features : j && j.type === "Feature" ? [j] : [];
-    const features = all.filter(isDrawablePoint);
-    const dropped = all.length - features.length;
-    camera.request("open");
-    drawFeatures(features);
-    setStatus(t("imported_points", { n: features.length, name }) + (dropped ? t("imported_skipped", { n: dropped }) : ""), features.length ? "ok" : "err");
-  }
-  function isAppBackup(j) {
-    return !!(j && (j.app?.name === "HopMap" || j.app?.name === "FindMe") && j.exportedAt);
-  }
-  async function importBackupText(name, j) {
-    if (!isAppBackup(j)) {
-      setStatus(t("err_not_backup"), "err");
-      return;
-    }
-    const events = j.events || [];
-    backups[name] = j;
-    const keys = Object.keys(backups);
-    if (keys.length > 20) {
-      for (const k of keys.slice(0, keys.length - 20)) delete backups[k];
-    }
-    lastImported = name;
-    const badge = $("modeBadge");
-    if (badge && appMode === "import") {
-      badge.textContent = `\u{1F4E5} ${name}`;
-      badge.classList.add("import");
-    }
-    if (appMode === "import") setDevTitle(backupTitle(name, j));
-    refreshBackupSelectors();
-    renderAnalysis(name);
-    if (Object.keys(backups).length >= 2) renderCompare();
-    const filtered = j.traceFiltered || [];
-    const raw = j.traceRaw || [];
-    if (filtered.length || raw.length) {
-      camera.request("open");
-      await drawTraceSetsBusy({ filtered, raw });
-      setStatus(t("backup_imported_trace", { name, filtered: filtered.length, raw: raw.length, events: events.length }), "ok");
-    } else {
-      setStatus(t("backup_imported_notrace", { name, version: j.app.version, events: events.length }), "ok");
-    }
-  }
-  async function importBackup(file) {
-    await busy.run(t("busy_import"), async () => {
-      const text2 = await file.text();
-      let j;
-      try {
-        j = JSON.parse(text2);
-      } catch (e) {
-        setStatus(t("err_backup_json", { error: e.message }), "err");
-        return;
-      }
-      if (isAppBackup(j)) await importBackupText(file.name, j);
-      else await importGeojsonText(file.name, j);
-    }, { errorText: (e) => t("err_import", { error: e.message }), swallow: true });
-  }
-  async function renderImportHistory() {
-    const host = $("importHistory"), sec = $("historySection");
-    if (!host || !sec || !window.electronStore) return;
-    const h2 = await window.electronStore.historyList();
-    sec.hidden = !h2.length;
-    host.innerHTML = h2.length ? h2.map((p) => `<button class="hist-item" data-path="${escHtml(p)}" title="${escHtml(p)}">${escHtml(p)}</button>`).join("") : `<p class="hint">${escHtml(t("history_none"))}</p>`;
-    host.querySelectorAll(".hist-item").forEach((b) => {
-      b.onclick = async () => {
-        const r = await window.electronStore.readImport(b.dataset.path);
-        if (!r) {
-          setStatus(t("err_history_read", { path: b.dataset.path }), "err");
-          return;
-        }
-        await importElectronFile(r);
-      };
-    });
-  }
-  async function importElectronFile(r) {
-    await busy.run(t("busy_import"), async () => {
-      let j;
-      try {
-        j = JSON.parse(r.text);
-      } catch (e) {
-        setStatus(t("err_import_json", { error: e.message }), "err");
-        return;
-      }
-      if (isAppBackup(j)) await importBackupText(r.name, j);
-      else await importGeojsonText(r.name, j);
-      renderImportHistory();
-    }, { errorText: (e) => t("err_import", { error: e.message }), swallow: true });
-  }
-  if (window.electronStore) {
-    $("backupFile").addEventListener("click", async (e) => {
-      e.preventDefault();
-      const r = await window.electronStore.pickImport();
-      if (r) await importElectronFile(r);
-    });
-  }
   var appMode = "murena";
   var liveTimer = null;
-  var lastImported = null;
   function startLive() {
     if (liveTimer) return;
     refreshScan();
@@ -7544,242 +7975,6 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     tm.onclick = () => show("murena");
     show("murena");
   }
-  var ACT_META = {
-    walk: { icon: "\u{1F6B6}", label: t("act_walk") },
-    run: { icon: "\u{1F3C3}", label: t("act_run") },
-    bike: { icon: "\u{1F6B2}", label: t("act_bike") },
-    vehicle: { icon: "\u{1F697}", label: t("act_vehicle") },
-    rest: { icon: "\u{1F6D1}", label: t("act_rest") },
-    parking: { icon: "\u{1F17F}\uFE0F", label: t("act_parking") },
-    unknown: { icon: "\u2753", label: t("act_unknown") }
-  };
-  var actMeta = (a) => ACT_META[a] || ACT_META.unknown;
-  var lastPhases = [];
-  var phaseTimeText = (ms) => new Date(ms).toLocaleTimeString(dateLocale(), { hour12: false });
-  var phasePeriodText = (c) => `${new Date(c.t0).toLocaleString(dateLocale(), { hour12: false })} \u2192 ${phaseTimeText(c.t1)}`;
-  function phaseNumbersText(c) {
-    const parts = [];
-    if (c.distance_m != null) parts.push(t("phase_distance", { d: fmtMeters(c.distance_m) }));
-    if (c.moving_ms != null) parts.push(t("phase_moving", { time: fmtSec(c.moving_ms / 1e3) }));
-    if (c.parking_ref) parts.push(t("phase_ends_parking"));
-    if (parts.length && c.wholeTrip) parts.push(t("phase_whole_trip"));
-    return parts.join(" \xB7 ");
-  }
-  function phaseQualityText(c) {
-    const parts = [];
-    if (c.activity_conf != null) parts.push(t("phase_confidence", { n: c.activity_conf }));
-    if (c.refined) parts.push(t("phase_refined"));
-    if (c.user) parts.push(t("phase_user"));
-    return parts.join(" \xB7 ");
-  }
-  function phasePoints() {
-    return viewMode === "raw" ? app.rawNavPts.length ? app.rawNavPts : rawPtsArr : filteredPtsArr;
-  }
-  function traceHasPhases() {
-    return hasLabels(phasePoints());
-  }
-  function renderPhases() {
-    const host = $("phasesView");
-    if (!host) return;
-    const pts = phasePoints();
-    const traceLabel = t(viewMode === "raw" ? "phases_trace_raw" : "phases_trace_filtered");
-    const title = escHtml(t("phases_title", { trace: traceLabel }));
-    if (!pts || !pts.length) {
-      lastPhases = [];
-      host.innerHTML = `<h2>${title}</h2><p class="hint">${escHtml(t("phases_no_points"))}</p>`;
-      renderPhaseTimeline();
-      return;
-    }
-    if (!hasLabels(pts)) {
-      lastPhases = [];
-      host.innerHTML = `<h2>${title}</h2><p class="hint" id="noPhasesNote">${escHtml(t("phases_none_note"))}</p>`;
-      renderPhaseTimeline();
-      return;
-    }
-    const cards = phaseCards(pts, phaseRecords(daysState.map));
-    lastPhases = cards;
-    if (host.hidden) {
-      host.innerHTML = "";
-      renderPhaseTimeline();
-      return;
-    }
-    const steps = cards.map((c, n) => {
-      const meta = actMeta(c.activity);
-      const q = phaseQualityText(c), nums = phaseNumbersText(c);
-      return `<div class="phase-step cat-${escHtml(c.activity)}">
-      <div class="phase-head"><span class="phase-icon">${meta.icon}</span>
-        <b>#${n + 1} ${escHtml(meta.label)}</b>
-        <span class="phase-meta">${escHtml(t("phases_pts", { n: c.count }))} \xB7 ${escHtml(phasePeriodText(c))}</span>
-      </div>
-      ${q || nums ? `<div class="phase-stats">${q ? `<span>${escHtml(q)}</span>` : ""}${nums ? `<span>${escHtml(nums)}</span>` : ""}</div>` : ""}
-    </div>`;
-    }).join("");
-    host.innerHTML = `
-    <h2>${title}</h2>
-    <p class="hint">${escHtml(t("phases_summary", { points: pts.length, phases: cards.length }) + (daysState.map.size ? "" : t("phases_summary_days")))}</p>
-    <div class="timeline">${steps || `<p class="hint">${escHtml(t("phases_none_in_phase"))}</p>`}</div>`;
-    host.querySelectorAll(".phase-step").forEach((el, n) => {
-      el.style.cursor = "pointer";
-      el.title = t("phases_click_title");
-      el.onclick = () => togglePhase(n);
-      makeActionable(el);
-    });
-    renderPhaseTimeline();
-  }
-  function renderPhaseTimeline() {
-    syncActivityToggle();
-    const host = $("phaseTimeline");
-    if (!host) return;
-    if (!lastPhases.length) {
-      const note = noPhasesNote(phasePoints());
-      host.innerHTML = note ? `<p class="hint" id="noPhasesDock">${escHtml(note)}</p>` : "";
-      return;
-    }
-    host.innerHTML = `<h3>${escHtml(t("phases_dock_title"))} <span class="hint">${escHtml(t("phases_dock_hint"))}</span></h3>` + lastPhases.map((c, n) => {
-      const meta = actMeta(c.activity);
-      return `<div class="phase-mini cat-${escHtml(c.activity)}${app.activePhase === n ? " active" : ""}" data-phase="${n}"><span class="phase-icon">${meta.icon}</span> <b>#${n + 1} ${escHtml(meta.label)}</b><span class="phase-meta">${escHtml(t("phases_pts", { n: c.count }))} \xB7 ${escHtml(phaseTimeText(c.t0))}\u2192${escHtml(phaseTimeText(c.t1))}</span></div>`;
-    }).join("");
-    host.querySelectorAll(".phase-mini").forEach((el) => {
-      el.onclick = () => togglePhase(+el.dataset.phase);
-      makeActionable(el);
-    });
-    document.querySelectorAll(".phase-step").forEach((el, i) => el.classList.toggle("active", i === app.activePhase));
-  }
-  function togglePhase(n) {
-    if (!map || app.activePhase === n) {
-      clearPhase();
-      return;
-    }
-    const ph = lastPhases[n];
-    if (!ph) return;
-    app.activePhase = n;
-    if (app.phaseLayer) {
-      map.removeLayer(app.phaseLayer);
-      app.phaseLayer = null;
-    }
-    app.phaseLayer = L.layerGroup();
-    const latlngs = ph.points.map((p) => [p.lat, p.lon]);
-    L.polyline(latlngs, { color: "#7c3aed", weight: 5, opacity: 0.85 }).addTo(app.phaseLayer);
-    ph.points.forEach((p) => {
-      L.circleMarker([p.lat, p.lon], { radius: 6, color: "#7c3aed", fillOpacity: 0.9 }).bindTooltip(escHtml(fmtTs(p.dts || p.ts)), { direction: "top" }).addTo(app.phaseLayer);
-    });
-    if (traceLayer && map.hasLayer(traceLayer)) map.removeLayer(traceLayer);
-    if (rawLayerRef && map.hasLayer(rawLayerRef)) map.removeLayer(rawLayerRef);
-    if (rejectedLayerRef && map.hasLayer(rejectedLayerRef)) map.removeLayer(rejectedLayerRef);
-    app.phaseLayer.addTo(map);
-    map.fitBounds(app.phaseLayer.getBounds().pad(0.2));
-    renderPhaseTimeline();
-    renderPhasesView();
-    setStatus(t("phase_isolated", { n: n + 1, count: ph.count }), "ok");
-  }
-  function clearPhase() {
-    app.activePhase = -1;
-    if (app.phaseLayer && map) {
-      map.removeLayer(app.phaseLayer);
-      app.phaseLayer = null;
-    }
-    syncModeLayers();
-    renderPhaseTimeline();
-    renderPhasesView();
-  }
-  function renderPhasesView() {
-    if (app.activePhase >= 0 && lastPhases[app.activePhase]) showPhaseDetail(app.activePhase);
-    else renderPhases();
-  }
-  function showPhaseDetail(n) {
-    const host = $("phasesView");
-    if (!host || host.hidden) return;
-    const ph = lastPhases[n];
-    if (!ph) {
-      renderPhases();
-      return;
-    }
-    const meta = actMeta(ph.activity);
-    const q = phaseQualityText(ph), nums = phaseNumbersText(ph);
-    const ptRows = ph.points.map((p) => `<tr><td style="white-space:nowrap">${escHtml(fmtTs(p.dts || p.ts))}</td><td>${p.f.properties?.accuracy_m != null ? Math.round(p.f.properties.accuracy_m) + " m" : "\u2014"}</td><td>${p.f.properties?.sampling_interval_ms != null ? num(p.f.properties.sampling_interval_ms / 1e3) + " s" : "\u2014"}</td><td>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</td></tr>`).join("");
-    host.innerHTML = `
-    <h2>${escHtml(t("phase_detail_title", { n: n + 1 }))} \u2014 <span class="cat-${escHtml(ph.activity)}">${meta.icon} ${escHtml(meta.label)}</span></h2>
-    <p><button id="phaseResetBtn" class="mini">${escHtml(t("phase_reset"))}</button></p>
-    <div class="card"><h3>${escHtml(t("phase_says"))}</h3><div class="kv">
-      ${kv(t("phase_period"), phasePeriodText(ph))}
-      ${kv(t("phase_points"), String(ph.count))}
-      ${q ? kv(t("phase_label"), q) : ""}
-      ${nums ? kv(t("phase_numbers"), nums) : ""}
-    </div></div>
-    <div class="card"><h3>${escHtml(t("phase_points_of", { n: ph.count }))}</h3>
-      <div class="ev-scroll"><table class="cmp">
-        <tr>${["col_datetime", "col_accuracy", "col_interval", "col_latlon"].map((k) => `<th>${escHtml(t(k))}</th>`).join("")}</tr>${ptRows}
-      </table></div>
-    </div>`;
-    const rb = $("phaseResetBtn");
-    if (rb) rb.onclick = () => clearPhase();
-  }
-  var backups = {};
-  function analyzeBackup(j) {
-    const log = j.diagnosticLog || "";
-    const lines = log.split("\n");
-    const fix = { count: 0, sumMs: 0, maxMs: 0, sumAcc: 0, accCount: 0, byProvider: {} };
-    const reused = { count: 0, sumAge: 0, maxAge: 0 };
-    let offline = 0, daemon = 0, errors = 0;
-    for (const ln of lines) {
-      let m = ln.match(/fresh (?:fused )?fix in (\d+) ms, provider=(\w+), accuracy=(-?[\d.]+) m/);
-      if (m) {
-        const ms = +m[1], prov = m[2], acc = +m[3];
-        fix.count++;
-        fix.sumMs += ms;
-        fix.maxMs = Math.max(fix.maxMs, ms);
-        if (acc >= 0) {
-          fix.sumAcc += acc;
-          fix.accCount++;
-        }
-        fix.byProvider[prov] = (fix.byProvider[prov] || 0) + 1;
-        continue;
-      }
-      m = ln.match(/reused (?:fused )?last known \(age (\d+) s\)|fallback to last known \(age (\d+) s\)/);
-      if (m) {
-        const age = +(m[1] || m[2]);
-        reused.count++;
-        reused.sumAge += age;
-        reused.maxAge = Math.max(reused.maxAge, age);
-        continue;
-      }
-      if (/cycle error \(position queued\)/.test(ln)) offline++;
-      if (/daemon: position published/.test(ln)) daemon++;
-      if (/error|erreur/i.test(ln)) errors++;
-    }
-    const events = j.events || [];
-    const evByType = {};
-    for (const e of events) {
-      const type = e.type || e.event || "unknown";
-      evByType[type] = (evByType[type] || 0) + 1;
-    }
-    const sensorNames = (j.sensors?.names || []).map((s) => String(s).toLowerCase());
-    const hasAccel = sensorNames.some((s) => s.includes("accelerometer") || s.includes("acceleration"));
-    const providers = j.locationProviders || [];
-    const gpsOn = providers.some((p) => /gps/.test(p.name) && p.enabled);
-    const netOn = providers.some((p) => /network/.test(p.name) && p.enabled);
-    return {
-      app: j.app,
-      exportedAt: j.exportedAt,
-      device: j.device || {},
-      settings: j.settings || {},
-      fix,
-      reused,
-      offline,
-      daemon,
-      errors,
-      evByType,
-      eventCount: events.length,
-      sensorCount: j.sensors?.count ?? 0,
-      hasAccel,
-      gpsOn,
-      netOn
-    };
-  }
-  function fmtMs(x) {
-    return x >= 1e3 ? num(x / 1e3, 1) + " s" : Math.round(x) + " ms";
-  }
-  var yesNo = (v) => v === true ? t("bool_true") : v === false ? t("bool_false") : v;
   function showView(v) {
     const mapWrap = $("mapWrap"), rv = $("reportView"), pv = $("phasesView"), cv = $("compareView");
     const bMap = $("viewMap"), bAna = $("viewAnalysis"), bPh = $("viewPhases");
@@ -7809,201 +8004,12 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     $("viewDays") && ($("viewDays").onclick = () => showView("days"));
     $("viewStats") && ($("viewStats").onclick = () => showView("stats"));
   }
-  function renderAnalysis(name) {
-    const j = backups[name];
-    const rv = $("reportView");
-    if (!j || !rv) return;
-    const a = analyzeBackup(j);
-    const avgFix = a.fix.count ? a.fix.sumMs / a.fix.count : 0;
-    const avgAcc = a.fix.accCount ? a.fix.sumAcc / a.fix.accCount : 0;
-    const avgReuse = a.reused.count ? a.reused.sumAge / a.reused.count : 0;
-    const reusePct = a.fix.count + a.reused.count ? Math.round(100 * a.reused.count / (a.fix.count + a.reused.count)) : 0;
-    const implications = [];
-    if (avgFix > 5e3) implications.push(t("an_slow", { avg: fmtMs(avgFix) }));
-    if (reusePct > 30) implications.push(t("an_reused", { pct: reusePct, age: Math.round(avgReuse) }));
-    if (avgAcc > 100) implications.push(t("an_low_acc", { m: Math.round(avgAcc) }));
-    if (!a.gpsOn && a.netOn) implications.push(t("an_gps_off"));
-    if (!a.hasAccel) implications.push(t("an_no_accel"));
-    if (a.offline > 0) implications.push(t("an_offline", { n: a.offline }));
-    if (a.daemon > 0) implications.push(t("an_daemon", { n: a.daemon }));
-    if (a.errors > 0) implications.push(t("an_errors", { n: a.errors }));
-    if (a.settings.recordingActive === false) implications.push(t("an_recording_off"));
-    const provStr = Object.entries(a.fix.byProvider).map(([p, c]) => `${p}: ${c}`).join(", ") || t("an_none");
-    const EV_ICON = { alarm_wake: "\u23F0", significant_motion: "\u{1F300}", movement_state: "\u{1F501}", recording: "\u23FA", refresh: "\u{1F504}" };
-    const EV_TRIGGERS = {
-      alarm_wake: t("trig_full"),
-      manual_refresh: t("trig_on_demand"),
-      significant_motion: t("trig_motion"),
-      movement_state: t("trig_label_only"),
-      recording_on: t("trig_recording_only"),
-      recording_off: t("trig_recording_only"),
-      recording_gap: t("trig_info_only"),
-      pairing_completed: t("trig_info_only"),
-      heartbeat: t("trig_heartbeat")
-    };
-    const trigFor = (type, et, pts) => {
-      if (type === "significant_motion" && et > 0) {
-        const after = pts.filter((p) => p.t > et);
-        if (after.length) return t("trig_motion_after");
-        const before = pts.filter((p) => p.t <= et).pop();
-        if (before) return t("trig_debounced_before", { s: Math.round((et - before.t) / 1e3) });
-        return t("trig_debounced");
-      }
-      if ((type === "alarm_wake" || type === "manual_refresh") && et > 0) {
-        return t(pts.some((p) => p.t > et) ? "trig_refresh_after" : "trig_refresh_none");
-      }
-      return EV_TRIGGERS[type] || Object.entries(EV_TRIGGERS).find(([k]) => type.includes(k))?.[1] || "\u2014";
-    };
-    const rawPts = (j.traceRaw || []).map((f) => ({ t: Date.parse(f.properties?.timestamp || "") || 0, ts: f.properties?.timestamp || "", acc: f.properties?.accuracy_m, mv: f.properties?.movement })).filter((p) => p.t > 0).sort((a2, b) => a2.t - b.t);
-    const assocPts = (t2) => rawPts.filter((p) => p.t >= t2 - 6e4 && p.t <= t2 + 3e5);
-    const fmtPt = (p) => `${new Date(p.t).toLocaleTimeString(dateLocale(), { hour12: false })}` + (p.acc != null ? ` \xB1${Math.round(p.acc)}m` : "") + (p.mv ? ` ${p.mv}` : "");
-    const evRows = (j.events || []).slice().sort((x, y) => String(x.ts || x.timestamp || "").localeCompare(String(y.ts || y.timestamp || ""))).map((e) => {
-      const type = e.type || e.event || "unknown";
-      const icon = Object.entries(EV_ICON).find(([k]) => type.includes(k))?.[1] || "\u2022";
-      const et = Date.parse(e.ts || e.timestamp || "") || 0;
-      const pts = et > 0 ? assocPts(et) : [];
-      const ptsTxt = pts.length ? t("an_pts", { n: pts.length }) + pts.slice(0, 3).map(fmtPt).join(" \xB7 ") + (pts.length > 3 ? " \u2026" : "") : rawPts.length ? "\u2014" : t("an_no_trace");
-      return `<tr><td style="white-space:nowrap">${escHtml(fmtTs(e.ts || e.timestamp || ""))}</td><td>${icon} <b>${escHtml(type)}</b></td><td>${escHtml(trigFor(type, et, pts))}</td><td>${escHtml(e.detail || "")}</td><td>${escHtml(ptsTxt)}</td></tr>`;
-    }).join("");
-    rv.innerHTML = `
-    <h2>${escHtml(t("an_title", { name }))}</h2>
-    <div class="card"><h3>${escHtml(t("an_device"))}</h3><div class="kv">
-      ${kv(t("an_app"), t("an_app_value", { name: a.app?.name || "HopMap", version: a.app?.version || "?", code: a.app?.versionCode ?? "?" }))}
-      ${kv(t("an_exported"), a.exportedAt)}
-      ${kv(t("an_phone"), `${a.device.manufacturer || "?"} ${a.device.model || "?"} \u2014 Android ${a.device.android || "?"} (API ${a.device.sdkInt ?? "?"})`)}
-      ${kv(t("an_performance"), t("an_performance_value", { ram: a.device.totalRamMb ?? "?", cores: a.device.cores ?? "?", sensors: a.sensorCount, accel: t(a.hasAccel ? "yes" : "no_upper") }))}
-      ${kv(t("an_providers"), t("an_providers_value", { gps: t(a.gpsOn ? "on" : "off_upper"), net: t(a.netOn ? "on" : "off_upper") }))}
-    </div></div>
-    <div class="card"><h3>${escHtml(t("an_measured"))}</h3><div class="kv">
-      ${kv(t("an_fresh"), t("an_fresh_value", { n: a.fix.count, avg: fmtMs(avgFix), max: fmtMs(a.fix.maxMs), acc: Math.round(avgAcc) }))}
-      ${kv(t("an_fix_providers"), provStr)}
-      ${kv(t("an_reused_label"), t("an_reused_value", { n: a.reused.count, age: Math.round(avgReuse), max: a.reused.maxAge }))}
-      ${kv(t("an_offline_label"), `${a.offline} / ${a.daemon} / ${a.errors}`)}
-      ${kv(t("an_events"), `${a.eventCount} (${Object.entries(a.evByType).map(([type, c]) => `${type}\xD7${c}`).join(", ") || t("an_none")})`)}
-    </div></div>
-    <div class="card"><h3>${escHtml(t("an_events_title", { n: a.eventCount }))}</h3>
-      <div class="ev-scroll"><table class="cmp">
-        <tr>${["col_date", "col_type", "col_triggers", "col_detail", "col_points"].map((k) => `<th>${escHtml(t(k))}</th>`).join("")}</tr>
-        ${evRows || `<tr><td colspan="5">${escHtml(t("an_no_events"))}</td></tr>`}
-      </table></div>
-    </div>
-    <div class="card"><h3>${escHtml(t("an_settings"))}</h3><div class="kv">
-      ${kv(t("an_retention"), t("an_days", { n: a.settings.retentionDays }))}
-      ${kv(t("an_intervals"), t("an_intervals_value", { v: a.settings.intervalVehicle, w: a.settings.intervalWalking, s: a.settings.intervalStopped }))}
-      ${kv(t("an_recording_active"), yesNo(a.settings.recordingActive))}
-    </div></div>
-    <div class="card implications"><h3>${escHtml(t("an_means"))}</h3><ul>
-      ${implications.length ? implications.map((s) => `<li>${escHtml(s)}</li>`).join("") : `<li>${escHtml(t("an_nothing"))}</li>`}
-    </ul></div>`;
-    showView("analysis");
-  }
-  function refreshBackupSelectors() {
-    const names = Object.keys(backups);
-    for (const id of ["backupSelect", "refSelect"]) {
-      const sel = $(id);
-      if (!sel) continue;
-      sel.innerHTML = names.map((n) => `<option>${escHtml(n)}</option>`).join("");
-    }
-    if (names.length >= 2 && $("refSelect")) $("refSelect").value = names[0];
-    if (names.length && $("backupSelect")) $("backupSelect").value = names[names.length - 1];
-  }
-  function roleOf(name) {
-    return name && $("refSelect") && name === $("refSelect").value ? "reference" : "compared";
-  }
-  function backupTitle(name, j) {
-    const d = j?.device || {};
-    const dev = [d.manufacturer, d.model].filter(Boolean).join(" ") || (d.model || "");
-    return `\u{1F4E5} ${name}` + (dev ? ` \u2014 ${dev}` : "");
-  }
-  function displayBackup(name, role) {
-    if (!backups[name]) return;
-    if (appMode === "import") setDevTitle(backupTitle(name, backups[name]));
-    if ($("backupSelect")) $("backupSelect").value = name;
-    renderAnalysis(name);
-    const j = backups[name];
-    const filtered = j.traceFiltered || [], raw = j.traceRaw || [];
-    if (filtered.length || raw.length) camera.request("open"), drawTraceSets({ filtered, raw });
-    else clearTrace();
-    const badge = $("roleBadge");
-    const roleText = t("role_" + (role || roleOf(name)));
-    if (badge) badge.textContent = t("role_badge", { role: roleText, name });
-    setStatus(t("displaying", { role: roleText, name }) + (filtered.length || raw.length ? t("displaying_trace", { filtered: filtered.length, raw: raw.length }) : t("displaying_no_trace")), "ok");
-  }
-  function renderCompare() {
-    const refName = $("refSelect")?.value;
-    const cmpName = $("backupSelect")?.value;
-    const host = $("compareTable");
-    if (!host || !refName || !cmpName || !backups[refName] || !backups[cmpName]) return;
-    const r = analyzeBackup(backups[refName]);
-    const c = analyzeBackup(backups[cmpName]);
-    const avgFix = (a) => a.fix.count ? a.fix.sumMs / a.fix.count : 0;
-    const avgAcc = (a) => a.fix.accCount ? Math.round(a.fix.sumAcc / a.fix.accCount) : 0;
-    const row = (label, rv, cv) => {
-      const diff = String(rv) !== String(cv);
-      return `<tr><td>${escHtml(label)}</td><td class="${diff ? "diff" : ""}">${escHtml(String(rv))}</td><td class="${diff ? "diff" : ""}">${escHtml(String(cv))}</td></tr>`;
-    };
-    host.innerHTML = `
-    <h2>${escHtml(t("cmp_title", { ref: refName, cmp: cmpName }))}</h2>
-    <p class="hint">${escHtml(t("cmp_hint"))}</p>
-    <table class="cmp">
-      <tr><th>${escHtml(t("cmp_metric"))}</th><th>${escHtml(t("cmp_reference", { name: refName }))}</th><th>${escHtml(t("cmp_compared", { name: cmpName }))}</th></tr>
-      ${row(t("cmp_app_version"), r.app?.version, c.app?.version)}
-      ${row(t("cmp_device"), `${r.device.manufacturer} ${r.device.model}`, `${c.device.manufacturer} ${c.device.model}`)}
-      ${row(t("cmp_android"), `${r.device.android}/${r.device.sdkInt}`, `${c.device.android}/${c.device.sdkInt}`)}
-      ${row(t("cmp_ram"), r.device.totalRamMb, c.device.totalRamMb)}
-      ${row(t("cmp_cores"), r.device.cores, c.device.cores)}
-      ${row(t("cmp_sensors"), r.sensorCount, c.sensorCount)}
-      ${row(t("cmp_accel"), yesNo(r.hasAccel), yesNo(c.hasAccel))}
-      ${row(t("cmp_gps"), yesNo(r.gpsOn), yesNo(c.gpsOn))}
-      ${row(t("an_fresh"), r.fix.count, c.fix.count)}
-      ${row(t("cmp_latency"), fmtMs(avgFix(r)), fmtMs(avgFix(c)))}
-      ${row(t("cmp_accuracy"), avgAcc(r), avgAcc(c))}
-      ${row(t("an_reused_label"), r.reused.count, c.reused.count)}
-      ${row(t("cmp_offline"), r.offline, c.offline)}
-      ${row(t("cmp_daemon"), r.daemon, c.daemon)}
-      ${row(t("cmp_errors"), r.errors, c.errors)}
-      ${row(t("an_events"), r.eventCount, c.eventCount)}
-      ${row(t("cmp_retention"), r.settings.retentionDays, c.settings.retentionDays)}
-      ${row(t("cmp_intervals"), `${r.settings.intervalVehicle}/${r.settings.intervalWalking}/${r.settings.intervalStopped}`, `${c.settings.intervalVehicle}/${c.settings.intervalWalking}/${c.settings.intervalStopped}`)}
-    </table>`;
-  }
   $("refreshBtn").onclick = () => {
     forcePoll = true;
     refreshScan();
   };
-  $("backupFile").onchange = (e) => {
-    const f = e.target.files[0];
-    if (f) importBackup(f);
-  };
-  $("advCompareBtn").onclick = () => {
-    $("comparePickers").hidden = false;
-    showView("compare");
-    if (Object.keys(backups).length < 2) {
-      const ct = $("compareTable");
-      if (ct) ct.innerHTML = `<p class="hint">${escHtml(t("cmp_pick"))}</p>`;
-    }
-  };
-  async function loadCompareFile(input) {
-    const f = input.files && input.files[0];
-    if (!f) return;
-    await importBackup(f);
-    if (Object.keys(backups).length >= 2) {
-      refreshBackupSelectors();
-      renderCompare();
-    }
-  }
-  $("refFile").onchange = (e) => loadCompareFile(e.target);
-  $("cmpFile").onchange = (e) => loadCompareFile(e.target);
-  $("viewRefBtn").onclick = () => displayBackup($("refSelect").value, "reference");
-  $("viewCmpBtn").onclick = () => displayBackup($("backupSelect").value, "compared");
   setupTabs();
   setupViewTabs();
-  $("backupSelect").onchange = () => {
-    renderAnalysis($("backupSelect").value);
-    renderCompare();
-    renderPhases();
-  };
-  $("refSelect").onchange = () => renderCompare();
   $("deviceSelect").onchange = (e) => {
     if (e.target.value) selectStore(e.target.value);
   };
