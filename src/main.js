@@ -5,11 +5,13 @@
  * src/pairing.mjs), and displays the trace on an OSM map. Backups exported by the app can also
  * be imported and analysed locally.
  */
-import { unsealKeystore, traceSets } from './decrypt.js';
+import { traceSets } from './decrypt.js';
+import { createSealReader, isOlderCopy, cleanSeen } from './seal-memory.mjs';
 import {
   KIND_REQUEST, KIND_STATUS, WATCH_FILE, STATUS_FILE, LEASE_MS, MIN_WRITE_GAP_MS, POLL_WATCHING_MS, POLL_IDLE_MS,
-  sealWatchFile, openWatchFile, buildRequest, newLease, leaseStart, leaseWritten, leaseStop, leaseTick, leaseView, answerFor, pickStatus, watchFix,
+  sealWatchFile, openWatchFile, buildRequest, newLease, leaseStart, leaseWritten, leaseStop, leaseTick, leaseView, answerFor, pickStatus,
 } from './watch-request.mjs';
+import { isMinimum, NO_BASE, shownFix, isOldTrace, minimumLine, oldTraceNote, overlaySets } from './data-mode.mjs';
 import { fmtClock, fmtSpan } from './clock-text.mjs';
 import { evaluateStatus } from './status-report.mjs';
 import { resolveStyles, wishOf, joinedOf } from './style-assign.mjs';
@@ -80,13 +82,20 @@ const sealedCache = {};  // sealed file path -> { mtime, env, sets } (or { mtime
 let paired = null;       // { passphrase, sealedPath } | null: the most recently paired phone
 /* One key per phone (several phones can share a Murena account): the pairing of a device folder is
  * found by the folder of its keystore.sealed.viewer. `paired` is the latest one (opens first). */
-let pairings = [];       // [{ passphrase, sealedPath }]
+let pairings = [];       // [{ passphrase, sealedPath, style, seen }] (seen: generations of the files opened, src/seal-memory.mjs)
+const sealReader = createSealReader({ onChange: (pr) => { if (pairings.includes(pr)) savePairings(); } });
+/** Downloads and opens a sealed file of a paired phone (either seal version; an older copy is refused). */
+const openFile = async (file, pr) => sealReader.open(await fetchFile(file.path), pr, file);
 const copyState = {};    // V-I5: phone folder -> 'ok' | 'bad' (its saved key opened / failed to open the viewer copy)
 const pairingFor = (storePath) => pairings.find((x) => dirOf(x.sealedPath) === storePath) || null;
-async function savePairings() {
+/** Writes the pairings as they are now, one write at a time: a late write never brings back a forgotten phone. */
+const savePairings = makeSerialRunner(async () => {
   if (!window.electronSecret) return;
-  try { await window.electronSecret.set(JSON.stringify({ v: 3, pairings })); } catch (e) { /* keychain unavailable: memory only */ }
-}
+  try {
+    if (pairings.length) await window.electronSecret.set(JSON.stringify({ v: 3, pairings }));
+    else await window.electronSecret.clear();
+  } catch (e) { /* keychain unavailable: memory only */ }
+});
 const camera = createCameraState(); // U9-5: fit the map once, never on a refresh
 let followPosition = true; // auto-recenter on the latest position (disabled if the user moves the map)
 let scanData = null;
@@ -167,7 +176,7 @@ async function forgetUnpairedPhones() {
     if (!verdict) {
       verdict = await checkUnpairMarker({
         fetchBytes: () => fetchFile(marker.path),
-        open: (bytes) => unsealKeystore(bytes, pr.passphrase),
+        open: (bytes) => sealReader.open(bytes, pr, marker),
       });
       if (verdict !== 'retry') markerCache[marker.path] = { mtime: marker.mtime, passphrase: pr.passphrase, verdict };
     }
@@ -351,18 +360,18 @@ const fetchFile = (p) => fetchBytes(apiFetch, p);
 const deltaCache = {};
 
 /** Downloads + unseals the not-yet-cached deltas of this base (V-F8); a missing or failed one is simply retried later. */
-async function loadDeltas(files, baseId, passphrase, onProgress) {
+async function loadDeltas(files, baseId, pr, onProgress) {
   const todo = files.filter((f) => { const c = deltaCache[f.path]; return !c || (c.bad && c.mtime !== f.mtime); });
   for (let i = 0; i < todo.length; i += 4) {
     if (onProgress && todo.length > 1) onProgress(i, todo.length);
     await Promise.all(todo.slice(i, i + 4).map((f) => shareInFlight(deltaInFlight, f.path, async () => {
       try {
-        const env = await unsealKeystore(await fetchFile(f.path), passphrase);
+        const env = await openFile(f, pr);
         const feats = deltaFeatures(env, baseId);
         deltaCache[f.path] = feats ? { features: feats, exportedAt: env.exportedAt, deviceName: env.deviceName, seq: env.seq } : { bad: true, mtime: f.mtime };
       } catch (e) {
-        // network error: retry at the next refresh. A decrypt/format error is final until the file changes.
-        if (!isNetworkError(e)) deltaCache[f.path] = { bad: true, mtime: f.mtime };
+        // network error or older copy: retry at the next refresh. A decrypt/format error is final until the file changes.
+        if (!isNetworkError(e) && !isOlderCopy(e)) deltaCache[f.path] = { bad: true, mtime: f.mtime };
       }
     })));
   }
@@ -373,7 +382,8 @@ const unsealInFlight = new Map(); // CR-B3: path|mtime|passphrase -> running uns
 const deltaInFlight = new Map();  // CR-B3: delta path -> running download + unseal
 
 /** Opens a keystore.sealed.viewer with the paired passphrase (cached by mtime) and merges its viewer-delta/ files. */
-async function openSealed(file, passphrase, storeNode, onProgress) {
+async function openSealed(file, pr, storeNode, onProgress) {
+  const { passphrase } = pr;
   let entry = sealedCache[file.path];
   const stamp = file.mtime + '|' + (file.size ?? '');
   if (entry && entry.mtime === stamp && entry.passphrase === passphrase) {
@@ -381,15 +391,18 @@ async function openSealed(file, passphrase, storeNode, onProgress) {
   } else {
     try {
       // CR-B3: a second caller for the same file version shares the running download + PBKDF2.
-      const env = await shareInFlight(unsealInFlight, file.path + '|' + stamp + '|' + passphrase, async () => unsealKeystore(await fetchFile(file.path), passphrase));
+      const env = await shareInFlight(unsealInFlight, file.path + '|' + stamp + '|' + passphrase, () => openFile(file, pr));
       entry = { mtime: stamp, passphrase, env, baseSets: traceSets(env), sets: null, deltaSig: null, deltas: [] };
       entry.sets = entry.baseSets;
       sealedCache[file.path] = entry;
       // A new base (also the empty base of "Delete all my trace", UPLOAD-LAYOUT 5.1 rule 4): deltas of other bases go.
       for (const k of staleDeltaKeys(deltaCache, dirOf(file.path), env.baseId, parseDeltaName)) delete deltaCache[k];
     } catch (e) {
+      // An older copy is never cached, so the next good file is opened whatever its date; the last good copy stays in use.
+      const last = sealedCache[file.path], good = last && last.passphrase === passphrase ? (last.error ? last.good : last) : null;
+      if (isOlderCopy(e)) { if (good) return good; throw e; }
       // Don't re-run PBKDF2 on the same file until it changes (network errors are retried).
-      if (!isNetworkError(e)) sealedCache[file.path] = { mtime: stamp, passphrase, error: e };
+      if (!isNetworkError(e)) sealedCache[file.path] = { mtime: stamp, passphrase, error: e, good };
       throw e;
     }
   }
@@ -400,9 +413,12 @@ async function openSealed(file, passphrase, storeNode, onProgress) {
     const sig = files.map((f) => f.path + '|' + f.mtime).join(',');
     if (sig !== entry.deltaSig) {
       try {
-        entry.deltas = await loadDeltas(files, baseId, passphrase, onProgress);
-        entry.deltaSig = sig;
-        entry.sets = combineSets(entry.baseSets, entry.deltas.map((d) => d.features));
+        const deltas = await loadDeltas(files, baseId, pr, onProgress);
+        entry.deltaSig = files.every((f) => deltaCache[f.path]) ? sig : 'retry'; // one is not read yet: try again at the next refresh
+        if (deltas.length !== entry.deltas.length || deltas.some((d, i) => d !== entry.deltas[i])) {
+          entry.deltas = deltas;
+          entry.sets = combineSets(entry.baseSets, deltas.map((d) => d.features));
+        }
       } catch (e) { /* keep the base as is */ }
     }
   }
@@ -440,7 +456,8 @@ async function showStore(storePath) {
     setStatus(t('not_paired_phone', { name: phoneName(storePath) }), 'err');
     return;
   }
-  if (!file) {
+  if (!file) await pollStatus(storePath); // V-M1: no copy is normal for a phone that shares only its last position
+  if (!file && !isMinimum(statusOf(storePath))) {
     // UPLOAD-LAYOUT 5.1 rule 3: a missing base is NOT an unpair (an unpair leaves viewer-unpaired.sealed, handled in
     // refreshScan). Keep P and the last trace on screen; old phones (up to 0.1.0-beta36) unpair without a marker, so
     // the message points to the manual "Forget this phone".
@@ -462,11 +479,12 @@ async function showStore(storePath) {
   let entry;
   try {
     if (!statusCache.has(storePath)) await pollStatus(storePath);
-    entry = await busy.run(t('busy_opening'), (task) => openSealed(file, pr.passphrase, storeNode, (done, total) => task.progress(t('busy_opening_n', { done, total }))));
+    if (!file) dropDeviceCaches(storePath, sealedCache, deltaCache); // the old trace is no longer on the server
+    entry = !file ? NO_BASE : await busy.run(t('busy_opening'), (task) => openSealed(file, pr, storeNode, (done, total) => task.progress(t('busy_opening_n', { done, total }))));
     copyState[storePath] = 'ok';
   } catch (e) {
-    if (!isNetworkError(e) && e.name !== 'TruncatedSealError') { copyState[storePath] = 'bad'; renderDeviceList(); }
-    setStatus(isNetworkError(e)
+    if (!isNetworkError(e) && !isOlderCopy(e) && e.name !== 'TruncatedSealError') { copyState[storePath] = 'bad'; renderDeviceList(); }
+    setStatus(isOlderCopy(e) ? e.message : isNetworkError(e)
         ? t('err_read_trace', { name: phoneName(storePath), error: e.message })
         : e.name === 'TruncatedSealError' // CR-B6: not "another pairing"
         ? t('err_copy_incomplete', { name: phoneName(storePath) })
@@ -477,14 +495,18 @@ async function showStore(storePath) {
   const changed = sealedSets !== entry.sets;
   sealedMeta = entry.env;
   sealedSets = entry.sets;
-  lastNewsMs = newsTimeOf(entry, file);
+  lastNewsMs = newsTimeOf(entry, file || {});
   deviceInfo.set(storePath, { env: entry.env, deltas: entry.deltas });
   rememberName(storePath, { env: entry.env, deltas: entry.deltas });
   if (changed || !traceLayer) await drawTraceSetsBusy(sealedSets); // redraw also after a mode switch cleared the map
   setDevTitle('🐸 ' + deviceTitle(storePath));
-  setStatus(t('trace_status', { n: sealedSets.filtered.length, raw: sealedSets.noRaw ? t('trace_raw_on_phone') : t('trace_raw_count', { n: sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) }), 'ok');
+  const line = isMinimum(statusOf(storePath)) ? minimumLine(statusOf(storePath), sealedSets, fmtTs) : t('trace_status', { n: sealedSets.filtered.length, raw: sealedSets.noRaw ? t('trace_raw_on_phone') : t('trace_raw_count', { n: sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) });
+  const older = sealReader.olderNote(pr, storeNode);
+  setStatus(line + older, older ? 'err' : 'ok');
   renderStatusBox();
-  await loadDays(storePath, storeNode, pr.passphrase); // after the trace: a failure here never hides the trace
+  await loadDays(storePath, storeNode, pr); // after the trace: a failure here never hides the trace
+  const olderNow = sealReader.olderNote(pr, storeNode); // a refused day summary or parking file is known only now
+  if (olderNow !== older && activeStore === storePath && appMode === 'murena') setStatus(line + olderNow, olderNow ? 'err' : 'ok');
 }
 
 
@@ -548,15 +570,19 @@ async function refreshOverlays() {
     if (dir === activeStore) continue;
     const node = findNode(scanData.tree, dir);
     const file = node && findFile(node, SEALED_NAME);
-    if (!file) { removeOverlay(dir); continue; }
+    if (Date.now() - ((statusCache.get(dir) || {}).lastPollAt || 0) >= POLL_IDLE_MS) await pollStatus(dir); // its data mode
+    const status = statusOf(dir);
+    if (!file && !isMinimum(status)) { removeOverlay(dir); continue; }
     try {
-      const entry = await openSealed(file, pr.passphrase, node);
+      const entry = file ? await openSealed(file, pr, node) : NO_BASE;
       copyState[dir] = 'ok';
       if (appMode !== 'murena' || dir === activeStore) continue; // the user moved on meanwhile
       deviceInfo.set(dir, { env: entry.env, deltas: entry.deltas });
       rememberName(dir, { env: entry.env, deltas: entry.deltas });
-      if (!overlays.has(dir) || overlays.get(dir).sets !== entry.sets) drawOverlay(dir, entry.sets);
-    } catch (e) { if (!isNetworkError(e) && e.name !== 'TruncatedSealError') copyState[dir] = 'bad'; /* this phone's key no longer opens its copy: it is simply not drawn; selecting it explains why */ }
+      const drawn = overlays.get(dir)?.sets, sets = overlaySets(status, entry.sets, drawn);
+      if (!sets) removeOverlay(dir);
+      else if (drawn !== sets) drawOverlay(dir, sets);
+    } catch (e) { if (!isNetworkError(e) && !isOlderCopy(e) && e.name !== 'TruncatedSealError') copyState[dir] = 'bad'; /* this phone's key no longer opens its copy: it is simply not drawn; selecting it explains why */ }
   }
   applyVisibility();
 }
@@ -591,7 +617,7 @@ function phoneEntries() {
   // folder holds no copy and no pos.bin any more, but it is not "gone": the server still has it)
   const dirsOf = scanOk ? [...new Set([...collectStores(scanData.tree), ...pairings.map((x) => dirOf(x.sealedPath)).filter((d) => { const n = findNode(scanData.tree, d); return n && n.type === 'dir'; })])] : [];
   const folders = dirsOf.map((dir) => { const n = findNode(scanData.tree, dir); return { dir, hasCopy: !!(n && findFile(n, SEALED_NAME)) }; });
-  return classifyPhones({ folders, pairingDirs: pairings.map((x) => dirOf(x.sealedPath)), copyState, scanOk });
+  return classifyPhones({ folders, pairingDirs: pairings.map((x) => dirOf(x.sealedPath)), copyState, scanOk, minimumDirs: pairings.map((x) => dirOf(x.sealedPath)).filter((d) => isMinimum(statusOf(d))) });
 }
 const hasLivePair = () => phoneEntries().some((e) => e.paired);
 
@@ -630,7 +656,7 @@ function renderDeviceList() {
     const hidden = hiddenDevices.has(dir);
     const main = dir === activeStore;
     const label = deviceLabel(dir);
-    const sub = [main ? t('dev_selected') : '', st.name, env && env.exportedAt ? t('dev_as_of', { at: when(env.exportedAt) }) : ''].filter(Boolean).join(' · ');
+    const sub = [main ? t('dev_selected') : '', st.name, isMinimum(statusOf(dir)) ? t('data_mode_short') : env && env.exportedAt ? t('dev_as_of', { at: when(env.exportedAt) }) : ''].filter(Boolean).join(' · ');
     return `<li class="dev-row${hidden ? ' off' : ''}${main ? ' main' : ''}" data-dir="${escHtml(dir)}">
       <button class="dev-eye" aria-pressed="${!hidden}" title="${escHtml(t(hidden ? 'dev_show_title' : 'dev_hide_title'))}" aria-label="${escHtml(t(hidden ? 'dev_show_aria' : 'dev_hide_aria', { name: label }))}">${hidden ? '🙈' : '👁'}</button>
       <button class="dev-rename" title="${escHtml(t('rename_title'))}" aria-label="${escHtml(t('rename_aria', { name: label }))}">✎</button>
@@ -2703,20 +2729,21 @@ async function pollSealed(pr) {
     if (pairing !== pr) return;
     if (pr.tried.get(f.path) === f.mtime) continue;
     pr.tried.set(f.path, f.mtime);
+    const found = { passphrase: pr.passphrase, sealedPath: f.path };
     try {
-      await busy.run(t('busy_opening'), () => openSealed(f, pr.passphrase));
+      await busy.run(t('busy_opening'), () => openSealed(f, found));
     } catch (e) {
       if (isNetworkError(e)) pr.tried.delete(f.path); // network: retry next time
       continue;
     }
     if (pairing !== pr) return;
-    await busy.run(t('busy_pairing'), () => completePairing(pr, f));
+    await busy.run(t('busy_pairing'), () => completePairing(pr, f, found));
     return;
   }
 }
 
-async function completePairing(pr, file) {
-  paired = { passphrase: pr.passphrase, sealedPath: file.path };
+async function completePairing(pr, file, found) {
+  paired = found;
   const prev = pairings.find((x) => dirOf(x.sealedPath) === dirOf(file.path));
   if (prev) paired.style = prev.style; // re-pairing a phone keeps its animal
   pairings = pairings.filter((x) => dirOf(x.sealedPath) !== dirOf(file.path)).concat(paired); // and replaces its key
@@ -2738,7 +2765,7 @@ function parseSavedPairing(value) {
   const ok = (x) => x && typeof x.passphrase === 'string' && typeof x.sealedPath === 'string';
   try {
     const j = JSON.parse(value);
-    if (j && j.v === 3 && Array.isArray(j.pairings)) return j.pairings.filter(ok).map((x) => ({ passphrase: x.passphrase, sealedPath: x.sealedPath, style: Number.isInteger(x.style) ? x.style : undefined }));
+    if (j && j.v === 3 && Array.isArray(j.pairings)) return j.pairings.filter(ok).map((x) => ({ passphrase: x.passphrase, sealedPath: x.sealedPath, style: Number.isInteger(x.style) ? x.style : undefined, seen: cleanSeen(x.seen) }));
     if (j && j.v === 2 && ok(j)) return [{ passphrase: j.passphrase, sealedPath: j.sealedPath }]; // single-phone format
   } catch (e) { /* not JSON: v1 */ }
   return [];
@@ -2890,7 +2917,7 @@ async function forgetPhoneNow(dir, doneMessage, { refresh = true } = {}) {
   // CR-B4 / UPLOAD-LAYOUT 5.1 rule 1: every decrypted or cached thing of this phone goes (base, every delta of
   // any baseId, days, parking, status, marker verdicts), so nothing is reused after a re-pair.
   dropDeviceCaches(dir, sealedCache, deltaCache, daysCache, parkingCache, statusCache, markerCache);
-  if (window.electronSecret) { if (pairings.length) await savePairings(); else await window.electronSecret.clear().catch(() => {}); }
+  await savePairings(); // the generations of its files go with it: they are a part of the pairing
   clearTrace(); sealedSets = null; sealedMeta = null; clearDays();
   activeStore = paired ? dirOf(paired.sealedPath) : null;
   updatePairHint(); updateForgetBtn();
@@ -2905,11 +2932,11 @@ $('forgetDeviceBtn').onclick = () => { if (activeStore) return forgetPhone(activ
 $('forgetSecretBtn').onclick = async () => {
   stopPairing();
   if (watch.lease.active) await watchStopNow('stopped'); // CR-B5: while still logged in, or the phone keeps the lease
-  if (window.electronSecret) await window.electronSecret.clear().catch(() => {});
-  const told = forgetLogin(); // its answer may take a while without a network: everything here goes at once
-  await apiFetch('/api/webdav/logout').catch(() => {});
   paired = null;
   pairings = [];
+  await savePairings(); // nothing left to keep: the file goes
+  const told = forgetLogin(); // its answer may take a while without a network: everything here goes at once
+  await apiFetch('/api/webdav/logout').catch(() => {});
   clearOverlays(); hiddenDevices.clear(); deviceInfo.clear();
   davConnected = false;
   lastDavCreds = null;
@@ -2956,8 +2983,7 @@ function statusSentenceOf(ev) {
  * The status sentence is shown ONLY in the popup of the touched marker; a small warning badge (amber "!", with an
  * accessible text) flags a problem or a late status without touching; a normal status shows nothing.
  */
-function applyCurrentDim(ev) {
-  const m = currentFrog;
+function applyCurrentDim(ev, m = currentFrog) {
   if (!m) return;
   const notCurrent = !!(ev && ev.notCurrent);
   const sentence = statusSentenceOf(ev);
@@ -3021,6 +3047,7 @@ async function watchStopNow(reason) {
 async function pollStatus(dir) {
   const pr = pairingFor(dir);
   const c = statusCache.get(dir) || { etag: null, status: null, lastPollAt: 0 };
+  const wasMinimum = isMinimum(c.status);
   c.lastPollAt = Date.now();
   statusCache.set(dir, c);
   if (!pr) return;
@@ -3032,7 +3059,10 @@ async function pollStatus(dir) {
     const obj = await openWatchFile(new Uint8Array(await r.arrayBuffer()), KIND_STATUS, pr.passphrase, deviceIdOf(dir));
     c.etag = r.headers.get('ETag') || null;
     if (obj) { c.status = pickStatus(c.status, obj); rememberName(dir, { status: c.status }); }                       // unreadable / foreign file: ignored
-  } catch (e) { /* offline: try again next time */ }
+  } catch (e) { /* offline: try again next time */ } finally {
+    // V-M1: another data mode changes which phones count as paired and what is shown of this one
+    if (isMinimum(c.status) !== wasMinimum) { renderDeviceSelect(); updatePairHint(); refreshScan({ ifIdle: true }); }
+  }
 }
 
 const statusOf = (dir) => (statusCache.get(dir) || {}).status || null;
@@ -3042,12 +3072,17 @@ function removeWatchMarker() {
 }
 
 let lastPtMemo = { sets: null, t: 0 };
+/** Time of the last point of the selected phone's trace (0: none). CR-B13: computed once per trace (asked every 5 s), in a loop. */
+function lastPointMs() {
+  if (lastPtMemo.sets !== sealedSets) lastPtMemo = { sets: sealedSets, t: sealedSets && sealedSets.filtered.length ? latestFeatureTime(sealedSets.filtered) : 0 };
+  return lastPtMemo.t;
+}
+let centredOn = null; // V-M1: the phone sharing only its last position that the map was centred on (once, U9-5)
 /** The fresh position of a watch answer, while it is newer than everything the trace shows. */
 function updateWatchMarker(dir, status) {
-  const fix = dir === activeStore ? watchFix(status) : null;
-  // CR-B13: computed once per trace (this runs every 5 s), in a loop.
-  if (lastPtMemo.sets !== sealedSets) lastPtMemo = { sets: sealedSets, t: sealedSets && sealedSets.filtered.length ? latestFeatureTime(sealedSets.filtered) : 0 };
-  const lastPt = lastPtMemo.t;
+  const fix = dir === activeStore ? shownFix(status) : null;
+  const lastPt = lastPointMs();
+  if (centredOn !== dir) centredOn = null;
   if (!fix || fix.t <= lastPt || appMode !== 'murena' || mainHidden()) { removeWatchMarker(); return; }
   if (watchMarker && watchMarker._fixT === fix.t) return;
   removeWatchMarker();
@@ -3055,12 +3090,14 @@ function updateWatchMarker(dir, status) {
   const acc = fix.accM ? `, ±${Math.round(fix.accM)} m` : '';
   const g = L.layerGroup();
   const m = L.marker([fix.lat, fix.lon], { icon: frogIcon(st), keyboard: false }).addTo(g);
-  m.bindPopup(`<b>${escHtml(t('watch_fix_title'))}</b><br>${escHtml(t('watch_fix_popup', { at: fmtClock(fix.t), acc }))}`);
+  m.bindPopup(`<b>${escHtml(t(isMinimum(status) ? 'current_position' : 'watch_fix_title'))}</b><br>${escHtml(t('watch_fix_popup', { at: fmtClock(fix.t), acc }))}`);
   if (fix.accM) L.circle([fix.lat, fix.lon], { radius: fix.accM, color: st.arc, opacity: 0.35, fillOpacity: 0.06 }).addTo(g);
   g.addTo(map);
   g._fixT = fix.t;
+  g._pin = m;
   watchMarker = g;
-  if (followPosition) map.panTo([fix.lat, fix.lon]);
+  if (isMinimum(status) && !centredOn) { centredOn = dir; map.setView([fix.lat, fix.lon], Math.max(map.getZoom(), 14), { animate: false }); }
+  else if (followPosition) map.panTo([fix.lat, fix.lon]);
 }
 
 function watchLineText(view) {
@@ -3085,9 +3122,10 @@ function renderStatusBox() {
   if (!show) { removeWatchMarker(); return; }
   const status = statusOf(dir);
   const seenP = filteredPtsArr.length ? currentPosition(filteredPtsArr, showAllPts).point : null;
-  const lastSeenMs = seenP ? Date.parse(seenP.dts || seenP.ts) || seenP.t || 0 : 0;
+  const minimum = isMinimum(status), oldTrace = isOldTrace(status, lastPointMs());
+  const lastSeenMs = Math.max(seenP ? Date.parse(seenP.dts || seenP.ts) || seenP.t || 0 : 0, (minimum && shownFix(status)?.t) || 0);
   const ev = evaluateStatus(status, { nowMs: Date.now(), lastNewsMs, lastSeenMs });
-  applyCurrentDim(ev);
+  applyCurrentDim(oldTrace ? oldTraceNote(fmtTs(lastPointMs())) : ev);
   const mine = watch.dir === dir;
   const answer = mine ? answerFor(watch.lease, status) : null;
   const view = mine ? leaseView(watch.lease, Date.now(), answer) : { name: 'idle' };
@@ -3097,7 +3135,8 @@ function renderStatusBox() {
   btn.textContent = '📍 ' + t(on ? 'watch_button_stop' : 'watch_button');
   btn.setAttribute('aria-pressed', String(on));
   btn.title = t('watch_button_hint');
-  updateWatchMarker(dir, ev && ev.notCurrent ? null : status);
+  updateWatchMarker(dir, ev && ev.notCurrent && !minimum ? null : status);
+  if (minimum && watchMarker) applyCurrentDim(ev, watchMarker._pin); // the last position says itself how sure it is
 }
 
 /** Every 5 s: stop a request that lost its phone, poll the status when due, renew or end the lease, redraw. */
@@ -3146,7 +3185,7 @@ window.addEventListener('pagehide', () => { if (watch.lease.active && watch.dir)
 
 /* ---------- V-D1, V-D2, V-D3, V-D4, V-D6: days, GPX, parking marker, stats ----------
  * Contract: hopmap docs/DAYS.md (v1). days/<yyyy-mm>.sealed and parking.sealed are sealed like the viewer-delta
- * files (same passphrase, unsealKeystore). The phone sends them only if its two OFF-by-default switches are on;
+ * files (same passphrase, openFile). The phone sends them only if its two OFF-by-default switches are on;
  * absent files = one plain line. The decisions live in src/days.mjs and src/gpx.mjs (unit-tested). */
 
 function clearDays() {
@@ -3172,15 +3211,16 @@ function latestPosition(features) {
 }
 
 const daysInFlight = new Map(); // CR-B3: store path -> running loadDaysFiles
-async function loadDays(storePath, storeNode, passphrase) {
+async function loadDays(storePath, storeNode, pr) {
   if (daysState.dir !== storePath) { daysState.reads.clear(); daysState.map = new Map(); daysState.parking = null; daysState.dir = storePath; }
   // Days are optional: a failure says so in one plain line and never touches the trace (V-D7).
   // CR-B3: one run per phone at a time (a second caller shares it).
-  await shareInFlight(daysInFlight, storePath, () => busy.run(t('busy_days'), (task) => loadDaysFiles(storePath, storeNode, passphrase, task), { errorText: (e) => t('err_days', { error: e.message }), swallow: true }));
+  await shareInFlight(daysInFlight, storePath, () => busy.run(t('busy_days'), (task) => loadDaysFiles(storePath, storeNode, pr, task), { errorText: (e) => t('err_days', { error: e.message }), swallow: true }));
   if (activeStore === storePath) { syncParking(); daysView?.render(); statsView?.render(); }
 }
 
-async function loadDaysFiles(storePath, storeNode, passphrase, task) {
+async function loadDaysFiles(storePath, storeNode, pr, task) {
+  const { passphrase } = pr;
   {
     daysState.phonePos = latestPosition(sealedSets && sealedSets.filtered);
     const files = dayFilesFor(storeNode);
@@ -3188,8 +3228,8 @@ async function loadDaysFiles(storePath, storeNode, passphrase, task) {
     // CR-B1: a cached month is put back into daysState.reads (cleared when the phone changed), not skipped.
     await syncMonthReads({
       files, reads: daysState.reads, cache: daysCache, passphrase,
-      load: async (f) => readMonth(await unsealKeystore(await fetchFile(f.path), passphrase)),
-      isFinal: (e) => !isNetworkError(e),
+      load: async (f) => readMonth(await openFile(f, pr)),
+      isFinal: (e) => !isNetworkError(e) && !isOlderCopy(e),
       onLoad: () => task.progress(t('busy_days_n', { done: ++fileNo, total: files.length })),
     });
     daysState.noFiles = files.length === 0;
@@ -3201,10 +3241,10 @@ async function loadDaysFiles(storePath, storeNode, passphrase, task) {
       if (c && c.mtime === pf.mtime && c.passphrase === passphrase) daysState.parking = c.rec;
       else {
         try {
-          const rec = readParking(await unsealKeystore(await fetchFile(pf.path), passphrase));
+          const rec = readParking(await openFile(pf, pr));
           parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec };
           daysState.parking = rec;
-        } catch (e) { if (!isNetworkError(e)) { parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec: null }; daysState.parking = null; } }
+        } catch (e) { if (isOlderCopy(e)) daysState.parking = c && c.passphrase === passphrase ? c.rec : null; else if (!isNetworkError(e)) { parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec: null }; daysState.parking = null; } }
       }
     }
   }
@@ -3214,7 +3254,7 @@ async function loadDaysFiles(storePath, storeNode, passphrase, task) {
 function syncParking() {
   if (parkingMarker) { map.removeLayer(parkingMarker); parkingMarker = null; }
   const here = appMode === 'murena' && activeStore && daysState.dir === activeStore;
-  const rec = here ? daysState.parking : null;
+  const rec = here && !isMinimum(statusOf(activeStore)) ? daysState.parking : null; // V-M1: a record from before is not the present parking
   if (!here || mainHidden()) return;
   // V-I3: trace view = every parking of the displayed trace (the record + the day entries placed on the trace), flags closer
   // than the setting grouped into one; live view = only the latest parking (the record).
@@ -3235,7 +3275,7 @@ function daysModel() {
   const ok = appMode === 'murena' && activeStore && daysState.dir === activeStore;
   let latest = '', off = 0;
   if (ok) for (const [d, v] of daysState.map) if (d > latest) { latest = d; off = v.tz_offset_min || 0; }
-  return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
+  return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, minimum: ok && isMinimum(statusOf(activeStore)), today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
 }
 
 /** Every point of the filtered trace, as the map draws it (same display filter), sorted by time. */

@@ -47,6 +47,11 @@ What the viewer protects, against whom, and where the limits are.
 - **Storage**: `P` and the WebDAV login live in the OS keychain on the desktop app (`safeStorage`).
   On Linux without a keyring (`basic_text` backend) they are kept in memory only. The web version
   never persists them.
+- **Older or swapped copies** (seal version 2, `docs/SEAL-V2.md`): a file opens only under its own name and in the folder
+  of its phone. The viewer remembers the highest generation it opened for each file and refuses an older one, and
+  version 1 after version 2: the last good content stays, with a message. A refused unpair marker never forgets a phone.
+  This memory is a part of the saved pairing: same encrypted file as `P`, removed with it (by hand or when the phone
+  unpairs). The web version keeps it for the session only.
 - **No telemetry**: nothing is sent anywhere on its own; no Google services.
 
 ## Known limits
@@ -57,7 +62,11 @@ What the viewer protects, against whom, and where the limits are.
   against that.
 - **Trace in memory and DOM**: decrypted points are held in the renderer and shown in the page.
   "Download GeoJSON" writes plaintext to disk on purpose.
-- **Metadata**: the server learns when the phone re-seals and how large the trace is.
+- **Metadata**: the server learns when the phone re-seals and how large the trace is (the generation in version 2 is
+  readable: it is about the time of the upload, which the server knows).
+- **What the generations do not show**: a server that serves nothing new, or hides files; the age on screen is the only
+  sign. A version 1 file (written before the phone knew that this viewer reads version 2) carries neither its name nor a
+  generation. After "Forget", or in a new session of the web version, the first copy opened is trusted.
 - **Old copies**: Nextcloud versions/trash may keep earlier `keystore.sealed.viewer` files; an old copy
   stays decryptable with the key it was sealed for. Unpairing on the phone does not erase them.
 - **Stale copy**: the viewer shows the phone's last sealed snapshot, not a live feed; the status line

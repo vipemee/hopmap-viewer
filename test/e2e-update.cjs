@@ -12,6 +12,7 @@ const assert = require('assert');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { pathToFileURL } = require('url');
 const { fakeCloud } = require('pond-desktop/testing');
 
 app.commandLine.appendSwitch('lang', 'en-US');
@@ -101,6 +102,86 @@ async function run() {
   assert.strictEqual((await safeStorage.decryptStringAsync(fs.readFileSync(inData('account.sealed')))).result, pairing);
   assert.deepStrictEqual(fs.readdirSync(tmp).filter((n) => n.endsWith('.tmp')), []);
   ok('a new file is read as before');
+
+  // CR-X3 (docs/SEAL-V2.md): the phone goes over to seal version 2; an older copy is refused, also after a restart.
+  const { sealV1, sealV2 } = await import(pathToFileURL(path.join(__dirname, 'fixtures-seal.mjs')).href);
+  const put2 = (name, gen, text, as = name) => cloud.put(STORE + '/' + name, sealV2(text, { passphrase: P, deviceId: 'mydevice', name: as, gen }).file);
+  const BASE = 'keystore.sealed.viewer', MARKER = 'viewer-unpaired.sealed';
+  const refresh = () => js(`document.getElementById('refreshBtn').click()`);
+  const status = (re) => `${re}.test(document.getElementById('davStatus').textContent)`;
+  const saved = async () => JSON.parse((await safeStorage.decryptStringAsync(fs.readFileSync(inData('account.sealed')))).result).pairings[0];
+  put2(BASE, 10, trace(4));
+  cloud.put(STORE + '/days/2026-12.sealed', sealV1(JSON.stringify({ v: 1, kind: 'hopmap-days', month: '2026-12', seq: 1, days: [{ v: 1, date: '2026-12-07', tz_offset_min: 0, rev: 1, totals: {}, byMode: {}, stays: [], trips: [] }] }), P));
+  await refresh();
+  await waitFor(status('/Trace 4 pt/'), 'a base of seal version 2');
+  await js(`document.getElementById('viewDays').click()`);
+  await waitFor(`!!document.querySelector('#daysView table.cal-grid')`, 'day summaries of version 1 next to it');
+  await js(`document.getElementById('viewMap').click()`);
+  assert.ok(!(await js(status('/older copy/'))), 'a mixed period is no error');
+  for (let i = 0; i < 50 && !(await saved()).seen; i++) await new Promise((r) => setTimeout(r, 100));
+  assert.deepStrictEqual((await saved()).seen, { [BASE]: '10' });
+  assert.strictEqual((await saved()).passphrase, P);
+  ok('seal version 2 opened next to version 1, its generation kept with the key');
+
+  put2(BASE, 9, trace(9));
+  await refresh();
+  await waitFor(status('/Trace 4 pt.*older copy/'), 'the last good trace and the message');
+  await reload();
+  await waitFor(status('/^The server returned an older copy/'), 'the older copy refused after a restart');
+  assert.ok(await js(`document.querySelectorAll('.dev-row').length === 1 && document.getElementById('pairHint').hidden`), 'the phone stays paired');
+  put2(BASE, 11, trace(5));
+  await refresh();
+  await waitFor(status('/Trace 5 pt/') + ' && !' + status('/older copy/'), 'the next good copy');
+  cloud.put(STORE + '/' + BASE, sealV1(trace(6), P));
+  await refresh();
+  await waitFor(status('/Trace 5 pt.*older copy/'), 'version 1 refused after version 2');
+  ok('older copy refused: last good trace and a message, also after a restart; the next good one is opened');
+
+  // V-M1: a phone that shares only its last position, first with a trace left from before, then without any viewer copy.
+  const { sealWatchFile, KIND_STATUS } = await import(pathToFileURL(path.join(__dirname, '../src/watch-request.mjs')).href);
+  const putStatus = async (seq, extra) => {
+    const at = Date.now();
+    cloud.put(STORE + '/status.sealed', await sealWatchFile(KIND_STATUS, { v: 1, kind: 'status', seq, at, state: 'walking', declaredMs: 300000, nextNewsBy: at + 525000, reason: 'none', lastFixAt: at, ...extra }, P, 'mydevice'));
+    await refresh();
+  };
+  const fix = { t: Date.now(), lat: 48.86, lon: 2.36, accM: 9 };
+  const inMinimum = `!/(^| )err/.test(document.getElementById('davStatus').className) && document.getElementById('pairHint').hidden && document.querySelectorAll('.dev-row').length === 1 && document.querySelector('.dev-row').textContent.includes('last position only')`;
+  put2(BASE, 12, trace(3));
+  await putStatus(1, { dataMode: 'minimum', fix });
+  await waitFor(status('/^This phone shares only its last position\\. Position of .* The trace on the map is an older one/') + ' && ' + inMinimum, 'the plain line, with an older trace');
+  await waitFor(`document.querySelectorAll('.frog-icon').length === 2 && document.querySelectorAll('.frog-icon.not-current').length === 1`, 'the last position, the end of the old trace dimmed');
+  cloud.remove(STORE + '/' + BASE);
+  cloud.remove(STORE + '/days');
+  await refresh();
+  const alone = status('/^This phone shares only its last position\\. Position of [^.]*\\.$/') + ' && ' + inMinimum + ` && document.querySelectorAll('.frog-icon').length === 1 && !document.querySelector('.frog-icon.not-current')`;
+  await waitFor(alone, 'no viewer copy: no error, the last position alone');
+  await js(`document.getElementById('viewDays').click()`);
+  await waitFor(`document.querySelector('#daysView .card').textContent === 'This phone shares only its last position.'`, 'Days page');
+  await js(`document.getElementById('viewMap').click()`);
+  await reload();
+  await waitFor(alone, 'the same after a restart');
+  assert.strictEqual((await saved()).seen[BASE], '12', 'the pairing and its generations stay');
+  put2(BASE, 13, trace(5));
+  await putStatus(2, {});
+  await waitFor(status('/^Trace 5 pt/'), 'back to the full mode');
+  ok('data mode "minimum": plain line, last position, no error without a viewer copy; then full again');
+
+  const unpaired = JSON.stringify({ v: 1, kind: 'hopmap-viewer-unpaired' });
+  put2(MARKER, 20, JSON.stringify({ v: 1, kind: 'other' }));
+  await refresh();
+  for (let i = 0; i < 100 && !(await saved()).seen[MARKER]; i++) await new Promise((r) => setTimeout(r, 100));
+  await new Promise((r) => setTimeout(r, 1100)); // another date: WebDAV has 1 s resolution
+  put2(MARKER, 19, unpaired);
+  await refresh();
+  await waitFor(status('/Trace 5 pt.*older copy/'), 'the trace, with an older unpair marker on the server');
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.strictEqual((await saved()).passphrase, P, 'an older unpair marker forgets nothing');
+  put2(MARKER, 21, unpaired);
+  await refresh();
+  await waitFor(status('/its data was removed/'), 'the phone forgotten');
+  await new Promise((r) => setTimeout(r, 500));
+  assert.ok(!fs.existsSync(inData('account.sealed')), 'the key and the generations are gone');
+  ok('unpair marker of version 2: an older one is refused, the right one forgets the key and its generations');
 
   // A file that cannot be read: nothing saved, as before, and the file stays.
   fs.writeFileSync(inData('account.sealed'), 'not a sealed file');

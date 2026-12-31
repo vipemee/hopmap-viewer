@@ -94,6 +94,8 @@ export async function syncMonthReads({ files, reads, cache, passphrase, load, is
       if (read) reads.set(f.path, keepNewer(reads.get(f.path), read)); else reads.delete(f.path);
     } catch (e) {
       if (isFinal(e)) { cache[f.path] = { mtime: f.mtime, passphrase, read: null }; reads.delete(f.path); }
+      // not read, or refused as an older copy: the last good content of this month stays, also after a phone switch
+      else if (c && c.read && c.passphrase === passphrase) reads.set(f.path, keepNewer(reads.get(f.path), c.read));
     }
   }
 }

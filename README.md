@@ -139,6 +139,9 @@ key   = PBKDF2-HMAC-SHA256(passphrase, salt, 600,000 iterations, 32 bytes)
 plain = JSON { v: 2, kind: "hopmap-trace", exportedAt: "…", filtered: [Feature…], raw: [Feature…] }
 ```
 
+This is version 1. Version 2 (magic `FNDMKEY2`) uses HKDF, binds the file to its name and phone, and carries a
+generation, so that an older copy is refused: see [docs/SEAL-V2.md](docs/SEAL-V2.md). The viewer reads both.
+
 Files written by the old FindMe app (`kind: "findme-trace"`) are still accepted. The Android side is
 `mls/SealedKey.kt` and `sync/SoloSync.kt` in the HopMap repository.
 
