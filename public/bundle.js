@@ -2977,54 +2977,6 @@
     return { key: "status_moving", params: { ago: fmtSpan(nowMs - lastNews) }, tone: "ok", kind: "moving", notCurrent: false, badge: false };
   }
 
-  // src/style-assign.mjs
-  var STYLE_COUNT = 8;
-  function wishOf(props, count = STYLE_COUNT) {
-    const v = props && typeof props === "object" ? props.hopmap_style : void 0;
-    return typeof v === "number" && Number.isInteger(v) && v >= 0 && v < count ? v : null;
-  }
-  function joinedOf(props) {
-    const v = props && typeof props === "object" ? props.hopmap_joined : void 0;
-    return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
-  }
-  var inRange = (x, count) => Number.isInteger(x) && x >= 0 && x < count ? x : null;
-  function resolveStyles(entries, count = STYLE_COUNT) {
-    const order = [...entries].sort((a, b) => {
-      const ja = a.joined ?? Infinity, jb = b.joined ?? Infinity;
-      if (ja !== jb) return ja < jb ? -1 : 1;
-      return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
-    });
-    const result = /* @__PURE__ */ new Map();
-    const taken = /* @__PURE__ */ new Set();
-    for (const e of order) {
-      const w = inRange(e.wish, count);
-      if (w !== null && !taken.has(w)) {
-        result.set(e.key, w);
-        taken.add(w);
-      }
-    }
-    for (const e of order) {
-      if (result.has(e.key)) continue;
-      const keep = inRange(e.stored, count);
-      if (keep !== null && !taken.has(keep)) {
-        result.set(e.key, keep);
-        taken.add(keep);
-      }
-    }
-    for (const e of order) {
-      if (result.has(e.key)) continue;
-      let idx = -1;
-      for (let i = 0; i < count; i++) if (!taken.has(i)) {
-        idx = i;
-        break;
-      }
-      if (idx < 0) idx = result.size % count;
-      result.set(e.key, idx);
-      taken.add(idx);
-    }
-    return result;
-  }
-
   // node_modules/pond-desktop/src/x25519.mjs
   var KeyError = class extends Error {
     constructor(code, message) {
@@ -3138,14 +3090,6 @@
   };
   var x255192 = inWords(x25519);
   var openResponse2 = inWords(openResponse);
-
-  // src/last-fix.mjs
-  function lastFixIso(props) {
-    const v = props && props.last_fix_ts;
-    if (v === void 0 || v === null || v === "") return "";
-    const d = new Date(typeof v === "number" ? v : String(v));
-    return isNaN(d) ? "" : d.toISOString();
-  }
 
   // src/html.mjs
   function escHtml(s) {
@@ -3660,161 +3604,6 @@
       el.append(list);
     }
     return { render };
-  }
-
-  // src/trace-render.mjs
-  var STATIC_MAX_POINTS = 1500;
-  var DETAIL_ZOOM = 16;
-  var MAX_PADS_IN_VIEW = 1500;
-  function hopArc(a, b, n) {
-    const k = Math.cos((a[0] + b[0]) / 2 * Math.PI / 180) || 1;
-    const dx = (b[1] - a[1]) * k, dy = b[0] - a[0];
-    const len = Math.hypot(dx, dy);
-    if (len === 0) return [a, b];
-    let px = -dy / len, py = dx / len;
-    if (py < 0 || py === 0 && px < 0) {
-      px = -px;
-      py = -py;
-    }
-    const h2 = 0.28 * len;
-    const c = [(a[0] + b[0]) / 2 + py * h2, (a[1] + b[1]) / 2 + px * h2 / k];
-    const out = [];
-    for (let i = 0; i <= n; i++) {
-      const t2 = i / n, u = 1 - t2;
-      out.push([u * u * a[0] + 2 * u * t2 * c[0] + t2 * t2 * b[0], u * u * a[1] + 2 * u * t2 * c[1] + t2 * t2 * b[1]]);
-    }
-    return out;
-  }
-  var BUCKETS2 = 6;
-  function activitiesOf(pts) {
-    return pts.map((p) => activityOf(p) || "");
-  }
-  function visibleParts(use, inView, segInView) {
-    const vis = use.map(inView);
-    const seg = (k) => vis[k] || vis[k + 1] || segInView(use[k], use[k + 1]);
-    const parts = [];
-    let part = [];
-    for (let k = 0; k < use.length; k++) {
-      const touches = vis[k] || k > 0 && seg(k - 1) || k < use.length - 1 && seg(k);
-      if (touches) part.push(use[k]);
-      else if (part.length) {
-        parts.push(part);
-        part = [];
-      }
-    }
-    if (part.length) parts.push(part);
-    return { parts, vis };
-  }
-  function addHopTrace(L2, map2, layer, pts, o) {
-    const n = pts.length;
-    const style = o.style;
-    const motions = o.byActivity ? activitiesOf(pts) : null;
-    const idxOf = new Map(pts.map((p, i) => [p, i]));
-    const gaps = findGaps(pts);
-    const cutBefore = new Set(gaps.map((g) => g.i));
-    const runs = [];
-    {
-      let cur = [];
-      for (let i = 0; i < n; i++) {
-        if (cutBefore.has(i) && cur.length) {
-          runs.push(cur);
-          cur = [];
-        }
-        cur.push(pts[i]);
-      }
-      if (cur.length) runs.push(cur);
-    }
-    const dyn = L2.layerGroup().addTo(layer);
-    const stat = { vertices: 0, pads: 0, lines: 0 };
-    gaps.forEach((g) => {
-      const a = pts[g.i - 1], b = pts[g.i];
-      const ll = [[a.lat, a.lon], [b.lat, b.lon]];
-      const text2 = gapLabel(g, a, b, o.gapReasonText);
-      L2.polyline(ll, { color: "#6b7280", weight: 2, opacity: 0.6, dashArray: "10 8", interactive: false }).addTo(layer);
-      L2.polyline(ll, { color: "#6b7280", weight: 14, opacity: 0 }).bindTooltip(escHtml(text2), { sticky: true }).addTo(layer);
-    });
-    function lineStyle(motion, b) {
-      return {
-        color: motions && o.activityColors && o.activityColors[motion] || style.arc,
-        weight: 3,
-        dashArray: "2 7",
-        lineCap: "round",
-        opacity: 0.3 + 0.7 * (b / (BUCKETS2 - 1)),
-        interactive: false
-      };
-    }
-    function drawLines(runPts, samples) {
-      const buckets = /* @__PURE__ */ new Map();
-      for (let k = 1; k < runPts.length; k++) {
-        const i = idxOf.get(runPts[k]);
-        const age = Math.min(BUCKETS2 - 1, Math.floor((i - 1) / Math.max(1, n - 1) * BUCKETS2));
-        const key = (motions ? motions[i] : "") + "|" + age;
-        if (!buckets.has(key)) buckets.set(key, []);
-        const arc = hopArc([runPts[k - 1].lat, runPts[k - 1].lon], [runPts[k].lat, runPts[k].lon], samples);
-        stat.vertices += arc.length;
-        buckets.get(key).push(arc);
-      }
-      buckets.forEach((lines, key) => {
-        const [motion, ageStr] = key.split("|");
-        L2.polyline(lines, lineStyle(motion, +ageStr)).addTo(dyn);
-        stat.lines++;
-      });
-    }
-    const radius = n > 5e3 ? 3 : 5;
-    function drawPad(p) {
-      const i = idxOf.get(p);
-      const fade = n > 1 ? i / (n - 1) : 1;
-      const c = pointClass(p);
-      const odd = c.coarse || c.nonGps;
-      const pad = L2.circleMarker([p.lat, p.lon], odd ? { radius, color: "#6b7280", weight: 1.5, dashArray: "2 2", fillColor: "#ffffff", fillOpacity: 0.15, opacity: 0.8 } : { radius, color: style.stroke, weight: 1, fillColor: style.pad, fillOpacity: 0.35 + 0.65 * fade, opacity: 0.4 + 0.6 * fade }).bindTooltip(escHtml(o.label(p)), { direction: "top", offset: [0, -6] });
-      if (o.onPadClick) pad.on("click", () => o.onPadClick(p));
-      pad.addTo(dyn);
-      stat.pads++;
-    }
-    function render() {
-      dyn.clearLayers();
-      stat.vertices = 0;
-      stat.pads = 0;
-      stat.lines = 0;
-      if (n <= STATIC_MAX_POINTS) {
-        runs.forEach((r) => drawLines(r, 10));
-        pts.forEach((p) => drawPad(p));
-        return;
-      }
-      const detail = map2.getZoom() >= DETAIL_ZOOM;
-      const view = map2.getBounds().pad(0.25);
-      const inView = (p) => view.contains([p.lat, p.lon]);
-      const segInView = (a, b) => view.intersects([[a.lat, a.lon], [b.lat, b.lon]]);
-      const shown = [];
-      runs.forEach((r) => {
-        let use = r;
-        if (!detail) use = r._simp || (r._simp = simplifyIndices(r, SIMPLIFY_TOLERANCE_M).map((k) => r[k]));
-        const { parts, vis } = visibleParts(use, inView, segInView);
-        parts.forEach((part) => drawLines(part, detail ? 6 : 4));
-        use.forEach((p, k) => {
-          if (vis[k]) shown.push(p);
-        });
-      });
-      const step = shown.length > MAX_PADS_IN_VIEW ? shown.length / MAX_PADS_IN_VIEW : 1;
-      for (let k = 0; k < shown.length; k += step) drawPad(shown[Math.floor(k)]);
-    }
-    let timer = null;
-    const schedule = () => {
-      clearTimeout(timer);
-      timer = setTimeout(render, 80);
-    };
-    if (n > STATIC_MAX_POINTS) {
-      layer.on("add", () => {
-        map2.on("moveend zoomend", schedule);
-        schedule();
-      });
-      layer.on("remove", () => {
-        clearTimeout(timer);
-        map2.off("moveend zoomend", schedule);
-      });
-    }
-    if (n <= STATIC_MAX_POINTS || map2.hasLayer(layer)) render();
-    return { gaps, update: render, stats: () => ({ ...stat, n, gaps: gaps.length }) };
   }
 
   // node_modules/pond-desktop/vendor/qrcode.mjs
@@ -5703,6 +5492,80 @@
     return { run, start, active: () => tasks.size, visible: lines };
   }
 
+  // src/state.mjs
+  var app = {
+    followPosition: true,
+    // auto-recenter on the latest position (disabled if the user moves the map)
+    /* V-I2: view per phone (whole trace, or only the last position), kept on this computer; V-I3 distance too. */
+    viewPrefs: { modes: {}, parkingMergeM: 30 },
+    stepMarker: null,
+    // map marker of the point selected with ← →
+    rawNavPts: [],
+    // final (non-provisional) raw points — what ← → steps through in raw mode
+    provGroups: /* @__PURE__ */ new Map(),
+    // final raw point ts -> [provisional fixes of the same acquisition cycle]
+    rawIdxOf: /* @__PURE__ */ new Map(),
+    // rawPtsArr point -> its index in rawPtsArr (GeoJSON data-ridx)
+    mainDrawnStyle: null,
+    // the look the selected phone was last drawn with
+    /** Accuracy circle of the point selected by click / ← → (trace mode). */
+    selCircle: null,
+    phaseLayer: null,
+    // map layer isolating the points of the clicked phase
+    activePhase: -1,
+    // index of the isolated phase, -1 = none
+    currentFrog: null
+    // marker of the selected phone's current position (dimmed when it is not current)
+  };
+
+  // src/page.mjs
+  document.documentElement.lang = useLanguages(typeof navigator !== "undefined" ? navigator.languages : []);
+  applyStatic();
+  var $ = (id) => document.getElementById(id);
+  applyPalette(document.documentElement, "light");
+  function makeActionable(el) {
+    el.tabIndex = 0;
+    el.setAttribute("role", "button");
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        el.click();
+      }
+    });
+  }
+  function setDevTitle(t2) {
+    const el = $("devTitle");
+    if (!el) return;
+    el.textContent = t2 || "";
+    el.hidden = !t2;
+  }
+  var busy = createBusy({
+    render: (lines) => {
+      const el = $("busyLine");
+      if (!el) return;
+      el.hidden = !lines.length;
+      el.textContent = lines.length ? lines[lines.length - 1] : "";
+    },
+    onError: (text2) => setStatus(text2, "err")
+  });
+  var API_TOKEN = window.hopmapApiToken || (/(?:^#|&)k=([0-9a-f]{16,})/.exec(location.hash || "") || [])[1] || "";
+  var apiFetch = makeApiFetch({ fetchImpl: (u, o) => fetch(u, o), token: API_TOKEN });
+  function fmtTs(ts) {
+    const d = new Date(ts);
+    if (isNaN(d)) return t("invalid_time");
+    const utc2 = d.toISOString().slice(0, 19).replace("T", " ") + " UTC";
+    return d.toLocaleString(dateLocale(), { hour12: false }) + "  (" + utc2 + ")";
+  }
+  var fmtSec = (s) => s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`;
+  var fmtMeters = (m) => m >= 1e3 ? num(m / 1e3, 2) + " km" : Math.round(m) + " m";
+  var kv = (k, v) => `<div><b>${escHtml(k)}</b></div><div>${escHtml(String(v))}</div>`;
+  function setStatus(msg, cls) {
+    const s = $("davStatus");
+    if (!s) return;
+    s.textContent = msg;
+    s.className = "status " + (cls || "");
+  }
+
   // src/camera.mjs
   function cameraAction({ live, reason }) {
     if (live) return "follow";
@@ -5729,6 +5592,235 @@
         fittedKey = key;
       }
     };
+  }
+
+  // src/map.mjs
+  var map = L.map("map", { zoomControl: false }).setView([48.8566, 2.3522], 5);
+  L.control.zoom({ zoomInTitle: t("ui_zoom_in"), zoomOutTitle: t("ui_zoom_out") }).addTo(map);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+  }).addTo(map);
+  map.keyboard.disable();
+  map.on("dragstart zoomstart", () => {
+    app.followPosition = false;
+    updateFollowBtn();
+  });
+  function updateFollowBtn() {
+    const b = $("followBtn");
+    if (b) b.classList.toggle("on", app.followPosition);
+  }
+  var camera = createCameraState();
+
+  // src/style-assign.mjs
+  var STYLE_COUNT = 8;
+  function wishOf(props, count = STYLE_COUNT) {
+    const v = props && typeof props === "object" ? props.hopmap_style : void 0;
+    return typeof v === "number" && Number.isInteger(v) && v >= 0 && v < count ? v : null;
+  }
+  function joinedOf(props) {
+    const v = props && typeof props === "object" ? props.hopmap_joined : void 0;
+    return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+  }
+  var inRange = (x, count) => Number.isInteger(x) && x >= 0 && x < count ? x : null;
+  function resolveStyles(entries, count = STYLE_COUNT) {
+    const order = [...entries].sort((a, b) => {
+      const ja = a.joined ?? Infinity, jb = b.joined ?? Infinity;
+      if (ja !== jb) return ja < jb ? -1 : 1;
+      return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+    });
+    const result = /* @__PURE__ */ new Map();
+    const taken = /* @__PURE__ */ new Set();
+    for (const e of order) {
+      const w = inRange(e.wish, count);
+      if (w !== null && !taken.has(w)) {
+        result.set(e.key, w);
+        taken.add(w);
+      }
+    }
+    for (const e of order) {
+      if (result.has(e.key)) continue;
+      const keep = inRange(e.stored, count);
+      if (keep !== null && !taken.has(keep)) {
+        result.set(e.key, keep);
+        taken.add(keep);
+      }
+    }
+    for (const e of order) {
+      if (result.has(e.key)) continue;
+      let idx = -1;
+      for (let i = 0; i < count; i++) if (!taken.has(i)) {
+        idx = i;
+        break;
+      }
+      if (idx < 0) idx = result.size % count;
+      result.set(e.key, idx);
+      taken.add(idx);
+    }
+    return result;
+  }
+
+  // src/last-fix.mjs
+  function lastFixIso(props) {
+    const v = props && props.last_fix_ts;
+    if (v === void 0 || v === null || v === "") return "";
+    const d = new Date(typeof v === "number" ? v : String(v));
+    return isNaN(d) ? "" : d.toISOString();
+  }
+
+  // src/trace-render.mjs
+  var STATIC_MAX_POINTS = 1500;
+  var DETAIL_ZOOM = 16;
+  var MAX_PADS_IN_VIEW = 1500;
+  function hopArc(a, b, n) {
+    const k = Math.cos((a[0] + b[0]) / 2 * Math.PI / 180) || 1;
+    const dx = (b[1] - a[1]) * k, dy = b[0] - a[0];
+    const len = Math.hypot(dx, dy);
+    if (len === 0) return [a, b];
+    let px = -dy / len, py = dx / len;
+    if (py < 0 || py === 0 && px < 0) {
+      px = -px;
+      py = -py;
+    }
+    const h2 = 0.28 * len;
+    const c = [(a[0] + b[0]) / 2 + py * h2, (a[1] + b[1]) / 2 + px * h2 / k];
+    const out = [];
+    for (let i = 0; i <= n; i++) {
+      const t2 = i / n, u = 1 - t2;
+      out.push([u * u * a[0] + 2 * u * t2 * c[0] + t2 * t2 * b[0], u * u * a[1] + 2 * u * t2 * c[1] + t2 * t2 * b[1]]);
+    }
+    return out;
+  }
+  var BUCKETS2 = 6;
+  function activitiesOf(pts) {
+    return pts.map((p) => activityOf(p) || "");
+  }
+  function visibleParts(use, inView, segInView) {
+    const vis = use.map(inView);
+    const seg = (k) => vis[k] || vis[k + 1] || segInView(use[k], use[k + 1]);
+    const parts = [];
+    let part = [];
+    for (let k = 0; k < use.length; k++) {
+      const touches = vis[k] || k > 0 && seg(k - 1) || k < use.length - 1 && seg(k);
+      if (touches) part.push(use[k]);
+      else if (part.length) {
+        parts.push(part);
+        part = [];
+      }
+    }
+    if (part.length) parts.push(part);
+    return { parts, vis };
+  }
+  function addHopTrace(L2, map2, layer, pts, o) {
+    const n = pts.length;
+    const style = o.style;
+    const motions = o.byActivity ? activitiesOf(pts) : null;
+    const idxOf = new Map(pts.map((p, i) => [p, i]));
+    const gaps = findGaps(pts);
+    const cutBefore = new Set(gaps.map((g) => g.i));
+    const runs = [];
+    {
+      let cur = [];
+      for (let i = 0; i < n; i++) {
+        if (cutBefore.has(i) && cur.length) {
+          runs.push(cur);
+          cur = [];
+        }
+        cur.push(pts[i]);
+      }
+      if (cur.length) runs.push(cur);
+    }
+    const dyn = L2.layerGroup().addTo(layer);
+    const stat = { vertices: 0, pads: 0, lines: 0 };
+    gaps.forEach((g) => {
+      const a = pts[g.i - 1], b = pts[g.i];
+      const ll = [[a.lat, a.lon], [b.lat, b.lon]];
+      const text2 = gapLabel(g, a, b, o.gapReasonText);
+      L2.polyline(ll, { color: "#6b7280", weight: 2, opacity: 0.6, dashArray: "10 8", interactive: false }).addTo(layer);
+      L2.polyline(ll, { color: "#6b7280", weight: 14, opacity: 0 }).bindTooltip(escHtml(text2), { sticky: true }).addTo(layer);
+    });
+    function lineStyle(motion, b) {
+      return {
+        color: motions && o.activityColors && o.activityColors[motion] || style.arc,
+        weight: 3,
+        dashArray: "2 7",
+        lineCap: "round",
+        opacity: 0.3 + 0.7 * (b / (BUCKETS2 - 1)),
+        interactive: false
+      };
+    }
+    function drawLines(runPts, samples) {
+      const buckets = /* @__PURE__ */ new Map();
+      for (let k = 1; k < runPts.length; k++) {
+        const i = idxOf.get(runPts[k]);
+        const age = Math.min(BUCKETS2 - 1, Math.floor((i - 1) / Math.max(1, n - 1) * BUCKETS2));
+        const key = (motions ? motions[i] : "") + "|" + age;
+        if (!buckets.has(key)) buckets.set(key, []);
+        const arc = hopArc([runPts[k - 1].lat, runPts[k - 1].lon], [runPts[k].lat, runPts[k].lon], samples);
+        stat.vertices += arc.length;
+        buckets.get(key).push(arc);
+      }
+      buckets.forEach((lines, key) => {
+        const [motion, ageStr] = key.split("|");
+        L2.polyline(lines, lineStyle(motion, +ageStr)).addTo(dyn);
+        stat.lines++;
+      });
+    }
+    const radius = n > 5e3 ? 3 : 5;
+    function drawPad(p) {
+      const i = idxOf.get(p);
+      const fade = n > 1 ? i / (n - 1) : 1;
+      const c = pointClass(p);
+      const odd = c.coarse || c.nonGps;
+      const pad = L2.circleMarker([p.lat, p.lon], odd ? { radius, color: "#6b7280", weight: 1.5, dashArray: "2 2", fillColor: "#ffffff", fillOpacity: 0.15, opacity: 0.8 } : { radius, color: style.stroke, weight: 1, fillColor: style.pad, fillOpacity: 0.35 + 0.65 * fade, opacity: 0.4 + 0.6 * fade }).bindTooltip(escHtml(o.label(p)), { direction: "top", offset: [0, -6] });
+      if (o.onPadClick) pad.on("click", () => o.onPadClick(p));
+      pad.addTo(dyn);
+      stat.pads++;
+    }
+    function render() {
+      dyn.clearLayers();
+      stat.vertices = 0;
+      stat.pads = 0;
+      stat.lines = 0;
+      if (n <= STATIC_MAX_POINTS) {
+        runs.forEach((r) => drawLines(r, 10));
+        pts.forEach((p) => drawPad(p));
+        return;
+      }
+      const detail = map2.getZoom() >= DETAIL_ZOOM;
+      const view = map2.getBounds().pad(0.25);
+      const inView = (p) => view.contains([p.lat, p.lon]);
+      const segInView = (a, b) => view.intersects([[a.lat, a.lon], [b.lat, b.lon]]);
+      const shown = [];
+      runs.forEach((r) => {
+        let use = r;
+        if (!detail) use = r._simp || (r._simp = simplifyIndices(r, SIMPLIFY_TOLERANCE_M).map((k) => r[k]));
+        const { parts, vis } = visibleParts(use, inView, segInView);
+        parts.forEach((part) => drawLines(part, detail ? 6 : 4));
+        use.forEach((p, k) => {
+          if (vis[k]) shown.push(p);
+        });
+      });
+      const step = shown.length > MAX_PADS_IN_VIEW ? shown.length / MAX_PADS_IN_VIEW : 1;
+      for (let k = 0; k < shown.length; k += step) drawPad(shown[Math.floor(k)]);
+    }
+    let timer = null;
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(render, 80);
+    };
+    if (n > STATIC_MAX_POINTS) {
+      layer.on("add", () => {
+        map2.on("moveend zoomend", schedule);
+        schedule();
+      });
+      layer.on("remove", () => {
+        clearTimeout(timer);
+        map2.off("moveend zoomend", schedule);
+      });
+    }
+    if (n <= STATIC_MAX_POINTS || map2.hasLayer(layer)) render();
+    return { gaps, update: render, stats: () => ({ ...stat, n, gaps: gaps.length }) };
   }
 
   // src/moment.mjs
@@ -5855,29 +5947,936 @@
     return { lines, other, otherText: other === null ? "" : t("find_moment_other_side", { n: idx.nums[other], time: clock(idx.times[other]) }) };
   }
 
-  // src/main.js
-  document.documentElement.lang = useLanguages(typeof navigator !== "undefined" ? navigator.languages : []);
-  applyStatic();
-  var $ = (id) => document.getElementById(id);
-  applyPalette(document.documentElement, "light");
-  var map = L.map("map", { zoomControl: false }).setView([48.8566, 2.3522], 5);
-  L.control.zoom({ zoomInTitle: t("ui_zoom_in"), zoomOutTitle: t("ui_zoom_out") }).addTo(map);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19,
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-  }).addTo(map);
-  map.keyboard.disable();
-  map.on("dragstart zoomstart", () => {
-    followPosition = false;
-    updateFollowBtn();
-  });
-  function updateFollowBtn() {
-    const b = $("followBtn");
-    if (b) b.classList.toggle("on", followPosition);
+  // src/replay.mjs
+  var replay = null;
+  function stopReplay() {
+    if (replay?.raf) cancelAnimationFrame(replay.raf);
+    if (replay?.marker) {
+      map.removeLayer(replay.marker);
+    }
+    replay = null;
+    const pb = $("playBtn");
+    if (pb) pb.textContent = "\u25B6";
+    const bar = $("replayBar");
+    if (bar) bar.hidden = true;
   }
+  function startReplay(pts) {
+    stopReplay();
+    if (!pts.length) return;
+    $("replayBar").hidden = false;
+    const seek = $("seek");
+    seek.max = String(pts.length - 1);
+    seek.value = "0";
+    const marker = L.marker([pts[0].lat, pts[0].lon], { icon: frogIcon(REPLAY_STYLE), keyboard: false, zIndexOffset: 500 });
+    marker.addTo(map);
+    replay = { pts, marker, raf: null, playing: false, pos: 0 };
+    updateReplayLabel();
+    $("playBtn").onclick = togglePlay;
+    seek.oninput = () => {
+      if (replay) {
+        replay.pos = parseFloat(seek.value);
+        updateReplayLabel();
+        drawReplayMarker();
+      }
+    };
+  }
+  function togglePlay() {
+    if (!replay) return;
+    replay.playing = !replay.playing;
+    $("playBtn").textContent = replay.playing ? "\u23F8" : "\u25B6";
+    setFrogHop(replay.marker, replay.playing);
+    if (replay.playing) {
+      if (replay.pos >= replay.pts.length - 1) replay.pos = 0;
+      replay.wallStart = performance.now();
+      replay.traceStart = replay.pts[Math.floor(replay.pos)].t;
+      const step = () => {
+        if (!replay || !replay.playing) return;
+        const speed = parseFloat($("speed").value);
+        const t2 = replay.traceStart + (performance.now() - replay.wallStart) * speed;
+        const pts = replay.pts;
+        let i = 0;
+        while (i < pts.length - 1 && pts[i + 1].t < t2) i++;
+        if (i >= pts.length - 1) {
+          replay.pos = pts.length - 1;
+          replay.playing = false;
+          setFrogHop(replay.marker, false);
+          $("playBtn").textContent = "\u25B6";
+          updateReplayLabel();
+          drawReplayMarker();
+          return;
+        }
+        const a = pts[i], b = pts[i + 1];
+        const f = b.t > a.t ? Math.min(1, Math.max(0, (t2 - a.t) / (b.t - a.t))) : 0;
+        replay.pos = i + f;
+        $("seek").value = String(Math.floor(replay.pos));
+        updateReplayLabel();
+        drawReplayMarker();
+        replay.raf = requestAnimationFrame(step);
+      };
+      replay.raf = requestAnimationFrame(step);
+    }
+  }
+  function drawReplayMarker() {
+    if (!replay) return;
+    const pts = replay.pts;
+    const i = Math.min(pts.length - 1, Math.floor(replay.pos));
+    const j = Math.min(pts.length - 1, i + 1);
+    const f = replay.pos - i;
+    const lat = pts[i].lat + (pts[j].lat - pts[i].lat) * f;
+    const lon = pts[i].lon + (pts[j].lon - pts[i].lon) * f;
+    replay.marker.setLatLng([lat, lon]);
+  }
+  function updateReplayLabel() {
+    if (!replay) return;
+    const pts = replay.pts;
+    const i = Math.min(pts.length - 1, Math.floor(replay.pos));
+    $("replayTime").textContent = pts[i].ts ? fmtTs(pts[i].dts || pts[i].ts) : "";
+  }
+
+  // src/point-ui.mjs
+  var stepIdx = -1;
+  var rejectedCauseMap = /* @__PURE__ */ new Map();
+  function seenHtml(p) {
+    return t("seen_last", { at: fmtTs(p.dts || p.ts) }) + (p.fix ? "<br>" + t("seen_measured", { at: fmtTs(p.fix) }) : "");
+  }
+  function setSelCircle(p) {
+    if (app.selCircle) {
+      map.removeLayer(app.selCircle);
+      app.selCircle = null;
+    }
+    const acc = p.f.properties?.accuracy_m;
+    if (acc && acc > 0) {
+      app.selCircle = L.circle([p.lat, p.lon], { radius: acc, color: "#f59e0b", opacity: 0.6, fillOpacity: 0.08 }).addTo(map);
+    }
+  }
+  var gjShown = null;
+  function renderGeojsonBrowsable(fPts, rPts) {
+    if (!$("geojsonRaw") || !$("geojsonSection")) return;
+    $("geojsonSection").hidden = false;
+    $("geojsonRaw").textContent = "";
+    gjShown = { fPts: fPts || [], rPts: rPts || [], written: false };
+    writeGeojson();
+  }
+  function writeGeojson() {
+    if (!gjShown || gjShown.written || !$("geojsonSection").open) return;
+    gjShown.written = true;
+    const blocks = (pts, cls, attr) => pts.map((p, i) => `<span class="${cls}" ${attr}="${i}">${escHtml(JSON.stringify(p.f, null, 2))}${i < pts.length - 1 ? "," : ""}</span>`).join("");
+    $("geojsonRaw").innerHTML = `<span class="gj-label f-label"></span>
+{
+  "type": "FeatureCollection",
+  "features": [
+${blocks(gjShown.fPts, "gj-point", "data-idx")}  ]
+}
+
+<span class="gj-label r-label"></span>
+[
+${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
+    updateGjLabels();
+  }
+  $("geojsonSection")?.addEventListener("toggle", () => {
+    writeGeojson();
+    markGeojsonPoint();
+  });
+  function markGeojsonPoint() {
+    if (!gjShown?.written || !$("geojsonSection").open) return;
+    $("geojsonRaw").querySelector(".gj-point.active")?.classList.remove("active");
+    const raw = viewMode === "raw";
+    const p = currentStepPts()[stepIdx];
+    if (!p) return;
+    const el = $("geojsonRaw").querySelector(`.gj-point[${raw ? "data-ridx" : "data-idx"}="${raw ? app.rawIdxOf.get(p) ?? stepIdx : stepIdx}"]`);
+    if (!el) return;
+    el.classList.add("active");
+    el.scrollIntoView({ block: "center" });
+  }
+  function updateGjLabels() {
+    const fl = document.querySelector(".gj-label.f-label");
+    const rl = document.querySelector(".gj-label.r-label");
+    if (fl) fl.textContent = t("gj_filtered", { n: filteredPtsArr.length }) + (viewMode === "filtered" ? t("gj_steps_click") : "");
+    if (rl) rl.textContent = t("gj_raw", { n: rawPtsArr.length }) + (viewMode === "raw" ? t("gj_steps") : "");
+  }
+  function currentStepPts() {
+    return viewMode === "raw" ? app.rawNavPts : filteredPtsArr;
+  }
+  function isProvisional(p) {
+    return !!p.f.properties?.provisional;
+  }
+  function buildRawNav() {
+    app.rawNavPts = [];
+    app.provGroups = /* @__PURE__ */ new Map();
+    app.rawIdxOf = new Map(rawPtsArr.map((p, i) => [p, i]));
+    let pending = [];
+    for (const p of rawPtsArr) {
+      if (isProvisional(p)) {
+        pending.push(p);
+        continue;
+      }
+      app.rawNavPts.push(p);
+      if (pending.length) {
+        app.provGroups.set(p.ts, pending);
+        pending = [];
+      }
+    }
+    if (pending.length && app.rawNavPts.length) {
+      const last = app.rawNavPts[app.rawNavPts.length - 1].ts;
+      app.provGroups.set(last, (app.provGroups.get(last) || []).concat(pending));
+    }
+  }
+  function isRejected(p) {
+    return viewMode === "raw" && !filteredTsSet.has(p.ts);
+  }
+  function computeRejectedCauses() {
+    rejectedCauseMap.clear();
+    if (!rawPtsArr.length || !filteredPtsArr.length) return;
+    let j = -1;
+    for (const rp of rawPtsArr) {
+      if (filteredTsSet.has(rp.ts)) continue;
+      while (j + 1 < filteredPtsArr.length && filteredPtsArr[j + 1].ts <= rp.ts) j++;
+      const ref = j >= 0 ? filteredPtsArr[j] : null;
+      rejectedCauseMap.set(rp.ts, { ref, distM: ref ? haversineM(ref.lat, ref.lon, rp.lat, rp.lon) : null });
+    }
+  }
+  function rejectionCause(p) {
+    const hit = rejectedCauseMap.get(p.ts);
+    if (hit) return hit;
+    let ref = null;
+    for (let k = filteredPtsArr.length - 1; k >= 0; k--) {
+      if (filteredPtsArr[k].ts <= p.ts) {
+        ref = filteredPtsArr[k];
+        break;
+      }
+    }
+    const cause = { ref, distM: ref ? haversineM(ref.lat, ref.lon, p.lat, p.lon) : null };
+    rejectedCauseMap.set(p.ts, cause);
+    return cause;
+  }
+  function selectRaw(i) {
+    if (!rawPtsArr.length) return;
+    if (viewMode !== "raw") setViewMode("raw");
+    const p = rawPtsArr[i];
+    let target = p;
+    if (isProvisional(p)) {
+      for (let k = i + 1; k < rawPtsArr.length; k++) {
+        if (!isProvisional(rawPtsArr[k])) {
+          target = rawPtsArr[k];
+          break;
+        }
+      }
+      if (target === p && app.rawNavPts.length) target = app.rawNavPts[app.rawNavPts.length - 1];
+    }
+    const ni = app.rawNavPts.indexOf(target);
+    if (ni >= 0) stepTo(ni);
+  }
+  function userStepTo(i) {
+    app.followPosition = false;
+    updateFollowBtn();
+    stepTo(i);
+  }
+  function stepTo(i) {
+    const pts = currentStepPts();
+    if (!pts.length || !map) return;
+    stepIdx = Math.max(0, Math.min(pts.length - 1, i));
+    const p = pts[stepIdx];
+    const rejected = isRejected(p);
+    if (app.stepMarker) {
+      map.removeLayer(app.stepMarker);
+      app.stepMarker = null;
+    }
+    app.stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: rejected ? "#dc2626" : "#f59e0b", weight: 3, fillColor: rejected ? "#dc2626" : "#f59e0b", fillOpacity: 0.9 }).addTo(map).bindTooltip(escHtml(`#${p.num} \u2014${fmtTs(p.dts || p.ts)}` + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : "") + (rejected ? t("tip_rejected") : "") + (viewMode === "raw" && app.provGroups.get(p.ts)?.length ? t("tip_provisional", { n: app.provGroups.get(p.ts).length }) : "")), { direction: "top" });
+    setSelCircle(p);
+    markGeojsonPoint();
+    renderPointInfo(p, rejected);
+    setStatus(t("point_status", { n: p.num, i: stepIdx + 1, total: pts.length, kind: t("kind_" + viewMode), at: fmtTs(p.dts || p.ts) }) + (p.f.properties?.accuracy_m ? t("point_status_acc", { m: Math.round(p.f.properties.accuracy_m) }) : "") + (rejected ? t("point_status_rejected") : ""), rejected ? "err" : "ok");
+    if (app.selCircle) map.flyToBounds(app.selCircle.getBounds().pad(0.2), { maxZoom: 18 });
+    else map.setView([p.lat, p.lon], Math.max(map.getZoom(), 15));
+  }
+  function renderPointInfo(p, rejected) {
+    const host = $("pointInfo");
+    if (!host) return;
+    if (!p) {
+      host.innerHTML = `<p class="hint">${escHtml(t("point_none"))}</p>`;
+      return;
+    }
+    const f = p.f || {};
+    const props = f.properties || {};
+    const coords = Array.isArray(f.geometry?.coordinates) ? f.geometry.coordinates : [];
+    const isTs = (k, v) => /timestamp|time|date/i.test(k) && typeof v === "string" && !isNaN(Date.parse(v));
+    const rows = Object.entries(props).map(([k, v]) => `<tr><td>${escHtml(k)}</td><td>${isTs(k, v) ? escHtml(fmtTs(v)) : escHtml(typeof v === "object" ? JSON.stringify(v) : String(v))}</td></tr>`);
+    if (!rows.length) rows.push(`<tr><td colspan="2" class="hint">${escHtml(t("pi_no_props"))}</td></tr>`);
+    if (pointSourceText(p)) rows.unshift(`<tr><td>${escHtml(t("pi_source"))}</td><td>${escHtml(pointSourceText(p))}</td></tr>`);
+    if (p.num) rows.unshift(`<tr><td>${escHtml(t("pi_number"))}</td><td>#${p.num} (${escHtml(t(props.row === p.num ? "pi_row_phone" : "pi_row_time"))})</td></tr>`);
+    const pts = currentStepPts();
+    let phaseLine = "";
+    const act = activityOf(p);
+    if (act) {
+      const meta = actMeta(act);
+      const extra = [Number.isInteger(props.activity_conf) ? props.activity_conf + " %" : "", props.refined === true ? t("phase_refined") : ""].filter(Boolean).join(", ");
+      phaseLine = `<div class="pt-phase cat-${act}">${meta.icon} ${escHtml(t("pi_activity", { label: meta.label }))}${extra ? " (" + escHtml(extra) + ")" : ""}</div>`;
+    }
+    let deltaLine = "";
+    if (pts.length > 1 && p.t) {
+      const parts = [];
+      if (stepIdx > 0) {
+        const prev = pts[stepIdx - 1];
+        if (prev.t) parts.push(`${escHtml(t("pi_prev"))} <b>${fmtSec((p.t - prev.t) / 1e3)}</b>`);
+      } else {
+        parts.push(`${escHtml(t("pi_prev"))} <b>\u2014</b> ${escHtml(t("pi_first"))}`);
+      }
+      if (stepIdx < pts.length - 1) {
+        const next = pts[stepIdx + 1];
+        if (next.t) parts.push(`${escHtml(t("pi_next"))} <b>${fmtSec((next.t - p.t) / 1e3)}</b>`);
+      } else {
+        parts.push(`${escHtml(t("pi_next"))} <b>\u2014</b> ${escHtml(t("pi_last"))}`);
+      }
+      deltaLine = `<div class="pt-delta">${parts.join(" &nbsp;\xB7&nbsp; ")}</div>`;
+    } else if (pts.length === 1) {
+      deltaLine = `<div class="pt-delta">${escHtml(t("pi_single"))}</div>`;
+    }
+    let rejectLine = "";
+    if (rejected) {
+      const cause = rejectionCause(p);
+      if (cause && cause.ref) {
+        const r = cause.ref;
+        rejectLine = `<div class="pt-reject">${escHtml(t("pi_rejected_vs"))} <b>${escHtml(fmtTs(r.dts || r.ts))}</b>` + (r.f.properties?.accuracy_m ? ` (\xB1${Math.round(r.f.properties.accuracy_m)} m)` : "") + `${escHtml(t("pi_distance"))} <b>${fmtMeters(cause.distM)}</b></div>`;
+      } else {
+        rejectLine = `<div class="pt-reject">${escHtml(t("pi_rejected_noref"))}</div>`;
+      }
+    }
+    let provLine = "";
+    if (viewMode === "raw" && !isProvisional(p)) {
+      const provs = app.provGroups.get(p.ts) || [];
+      if (provs.length) {
+        provLine = `<div class="pt-prov"><b>${escHtml(t(provs.length > 1 ? "pi_prov_many" : "pi_prov_one", { n: provs.length }))}</b>` + provs.map((q) => `<div class="pt-prov-item">\xB7 ${escHtml(fmtTs(q.dts || q.ts))}` + (q.f.properties?.accuracy_m ? ` \xB1${Math.round(q.f.properties.accuracy_m)} m` : "") + ` \u2014 ${fmtMeters(haversineM(q.lat, q.lon, p.lat, p.lon))}${escHtml(t("pi_from_final"))}` + (isRejected(q) ? escHtml(t("pi_prov_rejected")) : "") + `</div>`).join("") + `</div>`;
+      }
+    }
+    host.innerHTML = `<div class="pt-head"><b>${escHtml(t(viewMode === "raw" ? "pi_head_raw" : "pi_head_filtered", { i: stepIdx + 1, n: pts.length }))}</b><button id="ptRejectedBtn" class="mini ${rejected ? "rej" : "ok"}">${escHtml(t(rejected ? "pi_btn_rejected" : "pi_btn_kept"))}</button></div>` + phaseLine + deltaLine + rejectLine + provLine + `<table class="pt"><tr><td>${escHtml(t("pi_lat"))}</td><td>${escHtml(coords[1])}</td></tr><tr><td>${escHtml(t("pi_lon"))}</td><td>${escHtml(coords[0])}</td></tr>${rows.join("")}</table>`;
+    const b = $("ptRejectedBtn");
+    if (b) b.onclick = () => {
+      if (viewMode === "raw") setRejectedVisible(!rejectedOn);
+    };
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT" || e.target.isContentEditable)) return;
+    if (e.key === "ArrowRight") {
+      stepTo(stepIdx + 1);
+      e.preventDefault();
+    } else if (e.key === "ArrowLeft") {
+      stepTo(stepIdx - 1);
+      e.preventDefault();
+    }
+  });
+  function haversineM(lat1, lon1, lat2, lon2) {
+    const R2 = 6371e3, rad2 = Math.PI / 180;
+    const dLat = (lat2 - lat1) * rad2, dLon = (lon2 - lon1) * rad2;
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad2) * Math.cos(lat2 * rad2) * Math.sin(dLon / 2) ** 2;
+    return 2 * R2 * Math.asin(Math.sqrt(a));
+  }
+
+  // src/moment-ui.mjs
+  var momentIdx = null;
+  var momentPoints = [];
+  var momentLayer = null;
+  function momentPts() {
+    return viewMode === "raw" ? app.rawNavPts : drawnPoints(filteredPtsArr, showAllPts);
+  }
+  function momentClearMarks() {
+    if (momentLayer) {
+      map.removeLayer(momentLayer);
+      momentLayer = null;
+    }
+  }
+  function momentReset() {
+    momentIdx = null;
+    momentPoints = [];
+    momentClearMarks();
+    const input = $("momentInput"), btn = $("momentBtn"), info = $("momentInfo");
+    if (!input) return;
+    input.disabled = true;
+    btn.disabled = true;
+    input.min = "";
+    input.max = "";
+    info.textContent = "";
+  }
+  function updateMomentControl() {
+    const input = $("momentInput"), btn = $("momentBtn"), info = $("momentInfo");
+    if (!input) return;
+    momentPoints = momentPts();
+    momentIdx = momentIndex(momentPoints);
+    momentClearMarks();
+    if (!momentIdx.times.length) {
+      input.disabled = true;
+      btn.disabled = true;
+      input.min = "";
+      input.max = "";
+      info.textContent = t("find_moment_empty");
+      return;
+    }
+    const b = momentBounds(momentIdx.times[0], momentLastMs());
+    input.disabled = false;
+    btn.disabled = false;
+    input.min = b.minValue;
+    input.max = b.maxValue;
+    info.textContent = "";
+  }
+  function momentLastMs() {
+    let last = momentIdx.times[momentIdx.times.length - 1];
+    for (const u of momentIdx.until) if (u > last) last = u;
+    return last;
+  }
+  function findMomentNow() {
+    if (!momentIdx || !momentIdx.times.length) return;
+    const info = $("momentInfo");
+    const ms = fromInputValue($("momentInput").value);
+    if (ms == null) {
+      info.textContent = t("find_moment_bad_input");
+      return;
+    }
+    const b = momentBounds(momentIdx.times[0], momentLastMs());
+    const refused = outsideText(ms, b);
+    if (refused) {
+      momentClearMarks();
+      info.textContent = refused;
+      return;
+    }
+    const r = findInIndex(momentIdx, ms);
+    const p = momentPoints[momentIdx.src[r.index]];
+    const si = currentStepPts().indexOf(p);
+    momentClearMarks();
+    if (si >= 0) userStepTo(si);
+    const out = momentLines(r, momentIdx, ms);
+    momentLayer = L.layerGroup().addTo(map);
+    if (out.other !== null) {
+      const o = momentPoints[momentIdx.src[out.other]];
+      L.circleMarker([o.lat, o.lon], { radius: 7, color: "#51685a", weight: 3, fillColor: "#ffffff", fillOpacity: 0.9 }).bindTooltip(escHtml(out.otherText), { permanent: true, direction: "top", offset: [0, -8] }).addTo(momentLayer);
+    }
+    const acc = p.f.properties?.accuracy_m;
+    const head = t("find_moment_popup", { n: "#" + p.num, at: fmtTs(p.dts || p.ts) }) + (acc ? ", " + t("find_moment_accuracy", { m: Math.round(acc) }) : "");
+    L.popup({ autoPan: false, closeOnClick: false }).setLatLng([p.lat, p.lon]).setContent("<b>" + escHtml(head) + "</b><br>" + out.lines.map(escHtml).join("<br>")).addTo(momentLayer);
+    info.textContent = out.lines.join("\n");
+  }
+  $("momentBtn").onclick = findMomentNow;
+  $("momentInput").onkeydown = (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      findMomentNow();
+    }
+  };
+
+  // src/trace-view.mjs
+  var traceLayer = null;
+  $("fitBtn").onclick = () => {
+    const b = L.latLngBounds([]);
+    const add = (pts) => {
+      for (const p of pts) b.extend([p.lat, p.lon]);
+    };
+    if (!mainHidden()) add(viewMode === "raw" && rawPtsArr.length ? rawPtsArr : filteredPtsArr);
+    for (const [dir, o] of overlays) if (!hiddenDevices.has(dir)) add(o.pts);
+    if (b.isValid()) map.fitBounds(b.pad(0.2));
+  };
+  var noRawOnPhone = false;
+  var rawLayerRef = null;
+  var rejectedLayerRef = null;
+  var viewMode = "filtered";
+  var rejectedOn = true;
+  var filteredPtsArr = [];
+  var rawPtsArr = [];
+  var filteredTsSet = /* @__PURE__ */ new Set();
+  var colorByMotion = false;
+  function syncActivityToggle() {
+    const has = traceHasPhases();
+    const btn = $("motionColorToggle"), lg = $("motionLegend");
+    if (btn) btn.hidden = !has;
+    if (lg) {
+      lg.hidden = !(has && colorByMotion);
+      lg.innerHTML = Object.keys(ACTIVITY_COLORS).map((a) => `<span><i style="background:${ACTIVITY_COLORS[a]}"></i>${escHtml(actMeta(a).label)}</span>`).join("");
+    }
+  }
+  var showAllPts = false;
+  function padLabel(p) {
+    const props = p.f.properties || {};
+    const c = pointClass(p);
+    return "#" + p.num + (p.ts ? " " + fmtTs(p.dts || p.ts) : "") + (props.accuracy_m ? ` \xB1${Math.round(props.accuracy_m)} m` : "") + (c.nonGps ? t("pad_not_gps", { provider: props.provider }) : "") + (c.coarse ? t("pad_coarse") : "") + (pointSourceText(p) ? " - " + pointSourceText(p) : "");
+  }
+  function addHopTrace2(layer, pts, onPadClick, style = DEVICE_STYLES[0], byActivity = false) {
+    return addHopTrace(L, map, layer, drawnPoints(pts, showAllPts), {
+      style,
+      byActivity,
+      activityColors: ACTIVITY_COLORS,
+      onPadClick,
+      label: padLabel,
+      gapReasonText: gapReasonWords
+    });
+  }
+  function currentMarkerHtml(cur, title) {
+    const p = cur.point;
+    const acc = p.f.properties?.accuracy_m;
+    const ni = cur.newerIgnored;
+    const src = pointSourceText(p);
+    return `<b>${title}</b> #${p.num}<br>${seenHtml(p)}` + (acc ? "<br>" + escHtml(t("popup_accuracy", { m: Math.round(acc) })) : "") + (src ? "<br>" + escHtml(t("popup_source", { source: src })) : "") + (ni ? `<br><i>${escHtml(t("popup_newer", { n: ni.num, at: fmtTs(ni.dts || ni.ts), acc: ni.f.properties?.accuracy_m ? `, \xB1${Math.round(ni.f.properties.accuracy_m)} m` : "" }))}</i>` : "");
+  }
+  function updateEmptyState() {
+    const el = $("emptyState");
+    if (el) el.hidden = !(appMode === "murena" && !traceLayer && !paired);
+  }
+  function clearTrace() {
+    lastSets = null;
+    momentReset();
+    stopReplay();
+    rejectedCauseMap.clear();
+    app.activePhase = -1;
+    if (app.phaseLayer && map) {
+      map.removeLayer(app.phaseLayer);
+      app.phaseLayer = null;
+    }
+    if (traceLayer) {
+      map.removeLayer(traceLayer);
+      traceLayer = null;
+    }
+    if (rawLayerRef) {
+      map.removeLayer(rawLayerRef);
+      rawLayerRef = null;
+    }
+    if (rejectedLayerRef) {
+      map.removeLayer(rejectedLayerRef);
+      rejectedLayerRef = null;
+    }
+    removeWatchMarker();
+    app.currentFrog = null;
+    if (app.stepMarker) {
+      map.removeLayer(app.stepMarker);
+      app.stepMarker = null;
+    }
+    if (app.selCircle) {
+      map.removeLayer(app.selCircle);
+      app.selCircle = null;
+    }
+    updateEmptyState();
+  }
+  function toPtsLocal(features, numOf) {
+    const pts = sortByTime((features || []).filter(isDrawablePoint).map((f) => {
+      const raw = f.properties?.timestamp;
+      const t2 = typeof raw === "number" ? raw : Date.parse(raw || "") || 0;
+      const ts = typeof raw === "number" ? new Date(raw).toISOString() : String(raw || "");
+      const dts = f.properties?.replaced_timestamp || ts;
+      return { f, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], ts, dts, t: t2, fix: lastFixIso(f.properties) };
+    }));
+    numberPoints(pts);
+    if (numOf) pts.forEach((p) => {
+      if (numOf.has(p.f)) p.num = numOf.get(p.f);
+    });
+    return pts;
+  }
+  function updateRawButton() {
+    const b = $("modeRaw");
+    if (!b) return;
+    b.title = noRawOnPhone ? t("raw_on_phone") : "";
+    b.style.opacity = noRawOnPhone ? "0.6" : "";
+  }
+  function setViewMode(mode) {
+    if (mode === "raw" && !app.rawNavPts.length) {
+      setStatus(t(noRawOnPhone ? "raw_on_phone" : rawPtsArr.length ? "raw_only_provisional" : "raw_none"), "err");
+      return;
+    }
+    viewMode = mode;
+    $("modeFiltered")?.classList.toggle("on", mode === "filtered");
+    $("modeRaw")?.classList.toggle("on", mode === "raw");
+    const rt = $("rejectedToggle");
+    if (rt) rt.disabled = mode !== "raw";
+    if (mode === "filtered") setRejectedVisible(false);
+    else {
+      setRejectedVisible(rejectedOn);
+    }
+    clearPhase();
+    syncModeLayers();
+    updateGjLabels();
+    updateMomentControl();
+    const pts = currentStepPts();
+    if (pts.length) stepTo(pts.length - 1);
+  }
+  function syncModeLayers() {
+    if (!map) return;
+    const showFiltered = viewMode === "filtered";
+    const shown = !mainHidden();
+    if (traceLayer) {
+      if (showFiltered && shown && !map.hasLayer(traceLayer)) traceLayer.addTo(map);
+      if ((!showFiltered || !shown) && map.hasLayer(traceLayer)) map.removeLayer(traceLayer);
+    }
+    if (rawLayerRef) {
+      if (!showFiltered && shown && !map.hasLayer(rawLayerRef)) rawLayerRef.addTo(map);
+      if ((showFiltered || !shown) && map.hasLayer(rawLayerRef)) map.removeLayer(rawLayerRef);
+    }
+    applyRejectedLayer();
+  }
+  function setRejectedVisible(v) {
+    rejectedOn = v;
+    const rt = $("rejectedToggle");
+    if (rt) {
+      rt.classList.toggle("on", v);
+      rt.disabled = viewMode !== "raw";
+    }
+    applyRejectedLayer();
+  }
+  function applyRejectedLayer() {
+    const layer = rejectedLayerRef;
+    if (!layer || !map) return;
+    if (viewMode === "raw" && rejectedOn && !mainHidden()) {
+      if (!map.hasLayer(layer)) layer.addTo(map);
+    } else if (map.hasLayer(layer)) map.removeLayer(layer);
+  }
+  function downloadGeojson() {
+    if (!filteredPtsArr.length && !rawPtsArr.length) {
+      setStatus(t("dl_nothing"), "err");
+      return;
+    }
+    const feats = filteredPtsArr.map((p) => p.f);
+    const rawOnly = rawPtsArr.filter((p) => !filteredTsSet.has(p.ts)).map((p) => ({ ...p.f, properties: { ...p.f.properties || {}, rejected_by_filter: true } }));
+    const fc = { type: "FeatureCollection", exportedAt: (/* @__PURE__ */ new Date()).toISOString(), features: [...feats, ...rawOnly] };
+    const blob = new Blob([JSON.stringify(fc, null, 2)], { type: "application/geo+json" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "hopmap-trace-decrypted.geojson";
+    a.click();
+    URL.revokeObjectURL(a.href);
+    setStatus(t("dl_done", { name: "hopmap-trace-decrypted.geojson", n: feats.length, m: rawOnly.length }), "ok");
+  }
+  function drawFeatures(features) {
+    clearTrace();
+    filteredPtsArr = toPtsLocal(features);
+    noRawOnPhone = false;
+    updateRawButton();
+    rawPtsArr = [];
+    filteredTsSet = new Set(filteredPtsArr.map((p) => p.ts));
+    app.rawNavPts = [];
+    app.provGroups = /* @__PURE__ */ new Map();
+    app.rawIdxOf = /* @__PURE__ */ new Map();
+    renderGeojsonBrowsable(filteredPtsArr, []);
+    if (viewMode !== "filtered") setViewMode("filtered");
+    if ($("downloadGeojson")) $("downloadGeojson").disabled = !filteredPtsArr.length;
+    renderPhases();
+    const pts = filteredPtsArr;
+    if (!pts.length) return;
+    startReplay(pts);
+    traceLayer = L.layerGroup();
+    const latlngs = pts.map((p) => [p.lat, p.lon]);
+    addHopTrace2(traceLayer, pts, null, DEVICE_STYLES[0], colorByMotion);
+    const cur = currentPosition(pts, showAllPts);
+    const last = cur.point;
+    const acc = last.f.properties?.accuracy_m;
+    const marker = L.marker([last.lat, last.lon], { icon: frogIcon(), keyboard: false }).addTo(traceLayer);
+    marker.bindPopup(currentMarkerHtml(cur, escHtml(t("current_position"))));
+    if (acc) L.circle([last.lat, last.lon], { radius: acc, color: "#2e8b57", opacity: 0.35, fillOpacity: 0.06 }).addTo(traceLayer);
+    traceLayer.addTo(map);
+    updateEmptyState();
+    const act = cameraAction({ live: false, reason: camera.take("geojson") });
+    if (act === "follow") map.setView([last.lat, last.lon], Math.max(map.getZoom(), 14));
+    else if (act === "fit") map.fitBounds(L.polyline(latlngs).getBounds().pad(0.2));
+    camera.moved("geojson");
+  }
+  var rangeFrom = null;
+  var rangeTo = null;
+  var lastSets = null;
+  function ptTime(f) {
+    const raw = f.properties?.timestamp;
+    return typeof raw === "number" ? raw : Date.parse(raw || "");
+  }
+  function applyRange(sets) {
+    if (rangeFrom == null && rangeTo == null) return sets;
+    const keep = (f) => {
+      const t2 = ptTime(f);
+      return Number.isFinite(t2) && (rangeFrom == null || t2 >= rangeFrom) && (rangeTo == null || t2 <= rangeTo);
+    };
+    return { filtered: sets.filtered.filter(keep), raw: (sets.raw || []).filter(keep) };
+  }
+  function rangeNumbers(allFeatures) {
+    if (rangeFrom == null && rangeTo == null) return null;
+    return new Map(toPtsLocal(allFeatures).map((p) => [p.f, p.num]));
+  }
+  var toLocalInput = (ms) => {
+    const d = new Date(ms - new Date(ms).getTimezoneOffset() * 6e4);
+    return d.toISOString().slice(0, 16);
+  };
+  function lastTraceTime() {
+    const f = lastSets && lastSets.filtered;
+    const t2 = f && f.length ? latestFeatureTime(f) : NaN;
+    return Number.isFinite(t2) ? t2 : null;
+  }
+  function setRange(from, to) {
+    rangeFrom = from;
+    rangeTo = to;
+    $("rangeFrom").value = from == null ? "" : toLocalInput(from);
+    $("rangeTo").value = to == null ? "" : toLocalInput(to);
+    const span = from != null && to == null && lastTraceTime() != null ? lastTraceTime() - from : null;
+    $("range1h").classList.toggle("on", span === 36e5);
+    $("range24h").classList.toggle("on", span === 864e5);
+    $("rangeAll").classList.toggle("on", from == null && to == null);
+    if (lastSets) {
+      app.followPosition = false;
+      updateFollowBtn();
+      camera.request("range");
+      drawTraceSets(lastSets);
+    }
+    redrawOverlays();
+  }
+  $("rangeFrom").onchange = () => {
+    const v = $("rangeFrom").value;
+    setRange(v ? new Date(v).getTime() : null, rangeTo);
+  };
+  $("rangeTo").onchange = () => {
+    const v = $("rangeTo").value;
+    setRange(rangeFrom, v ? new Date(v).getTime() + 59999 : null);
+  };
+  $("range1h").onclick = () => {
+    const t2 = lastTraceTime();
+    if (t2 != null) setRange(t2 - 36e5, null);
+  };
+  $("range24h").onclick = () => {
+    const t2 = lastTraceTime();
+    if (t2 != null) setRange(t2 - 864e5, null);
+  };
+  $("rangeAll").onclick = () => setRange(null, null);
+  var BIG_TRACE_POINTS = 5e3;
+  async function drawTraceSetsBusy(allSets) {
+    const n = (allSets.filtered || []).length + (allSets.raw || []).length;
+    if (n < BIG_TRACE_POINTS) {
+      drawTraceSets(allSets);
+      return;
+    }
+    await busy.run(t("busy_drawing", { n }), async () => {
+      await nextFrame();
+      drawTraceSets(allSets);
+    }, { delayMs: 0, errorText: (e) => t("err_drawing", { error: e.message }), swallow: true });
+  }
+  function layerWhenShown(fill2) {
+    const layer = L.layerGroup();
+    const onAdd = layer.onAdd;
+    layer.onAdd = function(m) {
+      layer.onAdd = onAdd;
+      fill2(layer);
+      return this;
+    };
+    return layer;
+  }
+  function drawTraceSets(allSets) {
+    const sets = applyRange(allSets);
+    const ri = $("rangeInfo");
+    if (ri) {
+      const active = rangeFrom != null || rangeTo != null;
+      ri.hidden = !active;
+      if (active) ri.textContent = t("range_info", { n: sets.filtered.length, total: allSets.filtered.length }) + (sets.filtered.length ? "" : t("range_info_empty"));
+    }
+    clearTrace();
+    lastSets = allSets;
+    queueMicrotask(syncParking);
+    noRawOnPhone = !!allSets.noRaw;
+    updateRawButton();
+    showFolders();
+    filteredPtsArr = toPtsLocal(sets.filtered, rangeNumbers(allSets.filtered));
+    rawPtsArr = toPtsLocal(sets.raw || [], rangeNumbers(allSets.raw || []));
+    filteredTsSet = new Set(filteredPtsArr.map((p) => p.ts));
+    computeRejectedCauses();
+    buildRawNav();
+    if (noRawOnPhone && viewMode !== "filtered") setViewMode("filtered");
+    updateMomentControl();
+    renderGeojsonBrowsable(filteredPtsArr, rawPtsArr);
+    renderPhases();
+    const filteredPts = filteredPtsArr;
+    const rawPts = rawPtsArr;
+    const filteredTs = filteredTsSet;
+    const tip = (key, p) => () => escHtml(t(key, { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : ""));
+    const tipAt = { direction: "top", offset: [0, -6] };
+    const rawLayer = layerWhenShown((layer) => rawPts.forEach((p, i) => {
+      L.circleMarker([p.lat, p.lon], { radius: 3, color: "#d97706", fillOpacity: 0.7 }).bindTooltip(tip("map_raw_tip", p), tipAt).on("click", () => {
+        app.followPosition = false;
+        updateFollowBtn();
+        selectRaw(i);
+      }).addTo(layer);
+    }));
+    const rejectedLayer = layerWhenShown((layer) => rawPts.forEach((p) => {
+      if (!filteredTs.has(p.ts)) {
+        L.circleMarker([p.lat, p.lon], { radius: 4, color: "#dc2626", fillOpacity: 0.8 }).bindTooltip(tip("map_rejected_tip", p), tipAt).addTo(layer);
+      }
+    }));
+    const filteredLayer = L.layerGroup();
+    if (filteredPts.length) {
+      const latlngs = filteredPts.map((p) => [p.lat, p.lon]);
+      if (appMode === "murena" && activeStore && notePayloadLook(activeStore, sealedSets ? sealedSets.filtered : [])) queueMicrotask(redrawLooks);
+      const st = appMode === "murena" && activeStore ? deviceStyle(activeStore) : DEVICE_STYLES[0];
+      app.mainDrawnStyle = st;
+      const live = isLive(activeStore);
+      if (!live) addHopTrace2(filteredLayer, filteredPts, (p) => userStepTo(filteredPtsArr.indexOf(p)), st, colorByMotion);
+      const cur = currentPosition(filteredPts, showAllPts);
+      const last = cur.point;
+      const acc = last.f.properties?.accuracy_m;
+      const marker = L.marker([last.lat, last.lon], { icon: frogIcon(st), keyboard: false }).addTo(filteredLayer);
+      marker.bindPopup(currentMarkerHtml(cur, escHtml(t("current_position"))));
+      app.currentFrog = marker;
+      if (acc) L.circle([last.lat, last.lon], { radius: acc, color: st.arc, opacity: 0.35, fillOpacity: 0.06 }).addTo(filteredLayer);
+      const camKey = appMode + "|" + (activeStore || "");
+      const act = cameraAction({ live, reason: camera.take(camKey) });
+      if (act === "follow") {
+        const zoom = Math.max(map.getZoom(), 14);
+        map.setView([last.lat, last.lon], zoom);
+      } else if (act === "fit") {
+        const all = [...latlngs, ...rawPts.map((p) => [p.lat, p.lon])];
+        map.fitBounds(L.polyline(all).getBounds().pad(0.2));
+      }
+      camera.moved(camKey);
+    }
+    traceLayer = filteredLayer;
+    rawLayerRef = rawLayer;
+    rejectedLayerRef = rejectedLayer;
+    syncModeLayers();
+    if ($("downloadGeojson")) $("downloadGeojson").disabled = false;
+    updateEmptyState();
+    const navPts = currentStepPts();
+    if (navPts.length) stepTo(navPts.length - 1);
+  }
+  $("followBtn").onclick = () => {
+    app.followPosition = true;
+    updateFollowBtn();
+    camera.request("follow");
+    if (sealedSets && appMode === "murena") drawTraceSets(sealedSets);
+  };
+  $("modeFiltered").onclick = () => setViewMode("filtered");
+  $("modeRaw").onclick = () => {
+    if (isLive(activeStore) && app.rawNavPts.length) {
+      app.viewPrefs = withMode(app.viewPrefs, activeStore, VIEW_TRACE);
+      savePrefs();
+      updateLiveBtn();
+      app.followPosition = false;
+      if (lastSets) drawTraceSets(lastSets);
+      redrawOverlays();
+    }
+    setViewMode("raw");
+  };
+  $("rejectedToggle").onclick = () => setRejectedVisible(!rejectedOn);
+  $("showAllPtsToggle").onclick = () => {
+    showAllPts = !showAllPts;
+    $("showAllPtsToggle").classList.toggle("on", showAllPts);
+    $("showAllPtsToggle").setAttribute("aria-pressed", String(showAllPts));
+    redrawInPlace();
+  };
+  $("motionColorToggle").onclick = () => {
+    colorByMotion = !colorByMotion;
+    $("motionColorToggle").classList.toggle("on", colorByMotion);
+    $("motionColorToggle").setAttribute("aria-pressed", String(colorByMotion));
+    syncActivityToggle();
+    redrawInPlace();
+  };
+  function redrawInPlace() {
+    const c = map.getCenter(), z = map.getZoom();
+    const keepFollow = app.followPosition;
+    app.followPosition = false;
+    if (lastSets) drawTraceSets(lastSets);
+    else if (filteredPtsArr.length && appMode === "import") drawFeatures(filteredPtsArr.map((q) => q.f));
+    redrawOverlays();
+    app.followPosition = keepFollow;
+    map.setView(c, z, { animate: false });
+  }
+  $("downloadGeojson").onclick = downloadGeojson;
+
+  // src/looks.mjs
+  var DEVICE_STYLES = [
+    { kind: "frog", name: t("animal_frog"), fill: "#3cb371", stroke: "#1d6b42", arc: "#2e8b57", pad: "#5fae7a" },
+    { kind: "toad", name: t("animal_toad"), fill: "#d99a2b", stroke: "#8a5a07", arc: "#b9770e", pad: "#e3b95f" },
+    { kind: "tadpole", name: t("animal_tadpole"), fill: "#4a90c2", stroke: "#1f5f8b", arc: "#2b6a96", pad: "#82b6da" },
+    { kind: "treefrog", name: t("animal_treefrog"), fill: "#b565d9", stroke: "#6d2f8c", arc: "#8e44ad", pad: "#cb96e2" },
+    // V-U2: the phone's eight looks (hopmap docs/STATUS-REPORT.md section 10): the same silhouettes again, each in another colour
+    { kind: "frog", name: t("animal_frog_red"), fill: "#e06c5a", stroke: "#9a3426", arc: "#c4533f", pad: "#eba194" },
+    { kind: "toad", name: t("animal_toad_teal"), fill: "#2fb5a5", stroke: "#16786d", arc: "#1f9486", pad: "#7fd3c8" },
+    { kind: "tadpole", name: t("animal_tadpole_pink"), fill: "#e07aa8", stroke: "#9c3d6c", arc: "#c45a8b", pad: "#eda9c8" },
+    { kind: "treefrog", name: t("animal_treefrog_slate"), fill: "#7b8fa3", stroke: "#3f5266", arc: "#5d7288", pad: "#a9b8c6" }
+  ];
+  var REPLAY_STYLE = { kind: "frog", fill: "#f2b705", stroke: "#a87b00" };
+  var payloadLook = /* @__PURE__ */ new Map();
+  function deviceStyle(dir) {
+    const entries = pairings.map((x) => {
+      const d = dirOf2(x.sealedPath), p = payloadLook.get(d);
+      return { key: d, wish: p ? p.wish : null, joined: p ? p.joined : null, stored: Number.isInteger(x.style) ? x.style : void 0 };
+    });
+    const idx = resolveStyles(entries, DEVICE_STYLES.length).get(dir);
+    return DEVICE_STYLES[idx === void 0 ? 0 : idx];
+  }
+  function notePayloadLook(dir, features) {
+    let best = null, bestTs = -Infinity;
+    for (const f of features || []) {
+      const pr = f && f.properties;
+      if (!pr || wishOf(pr) === null && joinedOf(pr) === null) continue;
+      const ts = Date.parse(pr.timestamp);
+      const k = Number.isFinite(ts) ? ts : 0;
+      if (k >= bestTs) {
+        best = pr;
+        bestTs = k;
+      }
+    }
+    const next = best ? { wish: wishOf(best), joined: joinedOf(best) } : null;
+    const prev = payloadLook.get(dir) || null;
+    if ((prev && prev.wish) === (next && next.wish) && (prev && prev.joined) === (next && next.joined)) return false;
+    if (next) payloadLook.set(dir, next);
+    else payloadLook.delete(dir);
+    return true;
+  }
+  function redrawLooks() {
+    redrawOverlays();
+    renderDeviceList();
+    if (appMode === "murena" && activeStore && sealedSets && app.mainDrawnStyle && deviceStyle(activeStore) !== app.mainDrawnStyle) drawTraceSets(sealedSets);
+  }
+  function assignStyles(list) {
+    const used = new Set(list.filter((x) => Number.isInteger(x.style)).map((x) => x.style % DEVICE_STYLES.length));
+    for (const x of list) {
+      if (Number.isInteger(x.style)) continue;
+      let i = 0;
+      while (used.has(i) && used.size < DEVICE_STYLES.length) i++;
+      x.style = i % DEVICE_STYLES.length;
+      used.add(x.style);
+    }
+  }
+  function frogShapes(kind, f, st) {
+    const eye = (x, y, r, pr) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#fff"/><circle cx="${x}" cy="${y}" r="${pr}" fill="#111"/>`;
+    if (kind === "toad") {
+      return `<ellipse cx="0" cy="5" rx="16" ry="9" fill="${f}" stroke="${st}" stroke-width="2"/>
+      <circle cx="-9" cy="-2" r="4.5" fill="${f}" stroke="${st}" stroke-width="2"/><circle cx="9" cy="-2" r="4.5" fill="${f}" stroke="${st}" stroke-width="2"/>
+      ${eye(-9, -3, 2, 1)}${eye(9, -3, 2, 1)}
+      <circle cx="-5" cy="6" r="1.8" fill="${st}" opacity=".55"/><circle cx="4" cy="8" r="1.8" fill="${st}" opacity=".55"/><circle cx="-11" cy="9" r="1.5" fill="${st}" opacity=".55"/><circle cx="10" cy="5" r="1.5" fill="${st}" opacity=".55"/>`;
+    }
+    if (kind === "tadpole") {
+      return `<path d="M2 4 Q6 -3 9 4 T 15 4" fill="none" stroke="${st}" stroke-width="4.5" stroke-linecap="round"/>
+      <path d="M2 4 Q6 -3 9 4 T 15 4" fill="none" stroke="${f}" stroke-width="2" stroke-linecap="round"/>
+      <circle cx="-6" cy="3" r="10" fill="${f}" stroke="${st}" stroke-width="2"/>
+      ${eye(-10, -1, 2.8, 1.2)}${eye(-2, -1, 2.8, 1.2)}`;
+    }
+    if (kind === "treefrog") {
+      return `<ellipse cx="0" cy="5" rx="11" ry="8" fill="${f}" stroke="${st}" stroke-width="2"/>
+      <circle cx="-6" cy="-5" r="6" fill="${f}" stroke="${st}" stroke-width="2"/><circle cx="6" cy="-5" r="6" fill="${f}" stroke="${st}" stroke-width="2"/>
+      ${eye(-6, -5, 3.2, 1.7)}${eye(6, -5, 3.2, 1.7)}
+      <circle cx="-13" cy="12" r="2.6" fill="#fff" fill-opacity=".85" stroke="${st}" stroke-width="1.4"/><circle cx="13" cy="12" r="2.6" fill="#fff" fill-opacity=".85" stroke="${st}" stroke-width="1.4"/>
+      <circle cx="-7" cy="14.5" r="2.2" fill="#fff" fill-opacity=".85" stroke="${st}" stroke-width="1.4"/><circle cx="7" cy="14.5" r="2.2" fill="#fff" fill-opacity=".85" stroke="${st}" stroke-width="1.4"/>`;
+    }
+    return `<ellipse cx="0" cy="4" rx="14" ry="9" fill="${f}" stroke="${st}" stroke-width="2"/>
+    <circle cx="-7" cy="-6" r="5" fill="${f}" stroke="${st}" stroke-width="2"/><circle cx="7" cy="-6" r="5" fill="${f}" stroke="${st}" stroke-width="2"/>
+    ${eye(-7, -7, 2, 1)}${eye(7, -7, 2, 1)}`;
+  }
+  function frogSvg(style, w = 36, h2 = 32) {
+    return `<svg width="${w}" height="${h2}" viewBox="-18 -14 36 32" aria-hidden="true">${frogShapes(style.kind, style.fill, style.stroke)}</svg>`;
+  }
+  function frogIcon(style = DEVICE_STYLES[0]) {
+    return L.divIcon({ className: "frog-icon", html: frogSvg(style), iconSize: [36, 32], iconAnchor: [18, 24], popupAnchor: [0, -22] });
+  }
+  function setFrogHop(marker, on) {
+    const el = marker && marker.getElement && marker.getElement();
+    if (el) el.classList.toggle("hop", !!on);
+  }
+  var ACTIVITY_COLORS = {
+    walk: colorOf("walk"),
+    run: colorOf("run"),
+    bike: colorOf("bike"),
+    vehicle: colorOf("vehicle"),
+    rest: "#7a8794",
+    parking: "#6a4c93"
+  };
+
+  // src/main.js
   var DAV_ROOT = "HopMap";
   var SEALED_NAME = VIEWER_SEALED_NAME;
-  var traceLayer = null;
   var sealedSets = null;
   var sealedMeta = null;
   var daysState = { dir: null, reads: /* @__PURE__ */ new Map(), noFiles: true, map: /* @__PURE__ */ new Map(), parking: null, phonePos: null };
@@ -5899,8 +6898,6 @@
     } catch (e) {
     }
   });
-  var camera = createCameraState();
-  var followPosition = true;
   var scanData = null;
   var activeStore = null;
   var davConnected = false;
@@ -5963,16 +6960,6 @@
     }
     return false;
   }
-  function makeActionable(el) {
-    el.tabIndex = 0;
-    el.setAttribute("role", "button");
-    el.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        el.click();
-      }
-    });
-  }
   function renderTree(node) {
     const el = $("tree");
     el.innerHTML = "";
@@ -6020,18 +7007,17 @@
   function deviceTitle(storePath) {
     return phoneName(storePath);
   }
-  var viewPrefs = { modes: {}, parkingMergeM: 30 };
   try {
-    viewPrefs = parsePrefs(localStorage.getItem("hopmap.viewPrefs"));
+    app.viewPrefs = parsePrefs(localStorage.getItem("hopmap.viewPrefs"));
   } catch (e) {
   }
   function savePrefs() {
     try {
-      localStorage.setItem("hopmap.viewPrefs", JSON.stringify(viewPrefs));
+      localStorage.setItem("hopmap.viewPrefs", JSON.stringify(app.viewPrefs));
     } catch (e) {
     }
   }
-  var isLive = (dir) => appMode === "murena" && !!dir && modeOf(viewPrefs, dir) === VIEW_LIVE;
+  var isLive = (dir) => appMode === "murena" && !!dir && modeOf(app.viewPrefs, dir) === VIEW_LIVE;
   function updateLiveBtn() {
     const b = $("liveBtn");
     if (!b) return;
@@ -6081,12 +7067,6 @@
     if (scanData) renderDeviceSelect();
     renderDeviceList();
     if (activeStore && appMode === "murena") setDevTitle("\u{1F438} " + deviceTitle(activeStore));
-  }
-  function setDevTitle(t2) {
-    const el = $("devTitle");
-    if (!el) return;
-    el.textContent = t2 || "";
-    el.hidden = !t2;
   }
   function collectStores(node, out = []) {
     if (node.type === "dir") {
@@ -6302,7 +7282,7 @@
       if (!show && map.hasLayer(o.layer)) map.removeLayer(o.layer);
     }
     syncModeLayers();
-    for (const l of [stepMarker, selCircle, replay && replay.marker]) {
+    for (const l of [app.stepMarker, app.selCircle, replay && replay.marker]) {
       if (!l) continue;
       if (mainHidden() && map.hasLayer(l)) map.removeLayer(l);
       else if (!mainHidden() && !map.hasLayer(l)) l.addTo(map);
@@ -6402,900 +7382,10 @@
     else if (e.target.closest(".dev-eye")) setDeviceVisible(dir, hiddenDevices.has(dir));
     else if (e.target.closest(".dev-pick")) selectStore(dir);
   };
-  var busy = createBusy({
-    render: (lines) => {
-      const el = $("busyLine");
-      if (!el) return;
-      el.hidden = !lines.length;
-      el.textContent = lines.length ? lines[lines.length - 1] : "";
-    },
-    onError: (text2) => setStatus(text2, "err")
-  });
-  $("fitBtn").onclick = () => {
-    const b = L.latLngBounds([]);
-    const add = (pts) => {
-      for (const p of pts) b.extend([p.lat, p.lon]);
-    };
-    if (!mainHidden()) add(viewMode === "raw" && rawPtsArr.length ? rawPtsArr : filteredPtsArr);
-    for (const [dir, o] of overlays) if (!hiddenDevices.has(dir)) add(o.pts);
-    if (b.isValid()) map.fitBounds(b.pad(0.2));
-  };
-  var noRawOnPhone = false;
-  var rawLayerRef = null;
-  var rejectedLayerRef = null;
-  var stepIdx = -1;
-  var stepMarker = null;
-  var viewMode = "filtered";
-  var rejectedOn = true;
-  var filteredPtsArr = [];
-  var rawPtsArr = [];
-  var filteredTsSet = /* @__PURE__ */ new Set();
-  var rejectedCauseMap = /* @__PURE__ */ new Map();
-  var rawNavPts = [];
-  var provGroups = /* @__PURE__ */ new Map();
-  var rawIdxOf = /* @__PURE__ */ new Map();
-  var DEVICE_STYLES = [
-    { kind: "frog", name: t("animal_frog"), fill: "#3cb371", stroke: "#1d6b42", arc: "#2e8b57", pad: "#5fae7a" },
-    { kind: "toad", name: t("animal_toad"), fill: "#d99a2b", stroke: "#8a5a07", arc: "#b9770e", pad: "#e3b95f" },
-    { kind: "tadpole", name: t("animal_tadpole"), fill: "#4a90c2", stroke: "#1f5f8b", arc: "#2b6a96", pad: "#82b6da" },
-    { kind: "treefrog", name: t("animal_treefrog"), fill: "#b565d9", stroke: "#6d2f8c", arc: "#8e44ad", pad: "#cb96e2" },
-    // V-U2: the phone's eight looks (hopmap docs/STATUS-REPORT.md section 10): the same silhouettes again, each in another colour
-    { kind: "frog", name: t("animal_frog_red"), fill: "#e06c5a", stroke: "#9a3426", arc: "#c4533f", pad: "#eba194" },
-    { kind: "toad", name: t("animal_toad_teal"), fill: "#2fb5a5", stroke: "#16786d", arc: "#1f9486", pad: "#7fd3c8" },
-    { kind: "tadpole", name: t("animal_tadpole_pink"), fill: "#e07aa8", stroke: "#9c3d6c", arc: "#c45a8b", pad: "#eda9c8" },
-    { kind: "treefrog", name: t("animal_treefrog_slate"), fill: "#7b8fa3", stroke: "#3f5266", arc: "#5d7288", pad: "#a9b8c6" }
-  ];
-  var REPLAY_STYLE = { kind: "frog", fill: "#f2b705", stroke: "#a87b00" };
-  var payloadLook = /* @__PURE__ */ new Map();
-  function deviceStyle(dir) {
-    const entries = pairings.map((x) => {
-      const d = dirOf2(x.sealedPath), p = payloadLook.get(d);
-      return { key: d, wish: p ? p.wish : null, joined: p ? p.joined : null, stored: Number.isInteger(x.style) ? x.style : void 0 };
-    });
-    const idx = resolveStyles(entries, DEVICE_STYLES.length).get(dir);
-    return DEVICE_STYLES[idx === void 0 ? 0 : idx];
-  }
-  function notePayloadLook(dir, features) {
-    let best = null, bestTs = -Infinity;
-    for (const f of features || []) {
-      const pr = f && f.properties;
-      if (!pr || wishOf(pr) === null && joinedOf(pr) === null) continue;
-      const ts = Date.parse(pr.timestamp);
-      const k = Number.isFinite(ts) ? ts : 0;
-      if (k >= bestTs) {
-        best = pr;
-        bestTs = k;
-      }
-    }
-    const next = best ? { wish: wishOf(best), joined: joinedOf(best) } : null;
-    const prev = payloadLook.get(dir) || null;
-    if ((prev && prev.wish) === (next && next.wish) && (prev && prev.joined) === (next && next.joined)) return false;
-    if (next) payloadLook.set(dir, next);
-    else payloadLook.delete(dir);
-    return true;
-  }
-  var mainDrawnStyle = null;
-  function redrawLooks() {
-    redrawOverlays();
-    renderDeviceList();
-    if (appMode === "murena" && activeStore && sealedSets && mainDrawnStyle && deviceStyle(activeStore) !== mainDrawnStyle) drawTraceSets(sealedSets);
-  }
-  function assignStyles(list) {
-    const used = new Set(list.filter((x) => Number.isInteger(x.style)).map((x) => x.style % DEVICE_STYLES.length));
-    for (const x of list) {
-      if (Number.isInteger(x.style)) continue;
-      let i = 0;
-      while (used.has(i) && used.size < DEVICE_STYLES.length) i++;
-      x.style = i % DEVICE_STYLES.length;
-      used.add(x.style);
-    }
-  }
-  function frogShapes(kind, f, st) {
-    const eye = (x, y, r, pr) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#fff"/><circle cx="${x}" cy="${y}" r="${pr}" fill="#111"/>`;
-    if (kind === "toad") {
-      return `<ellipse cx="0" cy="5" rx="16" ry="9" fill="${f}" stroke="${st}" stroke-width="2"/>
-      <circle cx="-9" cy="-2" r="4.5" fill="${f}" stroke="${st}" stroke-width="2"/><circle cx="9" cy="-2" r="4.5" fill="${f}" stroke="${st}" stroke-width="2"/>
-      ${eye(-9, -3, 2, 1)}${eye(9, -3, 2, 1)}
-      <circle cx="-5" cy="6" r="1.8" fill="${st}" opacity=".55"/><circle cx="4" cy="8" r="1.8" fill="${st}" opacity=".55"/><circle cx="-11" cy="9" r="1.5" fill="${st}" opacity=".55"/><circle cx="10" cy="5" r="1.5" fill="${st}" opacity=".55"/>`;
-    }
-    if (kind === "tadpole") {
-      return `<path d="M2 4 Q6 -3 9 4 T 15 4" fill="none" stroke="${st}" stroke-width="4.5" stroke-linecap="round"/>
-      <path d="M2 4 Q6 -3 9 4 T 15 4" fill="none" stroke="${f}" stroke-width="2" stroke-linecap="round"/>
-      <circle cx="-6" cy="3" r="10" fill="${f}" stroke="${st}" stroke-width="2"/>
-      ${eye(-10, -1, 2.8, 1.2)}${eye(-2, -1, 2.8, 1.2)}`;
-    }
-    if (kind === "treefrog") {
-      return `<ellipse cx="0" cy="5" rx="11" ry="8" fill="${f}" stroke="${st}" stroke-width="2"/>
-      <circle cx="-6" cy="-5" r="6" fill="${f}" stroke="${st}" stroke-width="2"/><circle cx="6" cy="-5" r="6" fill="${f}" stroke="${st}" stroke-width="2"/>
-      ${eye(-6, -5, 3.2, 1.7)}${eye(6, -5, 3.2, 1.7)}
-      <circle cx="-13" cy="12" r="2.6" fill="#fff" fill-opacity=".85" stroke="${st}" stroke-width="1.4"/><circle cx="13" cy="12" r="2.6" fill="#fff" fill-opacity=".85" stroke="${st}" stroke-width="1.4"/>
-      <circle cx="-7" cy="14.5" r="2.2" fill="#fff" fill-opacity=".85" stroke="${st}" stroke-width="1.4"/><circle cx="7" cy="14.5" r="2.2" fill="#fff" fill-opacity=".85" stroke="${st}" stroke-width="1.4"/>`;
-    }
-    return `<ellipse cx="0" cy="4" rx="14" ry="9" fill="${f}" stroke="${st}" stroke-width="2"/>
-    <circle cx="-7" cy="-6" r="5" fill="${f}" stroke="${st}" stroke-width="2"/><circle cx="7" cy="-6" r="5" fill="${f}" stroke="${st}" stroke-width="2"/>
-    ${eye(-7, -7, 2, 1)}${eye(7, -7, 2, 1)}`;
-  }
-  function frogSvg(style, w = 36, h2 = 32) {
-    return `<svg width="${w}" height="${h2}" viewBox="-18 -14 36 32" aria-hidden="true">${frogShapes(style.kind, style.fill, style.stroke)}</svg>`;
-  }
-  function frogIcon(style = DEVICE_STYLES[0]) {
-    return L.divIcon({ className: "frog-icon", html: frogSvg(style), iconSize: [36, 32], iconAnchor: [18, 24], popupAnchor: [0, -22] });
-  }
-  function setFrogHop(marker, on) {
-    const el = marker && marker.getElement && marker.getElement();
-    if (el) el.classList.toggle("hop", !!on);
-  }
-  var ACTIVITY_COLORS = {
-    walk: colorOf("walk"),
-    run: colorOf("run"),
-    bike: colorOf("bike"),
-    vehicle: colorOf("vehicle"),
-    rest: "#7a8794",
-    parking: "#6a4c93"
-  };
-  var colorByMotion = false;
-  function syncActivityToggle() {
-    const has = traceHasPhases();
-    const btn = $("motionColorToggle"), lg = $("motionLegend");
-    if (btn) btn.hidden = !has;
-    if (lg) {
-      lg.hidden = !(has && colorByMotion);
-      lg.innerHTML = Object.keys(ACTIVITY_COLORS).map((a) => `<span><i style="background:${ACTIVITY_COLORS[a]}"></i>${escHtml(actMeta(a).label)}</span>`).join("");
-    }
-  }
-  var showAllPts = false;
-  function padLabel(p) {
-    const props = p.f.properties || {};
-    const c = pointClass(p);
-    return "#" + p.num + (p.ts ? " " + fmtTs(p.dts || p.ts) : "") + (props.accuracy_m ? ` \xB1${Math.round(props.accuracy_m)} m` : "") + (c.nonGps ? t("pad_not_gps", { provider: props.provider }) : "") + (c.coarse ? t("pad_coarse") : "") + (pointSourceText(p) ? " - " + pointSourceText(p) : "");
-  }
-  function addHopTrace2(layer, pts, onPadClick, style = DEVICE_STYLES[0], byActivity = false) {
-    return addHopTrace(L, map, layer, drawnPoints(pts, showAllPts), {
-      style,
-      byActivity,
-      activityColors: ACTIVITY_COLORS,
-      onPadClick,
-      label: padLabel,
-      gapReasonText: gapReasonWords
-    });
-  }
-  function currentMarkerHtml(cur, title) {
-    const p = cur.point;
-    const acc = p.f.properties?.accuracy_m;
-    const ni = cur.newerIgnored;
-    const src = pointSourceText(p);
-    return `<b>${title}</b> #${p.num}<br>${seenHtml(p)}` + (acc ? "<br>" + escHtml(t("popup_accuracy", { m: Math.round(acc) })) : "") + (src ? "<br>" + escHtml(t("popup_source", { source: src })) : "") + (ni ? `<br><i>${escHtml(t("popup_newer", { n: ni.num, at: fmtTs(ni.dts || ni.ts), acc: ni.f.properties?.accuracy_m ? `, \xB1${Math.round(ni.f.properties.accuracy_m)} m` : "" }))}</i>` : "");
-  }
-  function updateEmptyState() {
-    const el = $("emptyState");
-    if (el) el.hidden = !(appMode === "murena" && !traceLayer && !paired);
-  }
-  function clearTrace() {
-    lastSets = null;
-    momentReset();
-    stopReplay();
-    rejectedCauseMap.clear();
-    activePhase = -1;
-    if (phaseLayer && map) {
-      map.removeLayer(phaseLayer);
-      phaseLayer = null;
-    }
-    if (traceLayer) {
-      map.removeLayer(traceLayer);
-      traceLayer = null;
-    }
-    if (rawLayerRef) {
-      map.removeLayer(rawLayerRef);
-      rawLayerRef = null;
-    }
-    if (rejectedLayerRef) {
-      map.removeLayer(rejectedLayerRef);
-      rejectedLayerRef = null;
-    }
-    removeWatchMarker();
-    currentFrog = null;
-    if (stepMarker) {
-      map.removeLayer(stepMarker);
-      stepMarker = null;
-    }
-    if (selCircle) {
-      map.removeLayer(selCircle);
-      selCircle = null;
-    }
-    updateEmptyState();
-  }
-  var momentIdx = null;
-  var momentPoints = [];
-  var momentLayer = null;
-  function momentPts() {
-    return viewMode === "raw" ? rawNavPts : drawnPoints(filteredPtsArr, showAllPts);
-  }
-  function momentClearMarks() {
-    if (momentLayer) {
-      map.removeLayer(momentLayer);
-      momentLayer = null;
-    }
-  }
-  function momentReset() {
-    momentIdx = null;
-    momentPoints = [];
-    momentClearMarks();
-    const input = $("momentInput"), btn = $("momentBtn"), info = $("momentInfo");
-    if (!input) return;
-    input.disabled = true;
-    btn.disabled = true;
-    input.min = "";
-    input.max = "";
-    info.textContent = "";
-  }
-  function updateMomentControl() {
-    const input = $("momentInput"), btn = $("momentBtn"), info = $("momentInfo");
-    if (!input) return;
-    momentPoints = momentPts();
-    momentIdx = momentIndex(momentPoints);
-    momentClearMarks();
-    if (!momentIdx.times.length) {
-      input.disabled = true;
-      btn.disabled = true;
-      input.min = "";
-      input.max = "";
-      info.textContent = t("find_moment_empty");
-      return;
-    }
-    const b = momentBounds(momentIdx.times[0], momentLastMs());
-    input.disabled = false;
-    btn.disabled = false;
-    input.min = b.minValue;
-    input.max = b.maxValue;
-    info.textContent = "";
-  }
-  function momentLastMs() {
-    let last = momentIdx.times[momentIdx.times.length - 1];
-    for (const u of momentIdx.until) if (u > last) last = u;
-    return last;
-  }
-  function findMomentNow() {
-    if (!momentIdx || !momentIdx.times.length) return;
-    const info = $("momentInfo");
-    const ms = fromInputValue($("momentInput").value);
-    if (ms == null) {
-      info.textContent = t("find_moment_bad_input");
-      return;
-    }
-    const b = momentBounds(momentIdx.times[0], momentLastMs());
-    const refused = outsideText(ms, b);
-    if (refused) {
-      momentClearMarks();
-      info.textContent = refused;
-      return;
-    }
-    const r = findInIndex(momentIdx, ms);
-    const p = momentPoints[momentIdx.src[r.index]];
-    const si = currentStepPts().indexOf(p);
-    momentClearMarks();
-    if (si >= 0) userStepTo(si);
-    const out = momentLines(r, momentIdx, ms);
-    momentLayer = L.layerGroup().addTo(map);
-    if (out.other !== null) {
-      const o = momentPoints[momentIdx.src[out.other]];
-      L.circleMarker([o.lat, o.lon], { radius: 7, color: "#51685a", weight: 3, fillColor: "#ffffff", fillOpacity: 0.9 }).bindTooltip(escHtml(out.otherText), { permanent: true, direction: "top", offset: [0, -8] }).addTo(momentLayer);
-    }
-    const acc = p.f.properties?.accuracy_m;
-    const head = t("find_moment_popup", { n: "#" + p.num, at: fmtTs(p.dts || p.ts) }) + (acc ? ", " + t("find_moment_accuracy", { m: Math.round(acc) }) : "");
-    L.popup({ autoPan: false, closeOnClick: false }).setLatLng([p.lat, p.lon]).setContent("<b>" + escHtml(head) + "</b><br>" + out.lines.map(escHtml).join("<br>")).addTo(momentLayer);
-    info.textContent = out.lines.join("\n");
-  }
-  $("momentBtn").onclick = findMomentNow;
-  $("momentInput").onkeydown = (ev) => {
-    if (ev.key === "Enter") {
-      ev.preventDefault();
-      findMomentNow();
-    }
-  };
-  var replay = null;
-  function stopReplay() {
-    if (replay?.raf) cancelAnimationFrame(replay.raf);
-    if (replay?.marker) {
-      map.removeLayer(replay.marker);
-    }
-    replay = null;
-    const pb = $("playBtn");
-    if (pb) pb.textContent = "\u25B6";
-    const bar = $("replayBar");
-    if (bar) bar.hidden = true;
-  }
-  function startReplay(pts) {
-    stopReplay();
-    if (!pts.length) return;
-    $("replayBar").hidden = false;
-    const seek = $("seek");
-    seek.max = String(pts.length - 1);
-    seek.value = "0";
-    const marker = L.marker([pts[0].lat, pts[0].lon], { icon: frogIcon(REPLAY_STYLE), keyboard: false, zIndexOffset: 500 });
-    marker.addTo(map);
-    replay = { pts, marker, raf: null, playing: false, pos: 0 };
-    updateReplayLabel();
-    $("playBtn").onclick = togglePlay;
-    seek.oninput = () => {
-      if (replay) {
-        replay.pos = parseFloat(seek.value);
-        updateReplayLabel();
-        drawReplayMarker();
-      }
-    };
-  }
-  function togglePlay() {
-    if (!replay) return;
-    replay.playing = !replay.playing;
-    $("playBtn").textContent = replay.playing ? "\u23F8" : "\u25B6";
-    setFrogHop(replay.marker, replay.playing);
-    if (replay.playing) {
-      if (replay.pos >= replay.pts.length - 1) replay.pos = 0;
-      replay.wallStart = performance.now();
-      replay.traceStart = replay.pts[Math.floor(replay.pos)].t;
-      const step = () => {
-        if (!replay || !replay.playing) return;
-        const speed = parseFloat($("speed").value);
-        const t2 = replay.traceStart + (performance.now() - replay.wallStart) * speed;
-        const pts = replay.pts;
-        let i = 0;
-        while (i < pts.length - 1 && pts[i + 1].t < t2) i++;
-        if (i >= pts.length - 1) {
-          replay.pos = pts.length - 1;
-          replay.playing = false;
-          setFrogHop(replay.marker, false);
-          $("playBtn").textContent = "\u25B6";
-          updateReplayLabel();
-          drawReplayMarker();
-          return;
-        }
-        const a = pts[i], b = pts[i + 1];
-        const f = b.t > a.t ? Math.min(1, Math.max(0, (t2 - a.t) / (b.t - a.t))) : 0;
-        replay.pos = i + f;
-        $("seek").value = String(Math.floor(replay.pos));
-        updateReplayLabel();
-        drawReplayMarker();
-        replay.raf = requestAnimationFrame(step);
-      };
-      replay.raf = requestAnimationFrame(step);
-    }
-  }
-  function drawReplayMarker() {
-    if (!replay) return;
-    const pts = replay.pts;
-    const i = Math.min(pts.length - 1, Math.floor(replay.pos));
-    const j = Math.min(pts.length - 1, i + 1);
-    const f = replay.pos - i;
-    const lat = pts[i].lat + (pts[j].lat - pts[i].lat) * f;
-    const lon = pts[i].lon + (pts[j].lon - pts[i].lon) * f;
-    replay.marker.setLatLng([lat, lon]);
-  }
-  function updateReplayLabel() {
-    if (!replay) return;
-    const pts = replay.pts;
-    const i = Math.min(pts.length - 1, Math.floor(replay.pos));
-    $("replayTime").textContent = pts[i].ts ? fmtTs(pts[i].dts || pts[i].ts) : "";
-  }
-  var API_TOKEN = window.hopmapApiToken || (/(?:^#|&)k=([0-9a-f]{16,})/.exec(location.hash || "") || [])[1] || "";
-  var apiFetch = makeApiFetch({ fetchImpl: (u, o) => fetch(u, o), token: API_TOKEN });
   var loader = createStoreLoader({ apiFetch, reader: sealReader });
   function forgetFiles(dir) {
     loader.forget(dir);
     dropDeviceCaches(dir, statusCache);
-  }
-  function fmtTs(ts) {
-    const d = new Date(ts);
-    if (isNaN(d)) return t("invalid_time");
-    const utc2 = d.toISOString().slice(0, 19).replace("T", " ") + " UTC";
-    return d.toLocaleString(dateLocale(), { hour12: false }) + "  (" + utc2 + ")";
-  }
-  function seenHtml(p) {
-    return t("seen_last", { at: fmtTs(p.dts || p.ts) }) + (p.fix ? "<br>" + t("seen_measured", { at: fmtTs(p.fix) }) : "");
-  }
-  function toPtsLocal(features, numOf) {
-    const pts = sortByTime((features || []).filter(isDrawablePoint).map((f) => {
-      const raw = f.properties?.timestamp;
-      const t2 = typeof raw === "number" ? raw : Date.parse(raw || "") || 0;
-      const ts = typeof raw === "number" ? new Date(raw).toISOString() : String(raw || "");
-      const dts = f.properties?.replaced_timestamp || ts;
-      return { f, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], ts, dts, t: t2, fix: lastFixIso(f.properties) };
-    }));
-    numberPoints(pts);
-    if (numOf) pts.forEach((p) => {
-      if (numOf.has(p.f)) p.num = numOf.get(p.f);
-    });
-    return pts;
-  }
-  var selCircle = null;
-  function setSelCircle(p) {
-    if (selCircle) {
-      map.removeLayer(selCircle);
-      selCircle = null;
-    }
-    const acc = p.f.properties?.accuracy_m;
-    if (acc && acc > 0) {
-      selCircle = L.circle([p.lat, p.lon], { radius: acc, color: "#f59e0b", opacity: 0.6, fillOpacity: 0.08 }).addTo(map);
-    }
-  }
-  var gjShown = null;
-  function renderGeojsonBrowsable(fPts, rPts) {
-    if (!$("geojsonRaw") || !$("geojsonSection")) return;
-    $("geojsonSection").hidden = false;
-    $("geojsonRaw").textContent = "";
-    gjShown = { fPts: fPts || [], rPts: rPts || [], written: false };
-    writeGeojson();
-  }
-  function writeGeojson() {
-    if (!gjShown || gjShown.written || !$("geojsonSection").open) return;
-    gjShown.written = true;
-    const blocks = (pts, cls, attr) => pts.map((p, i) => `<span class="${cls}" ${attr}="${i}">${escHtml(JSON.stringify(p.f, null, 2))}${i < pts.length - 1 ? "," : ""}</span>`).join("");
-    $("geojsonRaw").innerHTML = `<span class="gj-label f-label"></span>
-{
-  "type": "FeatureCollection",
-  "features": [
-${blocks(gjShown.fPts, "gj-point", "data-idx")}  ]
-}
-
-<span class="gj-label r-label"></span>
-[
-${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
-    updateGjLabels();
-  }
-  $("geojsonSection")?.addEventListener("toggle", () => {
-    writeGeojson();
-    markGeojsonPoint();
-  });
-  function markGeojsonPoint() {
-    if (!gjShown?.written || !$("geojsonSection").open) return;
-    $("geojsonRaw").querySelector(".gj-point.active")?.classList.remove("active");
-    const raw = viewMode === "raw";
-    const p = currentStepPts()[stepIdx];
-    if (!p) return;
-    const el = $("geojsonRaw").querySelector(`.gj-point[${raw ? "data-ridx" : "data-idx"}="${raw ? rawIdxOf.get(p) ?? stepIdx : stepIdx}"]`);
-    if (!el) return;
-    el.classList.add("active");
-    el.scrollIntoView({ block: "center" });
-  }
-  function updateGjLabels() {
-    const fl = document.querySelector(".gj-label.f-label");
-    const rl = document.querySelector(".gj-label.r-label");
-    if (fl) fl.textContent = t("gj_filtered", { n: filteredPtsArr.length }) + (viewMode === "filtered" ? t("gj_steps_click") : "");
-    if (rl) rl.textContent = t("gj_raw", { n: rawPtsArr.length }) + (viewMode === "raw" ? t("gj_steps") : "");
-  }
-  function currentStepPts() {
-    return viewMode === "raw" ? rawNavPts : filteredPtsArr;
-  }
-  function isProvisional(p) {
-    return !!p.f.properties?.provisional;
-  }
-  function buildRawNav() {
-    rawNavPts = [];
-    provGroups = /* @__PURE__ */ new Map();
-    rawIdxOf = new Map(rawPtsArr.map((p, i) => [p, i]));
-    let pending = [];
-    for (const p of rawPtsArr) {
-      if (isProvisional(p)) {
-        pending.push(p);
-        continue;
-      }
-      rawNavPts.push(p);
-      if (pending.length) {
-        provGroups.set(p.ts, pending);
-        pending = [];
-      }
-    }
-    if (pending.length && rawNavPts.length) {
-      const last = rawNavPts[rawNavPts.length - 1].ts;
-      provGroups.set(last, (provGroups.get(last) || []).concat(pending));
-    }
-  }
-  function isRejected(p) {
-    return viewMode === "raw" && !filteredTsSet.has(p.ts);
-  }
-  function computeRejectedCauses() {
-    rejectedCauseMap.clear();
-    if (!rawPtsArr.length || !filteredPtsArr.length) return;
-    let j = -1;
-    for (const rp of rawPtsArr) {
-      if (filteredTsSet.has(rp.ts)) continue;
-      while (j + 1 < filteredPtsArr.length && filteredPtsArr[j + 1].ts <= rp.ts) j++;
-      const ref = j >= 0 ? filteredPtsArr[j] : null;
-      rejectedCauseMap.set(rp.ts, { ref, distM: ref ? haversineM(ref.lat, ref.lon, rp.lat, rp.lon) : null });
-    }
-  }
-  function rejectionCause(p) {
-    const hit = rejectedCauseMap.get(p.ts);
-    if (hit) return hit;
-    let ref = null;
-    for (let k = filteredPtsArr.length - 1; k >= 0; k--) {
-      if (filteredPtsArr[k].ts <= p.ts) {
-        ref = filteredPtsArr[k];
-        break;
-      }
-    }
-    const cause = { ref, distM: ref ? haversineM(ref.lat, ref.lon, p.lat, p.lon) : null };
-    rejectedCauseMap.set(p.ts, cause);
-    return cause;
-  }
-  function selectRaw(i) {
-    if (!rawPtsArr.length) return;
-    if (viewMode !== "raw") setViewMode("raw");
-    const p = rawPtsArr[i];
-    let target = p;
-    if (isProvisional(p)) {
-      for (let k = i + 1; k < rawPtsArr.length; k++) {
-        if (!isProvisional(rawPtsArr[k])) {
-          target = rawPtsArr[k];
-          break;
-        }
-      }
-      if (target === p && rawNavPts.length) target = rawNavPts[rawNavPts.length - 1];
-    }
-    const ni = rawNavPts.indexOf(target);
-    if (ni >= 0) stepTo(ni);
-  }
-  function userStepTo(i) {
-    followPosition = false;
-    updateFollowBtn();
-    stepTo(i);
-  }
-  function stepTo(i) {
-    const pts = currentStepPts();
-    if (!pts.length || !map) return;
-    stepIdx = Math.max(0, Math.min(pts.length - 1, i));
-    const p = pts[stepIdx];
-    const rejected = isRejected(p);
-    if (stepMarker) {
-      map.removeLayer(stepMarker);
-      stepMarker = null;
-    }
-    stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: rejected ? "#dc2626" : "#f59e0b", weight: 3, fillColor: rejected ? "#dc2626" : "#f59e0b", fillOpacity: 0.9 }).addTo(map).bindTooltip(escHtml(`#${p.num} \u2014${fmtTs(p.dts || p.ts)}` + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : "") + (rejected ? t("tip_rejected") : "") + (viewMode === "raw" && provGroups.get(p.ts)?.length ? t("tip_provisional", { n: provGroups.get(p.ts).length }) : "")), { direction: "top" });
-    setSelCircle(p);
-    markGeojsonPoint();
-    renderPointInfo(p, rejected);
-    setStatus(t("point_status", { n: p.num, i: stepIdx + 1, total: pts.length, kind: t("kind_" + viewMode), at: fmtTs(p.dts || p.ts) }) + (p.f.properties?.accuracy_m ? t("point_status_acc", { m: Math.round(p.f.properties.accuracy_m) }) : "") + (rejected ? t("point_status_rejected") : ""), rejected ? "err" : "ok");
-    if (selCircle) map.flyToBounds(selCircle.getBounds().pad(0.2), { maxZoom: 18 });
-    else map.setView([p.lat, p.lon], Math.max(map.getZoom(), 15));
-  }
-  function renderPointInfo(p, rejected) {
-    const host = $("pointInfo");
-    if (!host) return;
-    if (!p) {
-      host.innerHTML = `<p class="hint">${escHtml(t("point_none"))}</p>`;
-      return;
-    }
-    const f = p.f || {};
-    const props = f.properties || {};
-    const coords = Array.isArray(f.geometry?.coordinates) ? f.geometry.coordinates : [];
-    const isTs = (k, v) => /timestamp|time|date/i.test(k) && typeof v === "string" && !isNaN(Date.parse(v));
-    const rows = Object.entries(props).map(([k, v]) => `<tr><td>${escHtml(k)}</td><td>${isTs(k, v) ? escHtml(fmtTs(v)) : escHtml(typeof v === "object" ? JSON.stringify(v) : String(v))}</td></tr>`);
-    if (!rows.length) rows.push(`<tr><td colspan="2" class="hint">${escHtml(t("pi_no_props"))}</td></tr>`);
-    if (pointSourceText(p)) rows.unshift(`<tr><td>${escHtml(t("pi_source"))}</td><td>${escHtml(pointSourceText(p))}</td></tr>`);
-    if (p.num) rows.unshift(`<tr><td>${escHtml(t("pi_number"))}</td><td>#${p.num} (${escHtml(t(props.row === p.num ? "pi_row_phone" : "pi_row_time"))})</td></tr>`);
-    const pts = currentStepPts();
-    let phaseLine = "";
-    const act = activityOf(p);
-    if (act) {
-      const meta = actMeta(act);
-      const extra = [Number.isInteger(props.activity_conf) ? props.activity_conf + " %" : "", props.refined === true ? t("phase_refined") : ""].filter(Boolean).join(", ");
-      phaseLine = `<div class="pt-phase cat-${act}">${meta.icon} ${escHtml(t("pi_activity", { label: meta.label }))}${extra ? " (" + escHtml(extra) + ")" : ""}</div>`;
-    }
-    let deltaLine = "";
-    if (pts.length > 1 && p.t) {
-      const parts = [];
-      if (stepIdx > 0) {
-        const prev = pts[stepIdx - 1];
-        if (prev.t) parts.push(`${escHtml(t("pi_prev"))} <b>${fmtSec((p.t - prev.t) / 1e3)}</b>`);
-      } else {
-        parts.push(`${escHtml(t("pi_prev"))} <b>\u2014</b> ${escHtml(t("pi_first"))}`);
-      }
-      if (stepIdx < pts.length - 1) {
-        const next = pts[stepIdx + 1];
-        if (next.t) parts.push(`${escHtml(t("pi_next"))} <b>${fmtSec((next.t - p.t) / 1e3)}</b>`);
-      } else {
-        parts.push(`${escHtml(t("pi_next"))} <b>\u2014</b> ${escHtml(t("pi_last"))}`);
-      }
-      deltaLine = `<div class="pt-delta">${parts.join(" &nbsp;\xB7&nbsp; ")}</div>`;
-    } else if (pts.length === 1) {
-      deltaLine = `<div class="pt-delta">${escHtml(t("pi_single"))}</div>`;
-    }
-    let rejectLine = "";
-    if (rejected) {
-      const cause = rejectionCause(p);
-      if (cause && cause.ref) {
-        const r = cause.ref;
-        rejectLine = `<div class="pt-reject">${escHtml(t("pi_rejected_vs"))} <b>${escHtml(fmtTs(r.dts || r.ts))}</b>` + (r.f.properties?.accuracy_m ? ` (\xB1${Math.round(r.f.properties.accuracy_m)} m)` : "") + `${escHtml(t("pi_distance"))} <b>${fmtMeters(cause.distM)}</b></div>`;
-      } else {
-        rejectLine = `<div class="pt-reject">${escHtml(t("pi_rejected_noref"))}</div>`;
-      }
-    }
-    let provLine = "";
-    if (viewMode === "raw" && !isProvisional(p)) {
-      const provs = provGroups.get(p.ts) || [];
-      if (provs.length) {
-        provLine = `<div class="pt-prov"><b>${escHtml(t(provs.length > 1 ? "pi_prov_many" : "pi_prov_one", { n: provs.length }))}</b>` + provs.map((q) => `<div class="pt-prov-item">\xB7 ${escHtml(fmtTs(q.dts || q.ts))}` + (q.f.properties?.accuracy_m ? ` \xB1${Math.round(q.f.properties.accuracy_m)} m` : "") + ` \u2014 ${fmtMeters(haversineM(q.lat, q.lon, p.lat, p.lon))}${escHtml(t("pi_from_final"))}` + (isRejected(q) ? escHtml(t("pi_prov_rejected")) : "") + `</div>`).join("") + `</div>`;
-      }
-    }
-    host.innerHTML = `<div class="pt-head"><b>${escHtml(t(viewMode === "raw" ? "pi_head_raw" : "pi_head_filtered", { i: stepIdx + 1, n: pts.length }))}</b><button id="ptRejectedBtn" class="mini ${rejected ? "rej" : "ok"}">${escHtml(t(rejected ? "pi_btn_rejected" : "pi_btn_kept"))}</button></div>` + phaseLine + deltaLine + rejectLine + provLine + `<table class="pt"><tr><td>${escHtml(t("pi_lat"))}</td><td>${escHtml(coords[1])}</td></tr><tr><td>${escHtml(t("pi_lon"))}</td><td>${escHtml(coords[0])}</td></tr>${rows.join("")}</table>`;
-    const b = $("ptRejectedBtn");
-    if (b) b.onclick = () => {
-      if (viewMode === "raw") setRejectedVisible(!rejectedOn);
-    };
-  }
-  function updateRawButton() {
-    const b = $("modeRaw");
-    if (!b) return;
-    b.title = noRawOnPhone ? t("raw_on_phone") : "";
-    b.style.opacity = noRawOnPhone ? "0.6" : "";
-  }
-  function setViewMode(mode) {
-    if (mode === "raw" && !rawNavPts.length) {
-      setStatus(t(noRawOnPhone ? "raw_on_phone" : rawPtsArr.length ? "raw_only_provisional" : "raw_none"), "err");
-      return;
-    }
-    viewMode = mode;
-    $("modeFiltered")?.classList.toggle("on", mode === "filtered");
-    $("modeRaw")?.classList.toggle("on", mode === "raw");
-    const rt = $("rejectedToggle");
-    if (rt) rt.disabled = mode !== "raw";
-    if (mode === "filtered") setRejectedVisible(false);
-    else {
-      setRejectedVisible(rejectedOn);
-    }
-    clearPhase();
-    syncModeLayers();
-    updateGjLabels();
-    updateMomentControl();
-    const pts = currentStepPts();
-    if (pts.length) stepTo(pts.length - 1);
-  }
-  function syncModeLayers() {
-    if (!map) return;
-    const showFiltered = viewMode === "filtered";
-    const shown = !mainHidden();
-    if (traceLayer) {
-      if (showFiltered && shown && !map.hasLayer(traceLayer)) traceLayer.addTo(map);
-      if ((!showFiltered || !shown) && map.hasLayer(traceLayer)) map.removeLayer(traceLayer);
-    }
-    if (rawLayerRef) {
-      if (!showFiltered && shown && !map.hasLayer(rawLayerRef)) rawLayerRef.addTo(map);
-      if ((showFiltered || !shown) && map.hasLayer(rawLayerRef)) map.removeLayer(rawLayerRef);
-    }
-    applyRejectedLayer();
-  }
-  function setRejectedVisible(v) {
-    rejectedOn = v;
-    const rt = $("rejectedToggle");
-    if (rt) {
-      rt.classList.toggle("on", v);
-      rt.disabled = viewMode !== "raw";
-    }
-    applyRejectedLayer();
-  }
-  function applyRejectedLayer() {
-    const layer = rejectedLayerRef;
-    if (!layer || !map) return;
-    if (viewMode === "raw" && rejectedOn && !mainHidden()) {
-      if (!map.hasLayer(layer)) layer.addTo(map);
-    } else if (map.hasLayer(layer)) map.removeLayer(layer);
-  }
-  function downloadGeojson() {
-    if (!filteredPtsArr.length && !rawPtsArr.length) {
-      setStatus(t("dl_nothing"), "err");
-      return;
-    }
-    const feats = filteredPtsArr.map((p) => p.f);
-    const rawOnly = rawPtsArr.filter((p) => !filteredTsSet.has(p.ts)).map((p) => ({ ...p.f, properties: { ...p.f.properties || {}, rejected_by_filter: true } }));
-    const fc = { type: "FeatureCollection", exportedAt: (/* @__PURE__ */ new Date()).toISOString(), features: [...feats, ...rawOnly] };
-    const blob = new Blob([JSON.stringify(fc, null, 2)], { type: "application/geo+json" });
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(blob);
-    a.download = "hopmap-trace-decrypted.geojson";
-    a.click();
-    URL.revokeObjectURL(a.href);
-    setStatus(t("dl_done", { name: "hopmap-trace-decrypted.geojson", n: feats.length, m: rawOnly.length }), "ok");
-  }
-  document.addEventListener("keydown", (e) => {
-    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT" || e.target.isContentEditable)) return;
-    if (e.key === "ArrowRight") {
-      stepTo(stepIdx + 1);
-      e.preventDefault();
-    } else if (e.key === "ArrowLeft") {
-      stepTo(stepIdx - 1);
-      e.preventDefault();
-    }
-  });
-  function drawFeatures(features) {
-    clearTrace();
-    filteredPtsArr = toPtsLocal(features);
-    noRawOnPhone = false;
-    updateRawButton();
-    rawPtsArr = [];
-    filteredTsSet = new Set(filteredPtsArr.map((p) => p.ts));
-    rawNavPts = [];
-    provGroups = /* @__PURE__ */ new Map();
-    rawIdxOf = /* @__PURE__ */ new Map();
-    renderGeojsonBrowsable(filteredPtsArr, []);
-    if (viewMode !== "filtered") setViewMode("filtered");
-    if ($("downloadGeojson")) $("downloadGeojson").disabled = !filteredPtsArr.length;
-    renderPhases();
-    const pts = filteredPtsArr;
-    if (!pts.length) return;
-    startReplay(pts);
-    traceLayer = L.layerGroup();
-    const latlngs = pts.map((p) => [p.lat, p.lon]);
-    addHopTrace2(traceLayer, pts, null, DEVICE_STYLES[0], colorByMotion);
-    const cur = currentPosition(pts, showAllPts);
-    const last = cur.point;
-    const acc = last.f.properties?.accuracy_m;
-    const marker = L.marker([last.lat, last.lon], { icon: frogIcon(), keyboard: false }).addTo(traceLayer);
-    marker.bindPopup(currentMarkerHtml(cur, escHtml(t("current_position"))));
-    if (acc) L.circle([last.lat, last.lon], { radius: acc, color: "#2e8b57", opacity: 0.35, fillOpacity: 0.06 }).addTo(traceLayer);
-    traceLayer.addTo(map);
-    updateEmptyState();
-    const act = cameraAction({ live: false, reason: camera.take("geojson") });
-    if (act === "follow") map.setView([last.lat, last.lon], Math.max(map.getZoom(), 14));
-    else if (act === "fit") map.fitBounds(L.polyline(latlngs).getBounds().pad(0.2));
-    camera.moved("geojson");
-  }
-  var rangeFrom = null;
-  var rangeTo = null;
-  var lastSets = null;
-  function ptTime(f) {
-    const raw = f.properties?.timestamp;
-    return typeof raw === "number" ? raw : Date.parse(raw || "");
-  }
-  function applyRange(sets) {
-    if (rangeFrom == null && rangeTo == null) return sets;
-    const keep = (f) => {
-      const t2 = ptTime(f);
-      return Number.isFinite(t2) && (rangeFrom == null || t2 >= rangeFrom) && (rangeTo == null || t2 <= rangeTo);
-    };
-    return { filtered: sets.filtered.filter(keep), raw: (sets.raw || []).filter(keep) };
-  }
-  function rangeNumbers(allFeatures) {
-    if (rangeFrom == null && rangeTo == null) return null;
-    return new Map(toPtsLocal(allFeatures).map((p) => [p.f, p.num]));
-  }
-  var toLocalInput = (ms) => {
-    const d = new Date(ms - new Date(ms).getTimezoneOffset() * 6e4);
-    return d.toISOString().slice(0, 16);
-  };
-  function lastTraceTime() {
-    const f = lastSets && lastSets.filtered;
-    const t2 = f && f.length ? latestFeatureTime(f) : NaN;
-    return Number.isFinite(t2) ? t2 : null;
-  }
-  function setRange(from, to) {
-    rangeFrom = from;
-    rangeTo = to;
-    $("rangeFrom").value = from == null ? "" : toLocalInput(from);
-    $("rangeTo").value = to == null ? "" : toLocalInput(to);
-    const span = from != null && to == null && lastTraceTime() != null ? lastTraceTime() - from : null;
-    $("range1h").classList.toggle("on", span === 36e5);
-    $("range24h").classList.toggle("on", span === 864e5);
-    $("rangeAll").classList.toggle("on", from == null && to == null);
-    if (lastSets) {
-      followPosition = false;
-      updateFollowBtn();
-      camera.request("range");
-      drawTraceSets(lastSets);
-    }
-    redrawOverlays();
-  }
-  $("rangeFrom").onchange = () => {
-    const v = $("rangeFrom").value;
-    setRange(v ? new Date(v).getTime() : null, rangeTo);
-  };
-  $("rangeTo").onchange = () => {
-    const v = $("rangeTo").value;
-    setRange(rangeFrom, v ? new Date(v).getTime() + 59999 : null);
-  };
-  $("range1h").onclick = () => {
-    const t2 = lastTraceTime();
-    if (t2 != null) setRange(t2 - 36e5, null);
-  };
-  $("range24h").onclick = () => {
-    const t2 = lastTraceTime();
-    if (t2 != null) setRange(t2 - 864e5, null);
-  };
-  $("rangeAll").onclick = () => setRange(null, null);
-  var BIG_TRACE_POINTS = 5e3;
-  async function drawTraceSetsBusy(allSets) {
-    const n = (allSets.filtered || []).length + (allSets.raw || []).length;
-    if (n < BIG_TRACE_POINTS) {
-      drawTraceSets(allSets);
-      return;
-    }
-    await busy.run(t("busy_drawing", { n }), async () => {
-      await nextFrame();
-      drawTraceSets(allSets);
-    }, { delayMs: 0, errorText: (e) => t("err_drawing", { error: e.message }), swallow: true });
-  }
-  function layerWhenShown(fill2) {
-    const layer = L.layerGroup();
-    const onAdd = layer.onAdd;
-    layer.onAdd = function(m) {
-      layer.onAdd = onAdd;
-      fill2(layer);
-      return this;
-    };
-    return layer;
-  }
-  function drawTraceSets(allSets) {
-    const sets = applyRange(allSets);
-    const ri = $("rangeInfo");
-    if (ri) {
-      const active = rangeFrom != null || rangeTo != null;
-      ri.hidden = !active;
-      if (active) ri.textContent = t("range_info", { n: sets.filtered.length, total: allSets.filtered.length }) + (sets.filtered.length ? "" : t("range_info_empty"));
-    }
-    clearTrace();
-    lastSets = allSets;
-    queueMicrotask(syncParking);
-    noRawOnPhone = !!allSets.noRaw;
-    updateRawButton();
-    showFolders();
-    filteredPtsArr = toPtsLocal(sets.filtered, rangeNumbers(allSets.filtered));
-    rawPtsArr = toPtsLocal(sets.raw || [], rangeNumbers(allSets.raw || []));
-    filteredTsSet = new Set(filteredPtsArr.map((p) => p.ts));
-    computeRejectedCauses();
-    buildRawNav();
-    if (noRawOnPhone && viewMode !== "filtered") setViewMode("filtered");
-    updateMomentControl();
-    renderGeojsonBrowsable(filteredPtsArr, rawPtsArr);
-    renderPhases();
-    const filteredPts = filteredPtsArr;
-    const rawPts = rawPtsArr;
-    const filteredTs = filteredTsSet;
-    const tip = (key, p) => () => escHtml(t(key, { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : ""));
-    const tipAt = { direction: "top", offset: [0, -6] };
-    const rawLayer = layerWhenShown((layer) => rawPts.forEach((p, i) => {
-      L.circleMarker([p.lat, p.lon], { radius: 3, color: "#d97706", fillOpacity: 0.7 }).bindTooltip(tip("map_raw_tip", p), tipAt).on("click", () => {
-        followPosition = false;
-        updateFollowBtn();
-        selectRaw(i);
-      }).addTo(layer);
-    }));
-    const rejectedLayer = layerWhenShown((layer) => rawPts.forEach((p) => {
-      if (!filteredTs.has(p.ts)) {
-        L.circleMarker([p.lat, p.lon], { radius: 4, color: "#dc2626", fillOpacity: 0.8 }).bindTooltip(tip("map_rejected_tip", p), tipAt).addTo(layer);
-      }
-    }));
-    const filteredLayer = L.layerGroup();
-    if (filteredPts.length) {
-      const latlngs = filteredPts.map((p) => [p.lat, p.lon]);
-      if (appMode === "murena" && activeStore && notePayloadLook(activeStore, sealedSets ? sealedSets.filtered : [])) queueMicrotask(redrawLooks);
-      const st = appMode === "murena" && activeStore ? deviceStyle(activeStore) : DEVICE_STYLES[0];
-      mainDrawnStyle = st;
-      const live = isLive(activeStore);
-      if (!live) addHopTrace2(filteredLayer, filteredPts, (p) => userStepTo(filteredPtsArr.indexOf(p)), st, colorByMotion);
-      const cur = currentPosition(filteredPts, showAllPts);
-      const last = cur.point;
-      const acc = last.f.properties?.accuracy_m;
-      const marker = L.marker([last.lat, last.lon], { icon: frogIcon(st), keyboard: false }).addTo(filteredLayer);
-      marker.bindPopup(currentMarkerHtml(cur, escHtml(t("current_position"))));
-      currentFrog = marker;
-      if (acc) L.circle([last.lat, last.lon], { radius: acc, color: st.arc, opacity: 0.35, fillOpacity: 0.06 }).addTo(filteredLayer);
-      const camKey = appMode + "|" + (activeStore || "");
-      const act = cameraAction({ live, reason: camera.take(camKey) });
-      if (act === "follow") {
-        const zoom = Math.max(map.getZoom(), 14);
-        map.setView([last.lat, last.lon], zoom);
-      } else if (act === "fit") {
-        const all = [...latlngs, ...rawPts.map((p) => [p.lat, p.lon])];
-        map.fitBounds(L.polyline(all).getBounds().pad(0.2));
-      }
-      camera.moved(camKey);
-    }
-    traceLayer = filteredLayer;
-    rawLayerRef = rawLayer;
-    rejectedLayerRef = rejectedLayer;
-    syncModeLayers();
-    if ($("downloadGeojson")) $("downloadGeojson").disabled = false;
-    updateEmptyState();
-    const navPts = currentStepPts();
-    if (navPts.length) stepTo(navPts.length - 1);
   }
   async function importGeojsonText(name, j) {
     const all = j && j.type === "FeatureCollection" && Array.isArray(j.features) ? j.features : j && j.type === "Feature" ? [j] : [];
@@ -7454,14 +7544,6 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     tm.onclick = () => show("murena");
     show("murena");
   }
-  function haversineM(lat1, lon1, lat2, lon2) {
-    const R2 = 6371e3, rad2 = Math.PI / 180;
-    const dLat = (lat2 - lat1) * rad2, dLon = (lon2 - lon1) * rad2;
-    const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad2) * Math.cos(lat2 * rad2) * Math.sin(dLon / 2) ** 2;
-    return 2 * R2 * Math.asin(Math.sqrt(a));
-  }
-  var fmtSec = (s) => s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`;
-  var fmtMeters = (m) => m >= 1e3 ? num(m / 1e3, 2) + " km" : Math.round(m) + " m";
   var ACT_META = {
     walk: { icon: "\u{1F6B6}", label: t("act_walk") },
     run: { icon: "\u{1F3C3}", label: t("act_run") },
@@ -7473,8 +7555,6 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
   };
   var actMeta = (a) => ACT_META[a] || ACT_META.unknown;
   var lastPhases = [];
-  var phaseLayer = null;
-  var activePhase = -1;
   var phaseTimeText = (ms) => new Date(ms).toLocaleTimeString(dateLocale(), { hour12: false });
   var phasePeriodText = (c) => `${new Date(c.t0).toLocaleString(dateLocale(), { hour12: false })} \u2192 ${phaseTimeText(c.t1)}`;
   function phaseNumbersText(c) {
@@ -7493,7 +7573,7 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     return parts.join(" \xB7 ");
   }
   function phasePoints() {
-    return viewMode === "raw" ? rawNavPts.length ? rawNavPts : rawPtsArr : filteredPtsArr;
+    return viewMode === "raw" ? app.rawNavPts.length ? app.rawNavPts : rawPtsArr : filteredPtsArr;
   }
   function traceHasPhases() {
     return hasLabels(phasePoints());
@@ -7557,53 +7637,53 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     }
     host.innerHTML = `<h3>${escHtml(t("phases_dock_title"))} <span class="hint">${escHtml(t("phases_dock_hint"))}</span></h3>` + lastPhases.map((c, n) => {
       const meta = actMeta(c.activity);
-      return `<div class="phase-mini cat-${escHtml(c.activity)}${activePhase === n ? " active" : ""}" data-phase="${n}"><span class="phase-icon">${meta.icon}</span> <b>#${n + 1} ${escHtml(meta.label)}</b><span class="phase-meta">${escHtml(t("phases_pts", { n: c.count }))} \xB7 ${escHtml(phaseTimeText(c.t0))}\u2192${escHtml(phaseTimeText(c.t1))}</span></div>`;
+      return `<div class="phase-mini cat-${escHtml(c.activity)}${app.activePhase === n ? " active" : ""}" data-phase="${n}"><span class="phase-icon">${meta.icon}</span> <b>#${n + 1} ${escHtml(meta.label)}</b><span class="phase-meta">${escHtml(t("phases_pts", { n: c.count }))} \xB7 ${escHtml(phaseTimeText(c.t0))}\u2192${escHtml(phaseTimeText(c.t1))}</span></div>`;
     }).join("");
     host.querySelectorAll(".phase-mini").forEach((el) => {
       el.onclick = () => togglePhase(+el.dataset.phase);
       makeActionable(el);
     });
-    document.querySelectorAll(".phase-step").forEach((el, i) => el.classList.toggle("active", i === activePhase));
+    document.querySelectorAll(".phase-step").forEach((el, i) => el.classList.toggle("active", i === app.activePhase));
   }
   function togglePhase(n) {
-    if (!map || activePhase === n) {
+    if (!map || app.activePhase === n) {
       clearPhase();
       return;
     }
     const ph = lastPhases[n];
     if (!ph) return;
-    activePhase = n;
-    if (phaseLayer) {
-      map.removeLayer(phaseLayer);
-      phaseLayer = null;
+    app.activePhase = n;
+    if (app.phaseLayer) {
+      map.removeLayer(app.phaseLayer);
+      app.phaseLayer = null;
     }
-    phaseLayer = L.layerGroup();
+    app.phaseLayer = L.layerGroup();
     const latlngs = ph.points.map((p) => [p.lat, p.lon]);
-    L.polyline(latlngs, { color: "#7c3aed", weight: 5, opacity: 0.85 }).addTo(phaseLayer);
+    L.polyline(latlngs, { color: "#7c3aed", weight: 5, opacity: 0.85 }).addTo(app.phaseLayer);
     ph.points.forEach((p) => {
-      L.circleMarker([p.lat, p.lon], { radius: 6, color: "#7c3aed", fillOpacity: 0.9 }).bindTooltip(escHtml(fmtTs(p.dts || p.ts)), { direction: "top" }).addTo(phaseLayer);
+      L.circleMarker([p.lat, p.lon], { radius: 6, color: "#7c3aed", fillOpacity: 0.9 }).bindTooltip(escHtml(fmtTs(p.dts || p.ts)), { direction: "top" }).addTo(app.phaseLayer);
     });
     if (traceLayer && map.hasLayer(traceLayer)) map.removeLayer(traceLayer);
     if (rawLayerRef && map.hasLayer(rawLayerRef)) map.removeLayer(rawLayerRef);
     if (rejectedLayerRef && map.hasLayer(rejectedLayerRef)) map.removeLayer(rejectedLayerRef);
-    phaseLayer.addTo(map);
-    map.fitBounds(phaseLayer.getBounds().pad(0.2));
+    app.phaseLayer.addTo(map);
+    map.fitBounds(app.phaseLayer.getBounds().pad(0.2));
     renderPhaseTimeline();
     renderPhasesView();
     setStatus(t("phase_isolated", { n: n + 1, count: ph.count }), "ok");
   }
   function clearPhase() {
-    activePhase = -1;
-    if (phaseLayer && map) {
-      map.removeLayer(phaseLayer);
-      phaseLayer = null;
+    app.activePhase = -1;
+    if (app.phaseLayer && map) {
+      map.removeLayer(app.phaseLayer);
+      app.phaseLayer = null;
     }
     syncModeLayers();
     renderPhaseTimeline();
     renderPhasesView();
   }
   function renderPhasesView() {
-    if (activePhase >= 0 && lastPhases[activePhase]) showPhaseDetail(activePhase);
+    if (app.activePhase >= 0 && lastPhases[app.activePhase]) showPhaseDetail(app.activePhase);
     else renderPhases();
   }
   function showPhaseDetail(n) {
@@ -7729,7 +7809,6 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     $("viewDays") && ($("viewDays").onclick = () => showView("days"));
     $("viewStats") && ($("viewStats").onclick = () => showView("stats"));
   }
-  var kv = (k, v) => `<div><b>${escHtml(k)}</b></div><div>${escHtml(String(v))}</div>`;
   function renderAnalysis(name) {
     const j = backups[name];
     const rv = $("reportView");
@@ -7888,12 +7967,6 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
       ${row(t("cmp_intervals"), `${r.settings.intervalVehicle}/${r.settings.intervalWalking}/${r.settings.intervalStopped}`, `${c.settings.intervalVehicle}/${c.settings.intervalWalking}/${c.settings.intervalStopped}`)}
     </table>`;
   }
-  function setStatus(msg, cls) {
-    const s = $("davStatus");
-    if (!s) return;
-    s.textContent = msg;
-    s.className = "status " + (cls || "");
-  }
   $("refreshBtn").onclick = () => {
     forcePoll = true;
     refreshScan();
@@ -7931,24 +8004,6 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     renderPhases();
   };
   $("refSelect").onchange = () => renderCompare();
-  $("followBtn").onclick = () => {
-    followPosition = true;
-    updateFollowBtn();
-    camera.request("follow");
-    if (sealedSets && appMode === "murena") drawTraceSets(sealedSets);
-  };
-  $("modeFiltered").onclick = () => setViewMode("filtered");
-  $("modeRaw").onclick = () => {
-    if (isLive(activeStore) && rawNavPts.length) {
-      viewPrefs = withMode(viewPrefs, activeStore, VIEW_TRACE);
-      savePrefs();
-      updateLiveBtn();
-      followPosition = false;
-      if (lastSets) drawTraceSets(lastSets);
-      redrawOverlays();
-    }
-    setViewMode("raw");
-  };
   $("deviceSelect").onchange = (e) => {
     if (e.target.value) selectStore(e.target.value);
   };
@@ -8399,50 +8454,25 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     await refreshScan();
     if (!await told) setStatus(t("signin_left"), "err");
   };
-  $("rejectedToggle").onclick = () => setRejectedVisible(!rejectedOn);
-  $("showAllPtsToggle").onclick = () => {
-    showAllPts = !showAllPts;
-    $("showAllPtsToggle").classList.toggle("on", showAllPts);
-    $("showAllPtsToggle").setAttribute("aria-pressed", String(showAllPts));
-    redrawInPlace();
-  };
   $("liveBtn").onclick = () => {
     if (!activeStore || appMode !== "murena") return;
-    viewPrefs = withMode(viewPrefs, activeStore, isLive(activeStore) ? VIEW_TRACE : VIEW_LIVE);
+    app.viewPrefs = withMode(app.viewPrefs, activeStore, isLive(activeStore) ? VIEW_TRACE : VIEW_LIVE);
     savePrefs();
     updateLiveBtn();
     syncParking();
     if (isLive(activeStore) && viewMode !== "filtered") setViewMode("filtered");
-    followPosition = false;
+    app.followPosition = false;
     camera.request("open");
     if (lastSets) drawTraceSets(lastSets);
     redrawOverlays();
   };
   $("parkMergeM").onchange = () => {
-    viewPrefs = withParkingMerge(viewPrefs, $("parkMergeM").value);
-    $("parkMergeM").value = viewPrefs.parkingMergeM;
+    app.viewPrefs = withParkingMerge(app.viewPrefs, $("parkMergeM").value);
+    $("parkMergeM").value = app.viewPrefs.parkingMergeM;
     savePrefs();
     syncParking();
   };
-  $("parkMergeM").value = viewPrefs.parkingMergeM;
-  $("motionColorToggle").onclick = () => {
-    colorByMotion = !colorByMotion;
-    $("motionColorToggle").classList.toggle("on", colorByMotion);
-    $("motionColorToggle").setAttribute("aria-pressed", String(colorByMotion));
-    syncActivityToggle();
-    redrawInPlace();
-  };
-  function redrawInPlace() {
-    const c = map.getCenter(), z = map.getZoom();
-    const keepFollow = followPosition;
-    followPosition = false;
-    if (lastSets) drawTraceSets(lastSets);
-    else if (filteredPtsArr.length && appMode === "import") drawFeatures(filteredPtsArr.map((q) => q.f));
-    redrawOverlays();
-    followPosition = keepFollow;
-    map.setView(c, z, { animate: false });
-  }
-  $("downloadGeojson").onclick = downloadGeojson;
+  $("parkMergeM").value = app.viewPrefs.parkingMergeM;
   $("exportGpxRange").onclick = () => exportRange();
   function toggleDock(cls) {
     document.body.classList.toggle(cls);
@@ -8542,14 +8572,13 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
   var statusBusy = false;
   var watchMarker = null;
   var lastNewsMs = 0;
-  var currentFrog = null;
   function statusSentenceOf(ev) {
     if (!ev) return "";
     const params = { ...ev.params };
     if (params.laststate) params.laststate = t(params.laststate);
     return t(ev.key, params);
   }
-  function applyCurrentDim(ev, m = currentFrog) {
+  function applyCurrentDim(ev, m = app.currentFrog) {
     if (!m) return;
     const notCurrent = !!(ev && ev.notCurrent);
     const sentence = statusSentenceOf(ev);
@@ -8672,7 +8701,7 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     if (isMinimum(status) && !centredOn) {
       centredOn = dir;
       map.setView([fix.lat, fix.lon], Math.max(map.getZoom(), 14), { animate: false });
-    } else if (followPosition) map.panTo([fix.lat, fix.lon]);
+    } else if (app.followPosition) map.panTo([fix.lat, fix.lon]);
   }
   function watchLineText(view) {
     const now = Date.now();
@@ -8853,7 +8882,7 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     const flags = parkingFlags({ record: rec, days: live ? [] : daysState.map.values(), pts: live ? [] : filteredPtsArr });
     if (!flags.length) return;
     parkingMarker = L.layerGroup().addTo(map);
-    for (const g of groupFlags(flags, viewPrefs.parkingMergeM)) {
+    for (const g of groupFlags(flags, app.viewPrefs.parkingMergeM)) {
       const n = g.items.length;
       const icon = L.divIcon({ className: "parking-icon", html: '<span aria-hidden="true">P' + (n > 1 ? "<sup>" + n + "</sup>" : "") + "</span>", iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] });
       const m = L.marker([g.lat, g.lon], { icon, keyboard: false, alt: t("map_parking_alt") }).addTo(parkingMarker);

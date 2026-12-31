@@ -1,74 +1,60 @@
 /**
- * HopMap Viewer — UI logic.
- * Reads the user's HopMap/ folder on their Murena workspace (WebDAV, through the local proxy in
- * server.js), opens keystore.sealed.viewer with the passphrase received at pairing (protocol v2,
- * src/pairing.mjs), and displays the trace on an OSM map. Backups exported by the app can also
- * be imported and analysed locally.
+ * HopMap Viewer: the page. Reads the user's HopMap/ folder on their Murena workspace (WebDAV, through the local proxy in
+ * server.js), opens keystore.sealed.viewer with the key received at pairing and shows the trace on an OSM map. Backups
+ * exported by the app can also be imported and analysed locally.
+ *
+ * This file only starts it. Each part of the window has its module:
+ *   page, state        what all parts use
+ *   refresh            the refresh, forgetting a phone or the account
+ *   phone-files        keys and files of the phones          account-ui, pairing-ui   sign-in and pairing window
+ *   phones-ui          list of the phones, their traces      watch-ui, days-ui        status and request, Days and Stats
+ *   map, looks         the map, the animals                  trace-view, point-ui, moment-ui, replay, phases-ui   the trace
+ *   import-ui, backup-report   imported files                views                    pages and panels
+ * The modules without "-ui" that these use (store-loader, trace-display, days, phases, ...) have no DOM and unit tests.
  */
-import { createStoreLoader, readListing, dirOf, findNode, findFile } from './store-loader.mjs';
+import { dirOf, readListing, findNode, findFile, createStoreLoader } from './store-loader.mjs';
 import { createSealReader, isOlderCopy, cleanSeen } from './seal-memory.mjs';
 import {
-  KIND_REQUEST, KIND_STATUS, WATCH_FILE, STATUS_FILE, LEASE_MS, MIN_WRITE_GAP_MS, POLL_WATCHING_MS, POLL_IDLE_MS,
-  sealWatchFile, openWatchFile, buildRequest, newLease, leaseStart, leaseWritten, leaseStop, leaseTick, leaseView, answerFor, pickStatus,
+  POLL_IDLE_MS, newLease, WATCH_FILE, buildRequest, sealWatchFile, KIND_REQUEST, leaseWritten, leaseStop, STATUS_FILE, openWatchFile,
+  KIND_STATUS, pickStatus, LEASE_MS, answerFor, leaseView, POLL_WATCHING_MS, leaseTick, MIN_WRITE_GAP_MS, leaseStart,
 } from './watch-request.mjs';
-import { isMinimum, NO_BASE, shownFix, isOldTrace, minimumLine, oldTraceNote, overlaySets } from './data-mode.mjs';
+import { isMinimum, NO_BASE, minimumLine, overlaySets, shownFix, isOldTrace, oldTraceNote } from './data-mode.mjs';
 import { fmtClock, fmtSpan } from './clock-text.mjs';
 import { evaluateStatus } from './status-report.mjs';
-import { resolveStyles, wishOf, joinedOf } from './style-assign.mjs';
 import * as Pair from './pairing.mjs';
-import { lastFixIso } from './last-fix.mjs';
 import { escHtml } from './html.mjs';
-import { sortByTime, numberPoints, pointSourceText, pointClass, drawnPoints, currentPosition, isDefinitive } from './trace-display.mjs';
-import { dayFilesFor, parkingFileFor, readMonth, syncMonthReads, mergeDays, readParking, parkingPopup, todayIn } from './days.mjs';
-import { buildGpx, dayTracks, tripTrack, rangeTrack, pointsBetween, tripFileName, dayFileName, rangeFileName } from './gpx.mjs';
+import { currentPosition, isDefinitive, drawnPoints } from './trace-display.mjs';
+import { parkingPopup, todayIn } from './days.mjs';
+import { buildGpx, dayFileName, dayTracks, tripTrack, tripFileName, pointsBetween, rangeTrack, rangeFileName } from './gpx.mjs';
 import { createDaysView, createStatsView } from './days-view.mjs';
-import { deltaFilesFor, deltasIgnoredNote, deltaFeatures, combineSets, freshnessWarning, parseDeltaName, latestFeatureTime, isDrawablePoint } from './trace-merge.mjs';
-import { addHopTrace as addHopTraceR } from './trace-render.mjs';
-import { hasLabels, noPhasesNote, activityOf, phaseCards, phaseRecords } from './phases.mjs';
-import { t, num, useLanguages, dateLocale, applyStatic } from './i18n/index.mjs';
-import { UNPAIR_MARKER, checkUnpairMarker, dropDeviceCaches, staleDeltaKeys } from './unpair.mjs';
-import { makeApiFetch, fetchBytes, isNetworkError } from './api-fetch.mjs';
+import { deltasIgnoredNote, freshnessWarning, isDrawablePoint, latestFeatureTime } from './trace-merge.mjs';
+import { hasLabels, phaseCards, phaseRecords, noPhasesNote } from './phases.mjs';
+import { t, num, dateLocale } from './i18n/index.mjs';
+import { UNPAIR_MARKER, dropDeviceCaches } from './unpair.mjs';
+import { isNetworkError } from './api-fetch.mjs';
 import { makeSerialRunner, shareInFlight } from 'pond-desktop/once';
-import { qrDataUrl, qrMatrix } from 'pond-desktop/qr';
-import { displayName, remember, isUnnamed, setCustomName, nameSource } from './device-name.mjs';
-import { classifyPhones, STATE, diagnosticLine } from './phones.mjs';
+import { qrMatrix, qrDataUrl } from 'pond-desktop/qr';
+import { remember, setCustomName, displayName, nameSource, isUnnamed } from './device-name.mjs';
+import { STATE, classifyPhones, diagnosticLine } from './phones.mjs';
 import { parkingFlags, groupFlags, groupPopupText } from './parking-flags.mjs';
-import { parsePrefs, modeOf, withMode, withParkingMerge, VIEW_LIVE, VIEW_TRACE } from './view-prefs.mjs';
-import { createBusy, nextFrame } from './busy.mjs';
-import { cameraAction, createCameraState } from './camera.mjs';
-import { applyPalette, colorOf } from './activity-style.mjs';
-import { momentIndex, findInIndex, fromInputValue, momentBounds, outsideText, momentLines, gapReasonWords } from './moment.mjs';
-
-document.documentElement.lang = useLanguages(typeof navigator !== 'undefined' ? navigator.languages : []);
-applyStatic(); // the static HTML, before anything below rewrites a part of it
-
-const $ = (id) => document.getElementById(id);
-applyPalette(document.documentElement, 'light'); // V-U0: the activity colours of the light pages (Days, Stats, calendar)
-const map = L.map('map', { zoomControl: false }).setView([48.8566, 2.3522], 5);
-L.control.zoom({ zoomInTitle: t('ui_zoom_in'), zoomOutTitle: t('ui_zoom_out') }).addTo(map);
-L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-  maxZoom: 19,
-  attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-}).addTo(map);
-
-// ← → step through the trace points (see the keydown handler below), so Leaflet's
-// own keyboard panning must not fight it: it would animate the map away from the point.
-map.keyboard.disable();
-
-// When the user pans/zooms the map they take over: no more auto-recentering.
-map.on('dragstart zoomstart', () => { followPosition = false; updateFollowBtn(); });
-function updateFollowBtn() {
-  const b = $('followBtn');
-  if (b) b.classList.toggle('on', followPosition);
-}
+import { parsePrefs, modeOf, VIEW_LIVE, withMode, VIEW_TRACE, withParkingMerge } from './view-prefs.mjs';
+import { nextFrame } from './busy.mjs';
+import { app } from './state.mjs';
+import { $, setStatus, busy, apiFetch, makeActionable, fmtTs, setDevTitle, fmtMeters, fmtSec, kv } from './page.mjs';
+import { map, camera } from './map.mjs';
+import { notePayloadLook, redrawLooks, deviceStyle, frogIcon, frogSvg, assignStyles } from './looks.mjs';
+import { replay } from './replay.mjs';
+import {
+  clearTrace, traceLayer, drawTraceSetsBusy, toPtsLocal, applyRange, rangeNumbers, addHopTrace, showAllPts, currentMarkerHtml, syncModeLayers,
+  drawFeatures, viewMode, rawPtsArr, filteredPtsArr, syncActivityToggle, rawLayerRef, rejectedLayerRef, drawTraceSets, updateEmptyState,
+  setViewMode, lastSets, rangeFrom, rangeTo, setRange,
+} from './trace-view.mjs';
 
 /* The phone app writes everything under this folder of the account (HopMap/solo/<deviceId>/,
  * HopMap/pairing/). Fixed: the phone hard-codes it, so a custom root could only break pairing. */
 const DAV_ROOT = 'HopMap';
 const SEALED_NAME = Pair.VIEWER_SEALED_NAME; // keystore.sealed.viewer, sealed by the phone for this desktop
-
-let traceLayer = null;   // polyline + markers
-let sealedSets = null;   // {filtered, raw} decrypted from keystore.sealed.viewer
+export let sealedSets = null;   // {filtered, raw} decrypted from keystore.sealed.viewer
 let sealedMeta = null;   // decrypted envelope (exportedAt, device info for the title)
 /* V-D1 / V-D3: day summaries (days/<yyyy-mm>.sealed) and the parking record (parking.sealed) of the selected phone. */
 const daysState = { dir: null, reads: new Map(), noFiles: true, map: new Map(), parking: null, phonePos: null };
@@ -76,10 +62,10 @@ let parkingMarker = null;
 let daysView = null, statsView = null; // created at the end of the file (setupTabs runs before)
 /* Paired state: the viewer passphrase P (base64url) received from the phone, and the path of the
  * keystore.sealed.viewer it opens. Desktop: kept in the OS keychain; web version: memory only. */
-let paired = null;       // { passphrase, sealedPath } | null: the most recently paired phone
+export let paired = null;       // { passphrase, sealedPath } | null: the most recently paired phone
 /* One key per phone (several phones can share a Murena account): the pairing of a device folder is
  * found by the folder of its keystore.sealed.viewer. `paired` is the latest one (opens first). */
-let pairings = [];       // [{ passphrase, sealedPath, style, seen }] (seen: generations of the files opened, src/seal-memory.mjs)
+export let pairings = [];       // [{ passphrase, sealedPath, style, seen }] (seen: generations of the files opened, src/seal-memory.mjs)
 const sealReader = createSealReader({ onChange: (pr) => { if (pairings.includes(pr)) savePairings(); } });
 const copyState = {};    // V-I5: phone folder -> 'ok' | 'bad' (its saved key opened / failed to open the viewer copy)
 const pairingFor = (storePath) => pairings.find((x) => dirOf(x.sealedPath) === storePath) || null;
@@ -91,13 +77,10 @@ const savePairings = makeSerialRunner(async () => {
     else await window.electronSecret.clear();
   } catch (e) { /* keychain unavailable: memory only */ }
 });
-const camera = createCameraState(); // U9-5: fit the map once, never on a refresh
-let followPosition = true; // auto-recenter on the latest position (disabled if the user moves the map)
 let scanData = null;
-let activeStore = null;  // folder of the selected device (HopMap/solo/<deviceId>)
+export let activeStore = null;  // folder of the selected device (HopMap/solo/<deviceId>)
 let davConnected = false; // WebDAV session active (the ONLY data source — no local mirror)
 let lastDavCreds = null;  // creds of the current session, memory only (desktop: also OS keychain)
-
 
 /* ---------- scan ---------- */
 
@@ -163,15 +146,6 @@ async function forgetUnpairedPhones() {
   return false;
 }
 
-/** Makes a clickable non-button element reachable by keyboard (Tab, Enter / Space) and announced as a button. */
-function makeActionable(el) {
-  el.tabIndex = 0;
-  el.setAttribute('role', 'button');
-  el.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); el.click(); }
-  });
-}
-
 function renderTree(node) {
   const el = $('tree');
   el.innerHTML = '';
@@ -227,14 +201,11 @@ function treeNode(node, depth) {
 function deviceTitle(storePath) {
   return phoneName(storePath);
 }
-
-/* V-I2: view per phone (whole trace, or only the last position), kept on this computer; V-I3 distance too. */
-let viewPrefs = { modes: {}, parkingMergeM: 30 };
-try { viewPrefs = parsePrefs(localStorage.getItem('hopmap.viewPrefs')); } catch (e) { /* no storage: defaults */ }
-function savePrefs() { try { localStorage.setItem('hopmap.viewPrefs', JSON.stringify(viewPrefs)); } catch (e) { /* kept in memory */ } }
+try { app.viewPrefs = parsePrefs(localStorage.getItem('hopmap.viewPrefs')); } catch (e) { /* no storage: defaults */ }
+export function savePrefs() { try { localStorage.setItem('hopmap.viewPrefs', JSON.stringify(app.viewPrefs)); } catch (e) { /* kept in memory */ } }
 /** True when the phone in folder dir is shown as its last position only. Imports and plain files have no phone: always the trace. */
-const isLive = (dir) => appMode === 'murena' && !!dir && modeOf(viewPrefs, dir) === VIEW_LIVE;
-function updateLiveBtn() {
+export const isLive = (dir) => appMode === 'murena' && !!dir && modeOf(app.viewPrefs, dir) === VIEW_LIVE;
+export function updateLiveBtn() {
   const b = $('liveBtn');
   if (!b) return;
   const on = isLive(activeStore);
@@ -274,14 +245,6 @@ function refreshPhoneNames() {
   if (scanData) renderDeviceSelect();
   renderDeviceList();
   if (activeStore && appMode === 'murena') setDevTitle('🐸 ' + deviceTitle(activeStore));
-}
-
-/** Centered title on top of the main window: current device / imported backup. */
-function setDevTitle(t) {
-  const el = $('devTitle');
-  if (!el) return;
-  el.textContent = t || '';
-  el.hidden = !t;
 }
 
 /** All store folders anywhere in the tree. */
@@ -414,15 +377,14 @@ async function showStore(storePath) {
   if (olderNow !== older && activeStore === storePath && appMode === 'murena') setStatus(line + olderNow, olderNow ? 'err' : 'ok');
 }
 
-
 /* ---------- several phones at once ----------
  * The selected phone (activeStore) has the full detail: ← → stepping, raw/filtered, phases. Every other
  * paired phone is drawn as an extra layer (its filtered trace, in its own animal and colour). A phone
  * can be hidden from the Phones list; hiding is a view setting, nothing is forgotten. */
 
-const hiddenDevices = new Set();   // device folders hidden on the map
+export const hiddenDevices = new Set();   // device folders hidden on the map
 const deviceInfo = new Map();      // folder -> { env } of every phone whose trace was opened
-const overlays = new Map();        // folder -> { layer, sets, pts } for the phones other than the selected one
+export const overlays = new Map();        // folder -> { layer, sets, pts } for the phones other than the selected one
 
 function baseLabel(dir) {
   return phoneName(dir);
@@ -435,7 +397,7 @@ function deviceLabel(dir) {
   return dup ? b + ' · ' + (dir.split('/').pop() || '').slice(0, 4) : b;
 }
 
-const mainHidden = () => appMode === 'murena' && !!activeStore && hiddenDevices.has(activeStore);
+export const mainHidden = () => appMode === 'murena' && !!activeStore && hiddenDevices.has(activeStore);
 
 function removeOverlay(dir) {
   const o = overlays.get(dir);
@@ -463,7 +425,7 @@ function drawOverlay(dir, sets) {
   if (appMode === 'murena' && !hiddenDevices.has(dir)) layer.addTo(map);
 }
 
-function redrawOverlays() { for (const [dir, o] of [...overlays]) drawOverlay(dir, o.sets); }
+export function redrawOverlays() { for (const [dir, o] of [...overlays]) drawOverlay(dir, o.sets); }
 
 /** Opens (cached by mtime) and draws the trace of every paired phone except the selected one. */
 async function refreshOverlays() {
@@ -500,7 +462,7 @@ function applyVisibility() {
     if (!show && map.hasLayer(o.layer)) map.removeLayer(o.layer);
   }
   syncModeLayers();
-  for (const l of [stepMarker, selCircle, replay && replay.marker]) {
+  for (const l of [app.stepMarker, app.selCircle, replay && replay.marker]) {
     if (!l) continue;
     if (mainHidden() && map.hasLayer(l)) map.removeLayer(l);
     else if (!mainHidden() && !map.hasLayer(l)) l.addTo(map);
@@ -541,7 +503,7 @@ const EXTRA_TEXT = {
   [STATE.GONE]: t('phone_gone'),
 };
 
-function renderDeviceList() {
+export function renderDeviceList() {
   const sec = $('devicesSection'), host = $('deviceList');
   if (!sec || !host) return;
   const entries = phoneEntries();
@@ -594,957 +556,10 @@ $('deviceList').onclick = (e) => {
   else if (e.target.closest('.dev-eye')) setDeviceVisible(dir, hiddenDevices.has(dir));
   else if (e.target.closest('.dev-pick')) selectStore(dir);
 };
-
-/* V-D7: one plain text line (no animation) for any task longer than 0.4 s; an error line (the status box) on failure.
- * The helper and its rules are in src/busy.mjs (unit-tested). */
-const busy = createBusy({
-  render: (lines) => { const el = $('busyLine'); if (!el) return; el.hidden = !lines.length; el.textContent = lines.length ? lines[lines.length - 1] : ''; },
-  onError: (text) => setStatus(text, 'err'),
-});
-
-$('fitBtn').onclick = () => {
-  const b = L.latLngBounds([]);
-  const add = (pts) => { for (const p of pts) b.extend([p.lat, p.lon]); };
-  if (!mainHidden()) add(viewMode === 'raw' && rawPtsArr.length ? rawPtsArr : filteredPtsArr);
-  for (const [dir, o] of overlays) if (!hiddenDevices.has(dir)) add(o.pts);
-  if (b.isValid()) map.fitBounds(b.pad(0.2));
-};
-
-/* ---------- map ---------- */
-
-let noRawOnPhone = false; // the displayed sealed trace has no raw section (phone build F9-3 and later)
-let rawLayerRef = null; // raw-measurements layer of the dual view
-let rejectedLayerRef = null; // raw points that the filter of the phone left out
-let stepIdx = -1;
-let stepMarker = null;   // map marker of the point selected with ← →
-let viewMode = 'filtered';   // 'filtered' | 'raw' — which trace ← → navigates
-let rejectedOn = true;       // rejected layer visibility (only meaningful in raw mode)
-let filteredPtsArr = [];     // filtered points, sorted by ts (navigation order)
-let rawPtsArr = [];          // raw points, sorted by ts (navigation order in raw mode)
-let filteredTsSet = new Set(); // timestamps present in the filtered trace
-let rejectedCauseMap = new Map(); // raw ts -> { ref: kept point it was compared against, distM }
-let rawNavPts = [];          // final (non-provisional) raw points — what ← → steps through in raw mode
-let provGroups = new Map();  // final raw point ts -> [provisional fixes of the same acquisition cycle]
-let rawIdxOf = new Map();    // rawPtsArr point -> its index in rawPtsArr (GeoJSON data-ridx)
-
-/* ---------- hop design: lily pads, dashed arcs, frog marker (hopmap/HOPMAP-ICON-CONCEPT.html) ---------- */
-
-/* One look per phone: a different animal silhouette AND colour, so two phones are told apart even
- * without relying on colour (colour-blind users, small markers). Assigned by the phone's rank in the
- * sorted list of paired folders (stable while the set of paired phones does not change). */
-const DEVICE_STYLES = [
-  { kind: 'frog',     name: t('animal_frog'),      fill: '#3cb371', stroke: '#1d6b42', arc: '#2e8b57', pad: '#5fae7a' },
-  { kind: 'toad',     name: t('animal_toad'),      fill: '#d99a2b', stroke: '#8a5a07', arc: '#b9770e', pad: '#e3b95f' },
-  { kind: 'tadpole',  name: t('animal_tadpole'),   fill: '#4a90c2', stroke: '#1f5f8b', arc: '#2b6a96', pad: '#82b6da' },
-  { kind: 'treefrog', name: t('animal_treefrog'), fill: '#b565d9', stroke: '#6d2f8c', arc: '#8e44ad', pad: '#cb96e2' },
-  // V-U2: the phone's eight looks (hopmap docs/STATUS-REPORT.md section 10): the same silhouettes again, each in another colour
-  { kind: 'frog',     name: t('animal_frog_red'), fill: '#e06c5a', stroke: '#9a3426', arc: '#c4533f', pad: '#eba194' },
-  { kind: 'toad',     name: t('animal_toad_teal'), fill: '#2fb5a5', stroke: '#16786d', arc: '#1f9486', pad: '#7fd3c8' },
-  { kind: 'tadpole',  name: t('animal_tadpole_pink'), fill: '#e07aa8', stroke: '#9c3d6c', arc: '#c45a8b', pad: '#eda9c8' },
-  { kind: 'treefrog', name: t('animal_treefrog_slate'), fill: '#7b8fa3', stroke: '#3f5266', arc: '#5d7288', pad: '#a9b8c6' },
-];
-const REPLAY_STYLE = { kind: 'frog', fill: '#f2b705', stroke: '#a87b00' };
-
-/**
- * A phone keeps its animal for good: the index is stored with its pairing (keychain) when it is paired.
- * V-U2: when the phone's position carries `hopmap_style` (and `hopmap_joined`), the clash rule of the contract decides (src/style-assign.mjs);
- * without these properties the stored animal stays. The viewer sends nothing.
- */
-const payloadLook = new Map();   // dir -> { wish, joined } read from the latest position that carries them
-function deviceStyle(dir) {
-  const entries = pairings.map((x) => {
-    const d = dirOf(x.sealedPath), p = payloadLook.get(d);
-    return { key: d, wish: p ? p.wish : null, joined: p ? p.joined : null, stored: Number.isInteger(x.style) ? x.style : undefined };
-  });
-  const idx = resolveStyles(entries, DEVICE_STYLES.length).get(dir);
-  return DEVICE_STYLES[idx === undefined ? 0 : idx];
-}
-
-/** Reads `hopmap_style` / `hopmap_joined` from the newest position that has them; true when what the viewer knows changed. */
-function notePayloadLook(dir, features) {
-  let best = null, bestTs = -Infinity;
-  for (const f of features || []) {
-    const pr = f && f.properties;
-    if (!pr || (wishOf(pr) === null && joinedOf(pr) === null)) continue;
-    const ts = Date.parse(pr.timestamp);
-    const k = Number.isFinite(ts) ? ts : 0;
-    if (k >= bestTs) { best = pr; bestTs = k; }
-  }
-  const next = best ? { wish: wishOf(best), joined: joinedOf(best) } : null;
-  const prev = payloadLook.get(dir) || null;
-  if ((prev && prev.wish) === (next && next.wish) && (prev && prev.joined) === (next && next.joined)) return false;
-  if (next) payloadLook.set(dir, next); else payloadLook.delete(dir);
-  return true;
-}
-let mainDrawnStyle = null;   // the look the selected phone was last drawn with
-function redrawLooks() {
-  redrawOverlays();
-  renderDeviceList();
-  // another phone's payload may change the look of the selected one (a clash): draw it again
-  if (appMode === 'murena' && activeStore && sealedSets && mainDrawnStyle && deviceStyle(activeStore) !== mainDrawnStyle) drawTraceSets(sealedSets);
-}
-
-/** Gives every pairing without an animal the first free one (older saved pairings get theirs here). */
-function assignStyles(list) {
-  const used = new Set(list.filter((x) => Number.isInteger(x.style)).map((x) => x.style % DEVICE_STYLES.length));
-  for (const x of list) {
-    if (Number.isInteger(x.style)) continue;
-    let i = 0;
-    while (used.has(i) && used.size < DEVICE_STYLES.length) i++;
-    x.style = i % DEVICE_STYLES.length;
-    used.add(x.style);
-  }
-}
-
-/** Inner SVG of one animal, drawn in a -18 -14 36 32 box. */
-function frogShapes(kind, f, st) {
-  const eye = (x, y, r, pr) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#fff"/><circle cx="${x}" cy="${y}" r="${pr}" fill="#111"/>`;
-  if (kind === 'toad') {
-    return `<ellipse cx="0" cy="5" rx="16" ry="9" fill="${f}" stroke="${st}" stroke-width="2"/>
-      <circle cx="-9" cy="-2" r="4.5" fill="${f}" stroke="${st}" stroke-width="2"/><circle cx="9" cy="-2" r="4.5" fill="${f}" stroke="${st}" stroke-width="2"/>
-      ${eye(-9, -3, 2, 1)}${eye(9, -3, 2, 1)}
-      <circle cx="-5" cy="6" r="1.8" fill="${st}" opacity=".55"/><circle cx="4" cy="8" r="1.8" fill="${st}" opacity=".55"/><circle cx="-11" cy="9" r="1.5" fill="${st}" opacity=".55"/><circle cx="10" cy="5" r="1.5" fill="${st}" opacity=".55"/>`;
-  }
-  if (kind === 'tadpole') {
-    return `<path d="M2 4 Q6 -3 9 4 T 15 4" fill="none" stroke="${st}" stroke-width="4.5" stroke-linecap="round"/>
-      <path d="M2 4 Q6 -3 9 4 T 15 4" fill="none" stroke="${f}" stroke-width="2" stroke-linecap="round"/>
-      <circle cx="-6" cy="3" r="10" fill="${f}" stroke="${st}" stroke-width="2"/>
-      ${eye(-10, -1, 2.8, 1.2)}${eye(-2, -1, 2.8, 1.2)}`;
-  }
-  if (kind === 'treefrog') {
-    return `<ellipse cx="0" cy="5" rx="11" ry="8" fill="${f}" stroke="${st}" stroke-width="2"/>
-      <circle cx="-6" cy="-5" r="6" fill="${f}" stroke="${st}" stroke-width="2"/><circle cx="6" cy="-5" r="6" fill="${f}" stroke="${st}" stroke-width="2"/>
-      ${eye(-6, -5, 3.2, 1.7)}${eye(6, -5, 3.2, 1.7)}
-      <circle cx="-13" cy="12" r="2.6" fill="#fff" fill-opacity=".85" stroke="${st}" stroke-width="1.4"/><circle cx="13" cy="12" r="2.6" fill="#fff" fill-opacity=".85" stroke="${st}" stroke-width="1.4"/>
-      <circle cx="-7" cy="14.5" r="2.2" fill="#fff" fill-opacity=".85" stroke="${st}" stroke-width="1.4"/><circle cx="7" cy="14.5" r="2.2" fill="#fff" fill-opacity=".85" stroke="${st}" stroke-width="1.4"/>`;
-  }
-  return `<ellipse cx="0" cy="4" rx="14" ry="9" fill="${f}" stroke="${st}" stroke-width="2"/>
-    <circle cx="-7" cy="-6" r="5" fill="${f}" stroke="${st}" stroke-width="2"/><circle cx="7" cy="-6" r="5" fill="${f}" stroke="${st}" stroke-width="2"/>
-    ${eye(-7, -7, 2, 1)}${eye(7, -7, 2, 1)}`;
-}
-
-/** Inline SVG of a device's animal (sidebar list, map marker). */
-function frogSvg(style, w = 36, h = 32) {
-  return `<svg width="${w}" height="${h}" viewBox="-18 -14 36 32" aria-hidden="true">${frogShapes(style.kind, style.fill, style.stroke)}</svg>`;
-}
-
-/** The map marker (Leaflet divIcon) for one device style. */
-function frogIcon(style = DEVICE_STYLES[0]) {
-  return L.divIcon({ className: 'frog-icon', html: frogSvg(style), iconSize: [36, 32], iconAnchor: [18, 24], popupAnchor: [0, -22] });
-}
-
-function setFrogHop(marker, on) {
-  const el = marker && marker.getElement && marker.getElement();
-  if (el) el.classList.toggle('hop', !!on);
-}
-
-/** Arc colours when "Colour hops by activity" is on: one per activity word of the phone (PHASES v1). `unknown` and a point without a
- *  label keep the neutral arc colour. walk, run, bike and vehicle use the shared activity palette (activity-style.mjs). */
-const ACTIVITY_COLORS = {
-  walk: colorOf('walk'), run: colorOf('run'), bike: colorOf('bike'), vehicle: colorOf('vehicle'),
-  rest: '#7a8794', parking: '#6a4c93',
-};
-let colorByMotion = false;
-
-/** The toggle and its legend exist only while the shown trace carries labels from the phone (V-C4 / V-C5). */
-function syncActivityToggle() {
-  const has = traceHasPhases();
-  const btn = $('motionColorToggle'), lg = $('motionLegend');
-  if (btn) btn.hidden = !has;
-  if (lg) {
-    lg.hidden = !(has && colorByMotion);
-    lg.innerHTML = Object.keys(ACTIVITY_COLORS).map((a) => `<span><i style="background:${ACTIVITY_COLORS[a]}"></i>${escHtml(actMeta(a).label)}</span>`).join('');
-  }
-}
-
-/** V-F3: show the non-GPS (network, fused) and coarse (accuracy above 100 m) points too; hidden by default. */
-let showAllPts = false;
-
-/** Tooltip of a pad: its number in the time-sorted trace (same as the phone), time, accuracy, why it looks different. */
-function padLabel(p) {
-  const props = p.f.properties || {};
-  const c = pointClass(p);
-  return '#' + p.num + (p.ts ? ' ' + fmtTs(p.dts || p.ts) : '') + (props.accuracy_m ? ` ±${Math.round(props.accuracy_m)} m` : '') +
-    (c.nonGps ? t('pad_not_gps', { provider: props.provider }) : '') + (c.coarse ? t('pad_coarse') : '') + (pointSourceText(p) ? ' - ' + pointSourceText(p) : '');
-}
-
-/** Draws pts (sorted, numbered) on a layer: hidden points are left out, gaps are not joined, big traces are simplified. */
-function addHopTrace(layer, pts, onPadClick, style = DEVICE_STYLES[0], byActivity = false) {
-  return addHopTraceR(L, map, layer, drawnPoints(pts, showAllPts), {
-    style, byActivity, activityColors: ACTIVITY_COLORS, onPadClick, label: padLabel, gapReasonText: gapReasonWords,
-  });
-}
-
-/** Popup of the current position: the latest usable point, never a newer coarse one (F8-4). */
-function currentMarkerHtml(cur, title) {
-  const p = cur.point;
-  const acc = p.f.properties?.accuracy_m;
-  const ni = cur.newerIgnored;
-  const src = pointSourceText(p);
-  return `<b>${title}</b> #${p.num}<br>${seenHtml(p)}` + (acc ? '<br>' + escHtml(t('popup_accuracy', { m: Math.round(acc) })) : '') + (src ? '<br>' + escHtml(t('popup_source', { source: src })) : '') +
-    (ni ? `<br><i>${escHtml(t('popup_newer', { n: ni.num, at: fmtTs(ni.dts || ni.ts), acc: ni.f.properties?.accuracy_m ? `, ±${Math.round(ni.f.properties.accuracy_m)} m` : '' }))}</i>` : '');
-}
-
-/** First-run state: until a trace is shown, a card on the map says what to do. */
-function updateEmptyState() {
-  const el = $('emptyState');
-  if (el) el.hidden = !(appMode === 'murena' && !traceLayer && !paired);
-}
-
-function clearTrace() {
-  lastSets = null;
-  momentReset();
-  stopReplay();
-  rejectedCauseMap.clear();
-  activePhase = -1;
-  if (phaseLayer && map) { map.removeLayer(phaseLayer); phaseLayer = null; }
-  if (traceLayer) { map.removeLayer(traceLayer); traceLayer = null; }
-  if (rawLayerRef) { map.removeLayer(rawLayerRef); rawLayerRef = null; }
-  if (rejectedLayerRef) { map.removeLayer(rejectedLayerRef); rejectedLayerRef = null; }
-  removeWatchMarker();
-  currentFrog = null;
-  if (stepMarker) { map.removeLayer(stepMarker); stepMarker = null; }
-  if (selCircle) { map.removeLayer(selCircle); selCircle = null; }
-  updateEmptyState();
-}
-
-/* ---------- V-U3: find a moment ----------
- * A datetime-local control limited to the displayed period; the map goes to the point closest in time (the displayed points:
- * filtered, or raw when the raw view is on). All the rules and the wording (the phone's) live in src/moment.mjs, unit-tested. */
-
-let momentIdx = null;      // momentIndex of the displayed points
-let momentPoints = [];     // the points that index was built from
-let momentLayer = null;    // the other side of a gap, and the popup
-
-function momentPts() { return viewMode === 'raw' ? rawNavPts : drawnPoints(filteredPtsArr, showAllPts); }
-
-function momentClearMarks() {
-  if (momentLayer) { map.removeLayer(momentLayer); momentLayer = null; }
-}
-
-function momentReset() {
-  momentIdx = null; momentPoints = [];
-  momentClearMarks();
-  const input = $('momentInput'), btn = $('momentBtn'), info = $('momentInfo');
-  if (!input) return;
-  input.disabled = true; btn.disabled = true; input.min = ''; input.max = '';
-  info.textContent = '';
-}
-
-/** The control's min and max follow the displayed period; an empty period disables it and says why. */
-function updateMomentControl() {
-  const input = $('momentInput'), btn = $('momentBtn'), info = $('momentInfo');
-  if (!input) return;
-  momentPoints = momentPts();
-  momentIdx = momentIndex(momentPoints);
-  momentClearMarks();
-  if (!momentIdx.times.length) {
-    input.disabled = true; btn.disabled = true; input.min = ''; input.max = '';
-    info.textContent = t('find_moment_empty');
-    return;
-  }
-  const b = momentBounds(momentIdx.times[0], momentLastMs());
-  input.disabled = false; btn.disabled = false; input.min = b.minValue; input.max = b.maxValue;
-  info.textContent = '';
-}
-
-/** Last instant of the displayed period: the last point, or the end of a still period if that is later. */
-function momentLastMs() {
-  let last = momentIdx.times[momentIdx.times.length - 1];
-  for (const u of momentIdx.until) if (u > last) last = u;
-  return last;
-}
-
-function findMomentNow() {
-  if (!momentIdx || !momentIdx.times.length) return;
-  const info = $('momentInfo');
-  const ms = fromInputValue($('momentInput').value);
-  if (ms == null) { info.textContent = t('find_moment_bad_input'); return; }
-  const b = momentBounds(momentIdx.times[0], momentLastMs());
-  const refused = outsideText(ms, b);
-  if (refused) { momentClearMarks(); info.textContent = refused; return; }
-  const r = findInIndex(momentIdx, ms);
-  const p = momentPoints[momentIdx.src[r.index]];
-  const si = currentStepPts().indexOf(p);
-  momentClearMarks();
-  if (si >= 0) userStepTo(si); // centres the map, selects the point (status line and point panel)
-  const out = momentLines(r, momentIdx, ms);
-  momentLayer = L.layerGroup().addTo(map);
-  if (out.other !== null) {
-    const o = momentPoints[momentIdx.src[out.other]];
-    L.circleMarker([o.lat, o.lon], { radius: 7, color: '#51685a', weight: 3, fillColor: '#ffffff', fillOpacity: 0.9 })
-      .bindTooltip(escHtml(out.otherText), { permanent: true, direction: 'top', offset: [0, -8] }).addTo(momentLayer);
-  }
-  const acc = p.f.properties?.accuracy_m;
-  const head = t('find_moment_popup', { n: '#' + p.num, at: fmtTs(p.dts || p.ts) }) + (acc ? ', ' + t('find_moment_accuracy', { m: Math.round(acc) }) : '');
-  L.popup({ autoPan: false, closeOnClick: false })
-    .setLatLng([p.lat, p.lon])
-    .setContent('<b>' + escHtml(head) + '</b><br>' + out.lines.map(escHtml).join('<br>'))
-    .addTo(momentLayer);
-  info.textContent = out.lines.join('\n');
-}
-$('momentBtn').onclick = findMomentNow;
-$('momentInput').onkeydown = (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); findMomentNow(); } };
-
-/* ---------- trace replay ---------- */
-
-let replay = null; // { pts:[{lat,lon,t}], marker, raf, playing, idx, playStartWall, playStartTrace }
-
-function stopReplay() {
-  if (replay?.raf) cancelAnimationFrame(replay.raf);
-  if (replay?.marker) { map.removeLayer(replay.marker); }
-  replay = null;
-  const pb = $('playBtn');
-  if (pb) pb.textContent = '▶';
-  const bar = $('replayBar');
-  if (bar) bar.hidden = true; // CR-B8: no replay, no bar (startReplay shows it again)
-}
-
-function startReplay(pts) {
-  stopReplay();
-  if (!pts.length) return;
-  $('replayBar').hidden = false;
-  const seek = $('seek');
-  seek.max = String(pts.length - 1);
-  seek.value = '0';
-  const marker = L.marker([pts[0].lat, pts[0].lon], { icon: frogIcon(REPLAY_STYLE), keyboard: false, zIndexOffset: 500 });
-  marker.addTo(map);
-  replay = { pts, marker, raf: null, playing: false, pos: 0 };
-  updateReplayLabel();
-  $('playBtn').onclick = togglePlay;
-  seek.oninput = () => { if (replay) { replay.pos = parseFloat(seek.value); updateReplayLabel(); drawReplayMarker(); } };
-}
-
-function togglePlay() {
-  if (!replay) return;
-  replay.playing = !replay.playing;
-  $('playBtn').textContent = replay.playing ? '⏸' : '▶';
-  setFrogHop(replay.marker, replay.playing);
-  if (replay.playing) {
-    if (replay.pos >= replay.pts.length - 1) replay.pos = 0; // played to its end: again from the start
-    replay.wallStart = performance.now();
-    replay.traceStart = replay.pts[Math.floor(replay.pos)].t;
-    const step = () => {
-      if (!replay || !replay.playing) return;
-      const speed = parseFloat($('speed').value);
-      const t = replay.traceStart + (performance.now() - replay.wallStart) * speed;
-      const pts = replay.pts;
-      let i = 0;
-      while (i < pts.length - 1 && pts[i + 1].t < t) i++;
-      if (i >= pts.length - 1) { // end of the trace: pause on the last point
-        replay.pos = pts.length - 1;
-        replay.playing = false;
-        setFrogHop(replay.marker, false);
-        $('playBtn').textContent = '▶';
-        updateReplayLabel(); drawReplayMarker();
-        return;
-      }
-      const a = pts[i], b = pts[i + 1];
-      const f = b.t > a.t ? Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t))) : 0;
-      replay.pos = i + f;
-      $('seek').value = String(Math.floor(replay.pos));
-      updateReplayLabel(); drawReplayMarker();
-      replay.raf = requestAnimationFrame(step);
-    };
-    replay.raf = requestAnimationFrame(step);
-  }
-}
-
-function drawReplayMarker() {
-  if (!replay) return;
-  const pts = replay.pts;
-  const i = Math.min(pts.length - 1, Math.floor(replay.pos));
-  const j = Math.min(pts.length - 1, i + 1);
-  const f = replay.pos - i;
-  const lat = pts[i].lat + (pts[j].lat - pts[i].lat) * f;
-  const lon = pts[i].lon + (pts[j].lon - pts[i].lon) * f;
-  replay.marker.setLatLng([lat, lon]);
-}
-
-function updateReplayLabel() {
-  if (!replay) return;
-  const pts = replay.pts;
-  const i = Math.min(pts.length - 1, Math.floor(replay.pos));
-  $('replayTime').textContent = pts[i].ts ? fmtTs(pts[i].dts || pts[i].ts) : '';
-}
-
-/* CR-S1: never in the HTML. Desktop: the preload (IPC). Web version: the fragment of the link printed by npm start
- * (#k=...): a fragment is never sent to the server, so another OS user who reaches the port cannot learn it. */
-const API_TOKEN = window.hopmapApiToken || ((/(?:^#|&)k=([0-9a-f]{16,})/.exec(location.hash || '') || [])[1]) || '';
-
-/** fetch() for the local /api/* proxy: the required headers and a 60 s limit (CR-B2, src/api-fetch.mjs). */
-const apiFetch = makeApiFetch({ fetchImpl: (u, o) => fetch(u, o), token: API_TOKEN });
 /** What was opened of the phones' files (src/store-loader.mjs), and the way to open more. */
 const loader = createStoreLoader({ apiFetch, reader: sealReader });
 /** Drops everything read from a phone's folder: files and status. */
 function forgetFiles(dir) { loader.forget(dir); dropDeviceCaches(dir, statusCache); }
-
-/** Formats an ISO-8601 UTC timestamp in the browser's local time (handles UTC+1/+2). */
-function fmtTs(ts) {
-  const d = new Date(ts);
-  if (isNaN(d)) return t('invalid_time'); // never echo raw input: it can end up in innerHTML / tooltips
-  const utc = d.toISOString().slice(0, 19).replace('T', ' ') + ' UTC';
-  return d.toLocaleString(dateLocale(), { hour12: false }) + '  (' + utc + ')';
-}
-
-/* ---------- keyboard step-through (← →) over the filtered trace ---------- */
-
-/** Popup lines: last seen + (when the phone sent last_fix_ts) position measured. */
-function seenHtml(p) {
-  return t('seen_last', { at: fmtTs(p.dts || p.ts) }) + (p.fix ? '<br>' + t('seen_measured', { at: fmtTs(p.fix) }) : '');
-}
-
-function toPtsLocal(features, numOf) {
-  // numOf (optional Map feature -> number): keeps the numbers of the whole trace when only a date range is shown (V-F6)
-  const pts = sortByTime((features || [])
-    .filter(isDrawablePoint) // CR-B9: a malformed point is skipped, it no longer stops the drawing
-    // dts = displayed datetime: a kept (reused) point shows the replaced fix's datetime
-    // (replaced_timestamp) instead of its own stale timestamp.
-    .map((f) => {
-      // timestamp is ISO-8601 text, but tolerate epoch milliseconds (number) too.
-      const raw = f.properties?.timestamp;
-      const t = typeof raw === 'number' ? raw : (Date.parse(raw || '') || 0);
-      const ts = typeof raw === 'number' ? new Date(raw).toISOString() : String(raw || '');
-      const dts = f.properties?.replaced_timestamp || ts;
-      // fix = time of the last real GPS fix (heartbeat last_fix_ts), '' on older phones.
-      return { f, lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1], ts, dts, t, fix: lastFixIso(f.properties) };
-    }));
-  numberPoints(pts); // 1-based, by time (V-F2, V-F6): the same numbers as the phone
-  if (numOf) pts.forEach((p) => { if (numOf.has(p.f)) p.num = numOf.get(p.f); });
-  return pts;
-}
-
-/** Accuracy circle of the point selected by click / ← → (trace mode). */
-let selCircle = null;
-
-function setSelCircle(p) {
-  if (selCircle) { map.removeLayer(selCircle); selCircle = null; }
-  const acc = p.f.properties?.accuracy_m;
-  if (acc && acc > 0) {
-    selCircle = L.circle([p.lat, p.lon], { radius: acc, color: '#f59e0b', opacity: 0.6, fillOpacity: 0.08 }).addTo(map);
-  }
-}
-
-/** The GeoJSON text view: filtered + raw traces as per-point blocks (highlightable), in navigation order (sorted by ts) so
- * that data-idx/data-ridx match the ← → steps. It is written when the section is opened: for a big trace it is by far the
- * longest work of an opening (CR-I2). */
-let gjShown = null; // the points the text must show: { fPts, rPts, written }
-function renderGeojsonBrowsable(fPts, rPts) {
-  if (!$('geojsonRaw') || !$('geojsonSection')) return;
-  $('geojsonSection').hidden = false;
-  $('geojsonRaw').textContent = '';
-  gjShown = { fPts: fPts || [], rPts: rPts || [], written: false };
-  writeGeojson();
-}
-
-function writeGeojson() {
-  if (!gjShown || gjShown.written || !$('geojsonSection').open) return;
-  gjShown.written = true;
-  const blocks = (pts, cls, attr) => pts.map((p, i) =>
-    `<span class="${cls}" ${attr}="${i}">${escHtml(JSON.stringify(p.f, null, 2))}${i < pts.length - 1 ? ',' : ''}</span>`).join('');
-  $('geojsonRaw').innerHTML =
-    `<span class="gj-label f-label"></span>\n` +
-    `{\n  "type": "FeatureCollection",\n  "features": [\n${blocks(gjShown.fPts, 'gj-point', 'data-idx')}  ]\n}\n\n` +
-    `<span class="gj-label r-label"></span>\n` +
-    `[\n${blocks(gjShown.rPts, 'gj-point raw-pt', 'data-ridx')}]`;
-  updateGjLabels();
-}
-$('geojsonSection')?.addEventListener('toggle', () => { writeGeojson(); markGeojsonPoint(); });
-
-/** Highlights the selected point in the GeoJSON text, when that is open. */
-function markGeojsonPoint() {
-  if (!gjShown?.written || !$('geojsonSection').open) return;
-  $('geojsonRaw').querySelector('.gj-point.active')?.classList.remove('active');
-  const raw = viewMode === 'raw';
-  const p = currentStepPts()[stepIdx];
-  if (!p) return;
-  const el = $('geojsonRaw').querySelector(`.gj-point[${raw ? 'data-ridx' : 'data-idx'}="${raw ? (rawIdxOf.get(p) ?? stepIdx) : stepIdx}"]`);
-  if (!el) return;
-  el.classList.add('active');
-  el.scrollIntoView({ block: 'center' });
-}
-
-/** Updates the GeoJSON section labels to show which section ← → currently steps through. */
-function updateGjLabels() {
-  const fl = document.querySelector('.gj-label.f-label');
-  const rl = document.querySelector('.gj-label.r-label');
-  if (fl) fl.textContent = t('gj_filtered', { n: filteredPtsArr.length }) + (viewMode === 'filtered' ? t('gj_steps_click') : '');
-  if (rl) rl.textContent = t('gj_raw', { n: rawPtsArr.length }) + (viewMode === 'raw' ? t('gj_steps') : '');
-}
-
-/** Points navigable with ← → in the current mode (raw mode steps through final points only). */
-function currentStepPts() { return viewMode === 'raw' ? rawNavPts : filteredPtsArr; }
-
-/** Coarse fix received while waiting for the refined one (same acquisition cycle). */
-function isProvisional(p) { return !!p.f.properties?.provisional; }
-
-/**
- * Groups provisional raw fixes under the final (non-provisional) point that ends their
- * acquisition cycle: each provisional belongs to the NEXT final point in ts order.
- * Trailing provisionals with no final point attach to the last final one.
- */
-function buildRawNav() {
-  rawNavPts = [];
-  provGroups = new Map();
-  rawIdxOf = new Map(rawPtsArr.map((p, i) => [p, i]));
-  let pending = [];
-  for (const p of rawPtsArr) {
-    if (isProvisional(p)) { pending.push(p); continue; }
-    rawNavPts.push(p);
-    if (pending.length) { provGroups.set(p.ts, pending); pending = []; }
-  }
-  if (pending.length && rawNavPts.length) {
-    const last = rawNavPts[rawNavPts.length - 1].ts;
-    provGroups.set(last, (provGroups.get(last) || []).concat(pending));
-  }
-}
-
-/** Is this raw point absent from the filtered trace (discarded by the filter)? */
-function isRejected(p) { return viewMode === 'raw' && !filteredTsSet.has(p.ts); }
-
-/**
- * For each rejected raw point, finds the kept (filtered) point the app compared it against
- * when rejecting it — PositionFilter.accept() compares each fix against the last ACCEPTED
- * point — plus the distance between the two. Both arrays are ts-sorted, so one merge walk.
- */
-function computeRejectedCauses() {
-  rejectedCauseMap.clear();
-  if (!rawPtsArr.length || !filteredPtsArr.length) return;
-  let j = -1; // last filtered index with ts <= current raw point's ts
-  for (const rp of rawPtsArr) {
-    if (filteredTsSet.has(rp.ts)) continue;
-    while (j + 1 < filteredPtsArr.length && filteredPtsArr[j + 1].ts <= rp.ts) j++;
-    const ref = j >= 0 ? filteredPtsArr[j] : null;
-    rejectedCauseMap.set(rp.ts, { ref, distM: ref ? haversineM(ref.lat, ref.lon, rp.lat, rp.lon) : null });
-  }
-}
-
-/**
- * Rejection cause of a raw point, computed on demand if the precomputed map has no
- * entry (the map is cleared on every clearTrace, e.g. on tab switches). Both arrays
- * are ts-sorted, so scan backwards for the last kept point not after this one.
- * ISO-8601 UTC timestamps compare correctly as plain strings.
- */
-function rejectionCause(p) {
-  const hit = rejectedCauseMap.get(p.ts);
-  if (hit) return hit;
-  let ref = null;
-  for (let k = filteredPtsArr.length - 1; k >= 0; k--) {
-    if (filteredPtsArr[k].ts <= p.ts) { ref = filteredPtsArr[k]; break; }
-  }
-  const cause = { ref, distM: ref ? haversineM(ref.lat, ref.lon, p.lat, p.lon) : null };
-  rejectedCauseMap.set(p.ts, cause);
-  return cause;
-}
-
-/** Highlights a raw point (map click): switches to raw mode, then steps to it.
- *  Clicking a provisional fix steps to the final point of its acquisition cycle. */
-function selectRaw(i) {
-  if (!rawPtsArr.length) return;
-  if (viewMode !== 'raw') setViewMode('raw');
-  const p = rawPtsArr[i];
-  let target = p;
-  if (isProvisional(p)) {
-    for (let k = i + 1; k < rawPtsArr.length; k++) {
-      if (!isProvisional(rawPtsArr[k])) { target = rawPtsArr[k]; break; }
-    }
-    if (target === p && rawNavPts.length) target = rawNavPts[rawNavPts.length - 1];
-  }
-  const ni = rawNavPts.indexOf(target);
-  if (ni >= 0) stepTo(ni);
-}
-
-/** Map-click navigation: zoom on the clicked point and stop following the latest position. */
-function userStepTo(i) { followPosition = false; updateFollowBtn(); stepTo(i); }
-
-/** Moves the ← → cursor to point i of the CURRENT mode: map marker + GeoJSON highlight + right dock. */
-function stepTo(i) {
-  const pts = currentStepPts();
-  if (!pts.length || !map) return;
-  stepIdx = Math.max(0, Math.min(pts.length - 1, i));
-  const p = pts[stepIdx];
-  const rejected = isRejected(p);
-  if (stepMarker) { map.removeLayer(stepMarker); stepMarker = null; }
-  stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: rejected ? '#dc2626' : '#f59e0b', weight: 3, fillColor: rejected ? '#dc2626' : '#f59e0b', fillOpacity: 0.9 })
-    .addTo(map)
-    .bindTooltip(escHtml(`#${p.num} —${fmtTs(p.dts || p.ts)}` + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : '') + (rejected ? t('tip_rejected') : '') + (viewMode === 'raw' && provGroups.get(p.ts)?.length ? t('tip_provisional', { n: provGroups.get(p.ts).length }) : '')), { direction: 'top' });
-  setSelCircle(p); // accuracy circle of the selected point
-  markGeojsonPoint();
-  renderPointInfo(p, rejected);
-  setStatus(t('point_status', { n: p.num, i: stepIdx + 1, total: pts.length, kind: t('kind_' + viewMode), at: fmtTs(p.dts || p.ts) }) + (p.f.properties?.accuracy_m ? t('point_status_acc', { m: Math.round(p.f.properties.accuracy_m) }) : '') + (rejected ? t('point_status_rejected') : ''), rejected ? 'err' : 'ok');
-  // Focus the point so the accuracy circle is fully visible: fit the circle's bounds
-  // when there is one, otherwise center on the point at a street-level zoom.
-  if (selCircle) map.flyToBounds(selCircle.getBounds().pad(0.2), { maxZoom: 18 });
-  else map.setView([p.lat, p.lon], Math.max(map.getZoom(), 15));
-}
-
-/** Fills the right dock with every field of the highlighted GeoJSON feature. */
-function renderPointInfo(p, rejected) {
-  const host = $('pointInfo');
-  if (!host) return;
-  if (!p) { host.innerHTML = `<p class="hint">${escHtml(t('point_none'))}</p>`; return; }
-  const f = p.f || {};
-  const props = f.properties || {};
-  const coords = Array.isArray(f.geometry?.coordinates) ? f.geometry.coordinates : [];
-  const isTs = (k, v) => /timestamp|time|date/i.test(k) && typeof v === 'string' && !isNaN(Date.parse(v));
-  const rows = Object.entries(props).map(([k, v]) =>
-    `<tr><td>${escHtml(k)}</td><td>${isTs(k, v) ? escHtml(fmtTs(v)) : escHtml(typeof v === 'object' ? JSON.stringify(v) : String(v))}</td></tr>`);
-  if (!rows.length) rows.push(`<tr><td colspan="2" class="hint">${escHtml(t('pi_no_props'))}</td></tr>`);
-  if (pointSourceText(p)) rows.unshift(`<tr><td>${escHtml(t('pi_source'))}</td><td>${escHtml(pointSourceText(p))}</td></tr>`);
-  if (p.num) rows.unshift(`<tr><td>${escHtml(t('pi_number'))}</td><td>#${p.num} (${escHtml(t(props.row === p.num ? 'pi_row_phone' : 'pi_row_time'))})</td></tr>`);
-  const pts = currentStepPts();
-  // The activity the phone put on this very point (PHASES v1): read, never derived; nothing at all on an old trace
-  let phaseLine = '';
-  const act = activityOf(p);
-  if (act) {
-    const meta = actMeta(act);
-    const extra = [Number.isInteger(props.activity_conf) ? props.activity_conf + ' %' : '', props.refined === true ? t('phase_refined') : ''].filter(Boolean).join(', ');
-    phaseLine = `<div class="pt-phase cat-${act}">${meta.icon} ${escHtml(t('pi_activity', { label: meta.label }))}${extra ? ' (' + escHtml(extra) + ')' : ''}</div>`;
-  }
-  // Delta time to previous / next point (handles first, last, and single point)
-  let deltaLine = '';
-  if (pts.length > 1 && p.t) {
-    const parts = [];
-    if (stepIdx > 0) {
-      const prev = pts[stepIdx - 1];
-      if (prev.t) parts.push(`${escHtml(t('pi_prev'))} <b>${fmtSec((p.t - prev.t) / 1000)}</b>`);
-    } else {
-      parts.push(`${escHtml(t('pi_prev'))} <b>—</b> ${escHtml(t('pi_first'))}`);
-    }
-    if (stepIdx < pts.length - 1) {
-      const next = pts[stepIdx + 1];
-      if (next.t) parts.push(`${escHtml(t('pi_next'))} <b>${fmtSec((next.t - p.t) / 1000)}</b>`);
-    } else {
-      parts.push(`${escHtml(t('pi_next'))} <b>—</b> ${escHtml(t('pi_last'))}`);
-    }
-    deltaLine = `<div class="pt-delta">${parts.join(' &nbsp;·&nbsp; ')}</div>`;
-  } else if (pts.length === 1) {
-    deltaLine = `<div class="pt-delta">${escHtml(t('pi_single'))}</div>`;
-  }
-  // Why a rejected raw point was rejected: the kept point it was compared against + distance
-  let rejectLine = '';
-  if (rejected) {
-    const cause = rejectionCause(p);
-    if (cause && cause.ref) {
-      const r = cause.ref;
-      rejectLine = `<div class="pt-reject">${escHtml(t('pi_rejected_vs'))} <b>${escHtml(fmtTs(r.dts || r.ts))}</b>` +
-        (r.f.properties?.accuracy_m ? ` (±${Math.round(r.f.properties.accuracy_m)} m)` : '') +
-        `${escHtml(t('pi_distance'))} <b>${fmtMeters(cause.distM)}</b></div>`;
-    } else {
-      rejectLine = `<div class="pt-reject">${escHtml(t('pi_rejected_noref'))}</div>`;
-    }
-  }
-  // Provisional fixes of the same acquisition cycle, shown under their final point
-  let provLine = '';
-  if (viewMode === 'raw' && !isProvisional(p)) {
-    const provs = provGroups.get(p.ts) || [];
-    if (provs.length) {
-      provLine = `<div class="pt-prov"><b>${escHtml(t(provs.length > 1 ? 'pi_prov_many' : 'pi_prov_one', { n: provs.length }))}</b>` +
-        provs.map((q) =>
-          `<div class="pt-prov-item">· ${escHtml(fmtTs(q.dts || q.ts))}` +
-          (q.f.properties?.accuracy_m ? ` ±${Math.round(q.f.properties.accuracy_m)} m` : '') +
-          ` — ${fmtMeters(haversineM(q.lat, q.lon, p.lat, p.lon))}${escHtml(t('pi_from_final'))}` +
-          (isRejected(q) ? escHtml(t('pi_prov_rejected')) : '') + `</div>`).join('') +
-        `</div>`;
-    }
-  }
-  host.innerHTML =
-    `<div class="pt-head"><b>${escHtml(t(viewMode === 'raw' ? 'pi_head_raw' : 'pi_head_filtered', { i: stepIdx + 1, n: pts.length }))}</b>` +
-    `<button id="ptRejectedBtn" class="mini ${rejected ? 'rej' : 'ok'}">${escHtml(t(rejected ? 'pi_btn_rejected' : 'pi_btn_kept'))}</button></div>` +
-    phaseLine + deltaLine + rejectLine + provLine +
-    `<table class="pt"><tr><td>${escHtml(t('pi_lat'))}</td><td>${escHtml(coords[1])}</td></tr><tr><td>${escHtml(t('pi_lon'))}</td><td>${escHtml(coords[0])}</td></tr>${rows.join('')}</table>`;
-  const b = $('ptRejectedBtn');
-  if (b) b.onclick = () => { if (viewMode === 'raw') setRejectedVisible(!rejectedOn); };
-}
-
-/** The Raw button explains itself when the phone keeps its raw measurements. */
-function updateRawButton() {
-  const b = $('modeRaw');
-  if (!b) return;
-  b.title = noRawOnPhone ? t('raw_on_phone') : '';
-  b.style.opacity = noRawOnPhone ? '0.6' : '';
-}
-
-/** Switches the ← → navigation (and GeoJSON highlight) between the filtered and raw traces. */
-function setViewMode(mode) {
-  if (mode === 'raw' && !rawNavPts.length) { setStatus(t(noRawOnPhone ? 'raw_on_phone' : rawPtsArr.length ? 'raw_only_provisional' : 'raw_none'), 'err'); return; }
-  viewMode = mode;
-  $('modeFiltered')?.classList.toggle('on', mode === 'filtered');
-  $('modeRaw')?.classList.toggle('on', mode === 'raw');
-  const rt = $('rejectedToggle');
-  if (rt) rt.disabled = mode !== 'raw'; // rejected points only make sense in raw mode
-  if (mode === 'filtered') setRejectedVisible(false);
-  else { setRejectedVisible(rejectedOn); }
-  clearPhase(); // an isolated phase layer (raw points) must not survive a mode switch
-  syncModeLayers(); // filtered mode shows only the filtered layer, raw mode only the raw one
-  updateGjLabels();
-  updateMomentControl();
-  const pts = currentStepPts();
-  if (pts.length) stepTo(pts.length - 1);
-}
-
-/** Adds/removes the filtered and raw layers on the map according to the current mode. */
-function syncModeLayers() {
-  if (!map) return;
-  const showFiltered = viewMode === 'filtered';
-  const shown = !mainHidden(); // the selected phone can be hidden from the Phones list
-  if (traceLayer) {
-    if (showFiltered && shown && !map.hasLayer(traceLayer)) traceLayer.addTo(map);
-    if ((!showFiltered || !shown) && map.hasLayer(traceLayer)) map.removeLayer(traceLayer);
-  }
-  if (rawLayerRef) {
-    if (!showFiltered && shown && !map.hasLayer(rawLayerRef)) rawLayerRef.addTo(map);
-    if ((showFiltered || !shown) && map.hasLayer(rawLayerRef)) map.removeLayer(rawLayerRef);
-  }
-  applyRejectedLayer();
-}
-
-/** Shows/hides the rejected-points layer (raw points absent from the filtered trace). */
-function setRejectedVisible(v) {
-  rejectedOn = v;
-  const rt = $('rejectedToggle');
-  if (rt) { rt.classList.toggle('on', v); rt.disabled = viewMode !== 'raw'; }
-  applyRejectedLayer();
-}
-
-function applyRejectedLayer() {
-  const layer = rejectedLayerRef;
-  if (!layer || !map) return;
-  if (viewMode === 'raw' && rejectedOn && !mainHidden()) { if (!map.hasLayer(layer)) layer.addTo(map); }
-  else if (map.hasLayer(layer)) map.removeLayer(layer);
-}
-
-/**
- * Downloads the DECRYPTED trace as a local .geojson file (purely local: Blob + object URL,
- * nothing is sent anywhere). Filtered features first, then raw-only points flagged
- * with "rejected_by_filter": true so no decrypted point is lost.
- */
-function downloadGeojson() {
-  if (!filteredPtsArr.length && !rawPtsArr.length) { setStatus(t('dl_nothing'), 'err'); return; }
-  const feats = filteredPtsArr.map((p) => p.f);
-  const rawOnly = rawPtsArr
-    .filter((p) => !filteredTsSet.has(p.ts))
-    .map((p) => ({ ...p.f, properties: { ...(p.f.properties || {}), rejected_by_filter: true } }));
-  const fc = { type: 'FeatureCollection', exportedAt: new Date().toISOString(), features: [...feats, ...rawOnly] };
-  const blob = new Blob([JSON.stringify(fc, null, 2)], { type: 'application/geo+json' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'hopmap-trace-decrypted.geojson';
-  a.click();
-  URL.revokeObjectURL(a.href);
-  setStatus(t('dl_done', { name: 'hopmap-trace-decrypted.geojson', n: feats.length, m: rawOnly.length }), 'ok');
-}
-
-document.addEventListener('keydown', (e) => {
-  if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA' || e.target.tagName === 'SELECT' || e.target.isContentEditable)) return;
-  if (e.key === 'ArrowRight') { stepTo(stepIdx + 1); e.preventDefault(); }
-  else if (e.key === 'ArrowLeft') { stepTo(stepIdx - 1); e.preventDefault(); }
-});
-
-function drawFeatures(features) {
-  clearTrace();
-  filteredPtsArr = toPtsLocal(features);
-  noRawOnPhone = false; updateRawButton();
-  rawPtsArr = []; // plain GeoJSON import has no raw section
-  filteredTsSet = new Set(filteredPtsArr.map((p) => p.ts));
-  rawNavPts = []; provGroups = new Map(); rawIdxOf = new Map();
-  renderGeojsonBrowsable(filteredPtsArr, []);
-  if (viewMode !== 'filtered') setViewMode('filtered'); // raw mode is impossible without raw points
-  if ($('downloadGeojson')) $('downloadGeojson').disabled = !filteredPtsArr.length;
-  renderPhases();
-  const pts = filteredPtsArr;
-  if (!pts.length) return;
-  startReplay(pts);
-
-  traceLayer = L.layerGroup();
-  const latlngs = pts.map((p) => [p.lat, p.lon]);
-  addHopTrace(traceLayer, pts, null, DEVICE_STYLES[0], colorByMotion);
-  const cur = currentPosition(pts, showAllPts);
-  const last = cur.point;
-  const acc = last.f.properties?.accuracy_m;
-  const marker = L.marker([last.lat, last.lon], { icon: frogIcon(), keyboard: false }).addTo(traceLayer);
-  marker.bindPopup(currentMarkerHtml(cur, escHtml(t('current_position'))));
-  if (acc) L.circle([last.lat, last.lon], { radius: acc, color: '#2e8b57', opacity: 0.35, fillOpacity: 0.06 }).addTo(traceLayer);
-  traceLayer.addTo(map);
-  updateEmptyState();
-  const act = cameraAction({ live: false, reason: camera.take('geojson') });
-  if (act === 'follow') map.setView([last.lat, last.lon], Math.max(map.getZoom(), 14));
-  else if (act === 'fit') map.fitBounds(L.polyline(latlngs).getBounds().pad(0.2));
-  camera.moved('geojson');
-}
-
-/**
- * drawTraceSets draws BOTH histories of a trace:
- *  - filtered: the displayed trace, PositionPolicy applied in the app;
- *  - raw (orange): every measured point, unfiltered (imported backups and old phones only).
- * The Filtered / Raw buttons of the right dock show one of them. The GeoJSON text view shows both.
- */
-
-/* Date range (time filter over the displayed trace): null = open end. Applies to the sealed trace and
- * imported backups (drawTraceSets); a plain GeoJSON import is always shown whole. */
-let rangeFrom = null, rangeTo = null;
-let lastSets = null;      // unfiltered sets of the current display, to redraw when the range changes
-
-function ptTime(f) {
-  const raw = f.properties?.timestamp;
-  return typeof raw === 'number' ? raw : Date.parse(raw || '');
-}
-
-function applyRange(sets) {
-  if (rangeFrom == null && rangeTo == null) return sets;
-  const keep = (f) => {
-    const t = ptTime(f);
-    return Number.isFinite(t) && (rangeFrom == null || t >= rangeFrom) && (rangeTo == null || t <= rangeTo);
-  };
-  return { filtered: sets.filtered.filter(keep), raw: (sets.raw || []).filter(keep) };
-}
-
-/** Point numbers of the WHOLE trace (feature -> number) when a date range hides part of it, else null (V-F6). */
-function rangeNumbers(allFeatures) {
-  if (rangeFrom == null && rangeTo == null) return null;
-  return new Map(toPtsLocal(allFeatures).map((p) => [p.f, p.num]));
-}
-
-const toLocalInput = (ms) => {
-  const d = new Date(ms - new Date(ms).getTimezoneOffset() * 60000);
-  return d.toISOString().slice(0, 16);
-};
-
-function lastTraceTime() {
-  const f = lastSets && lastSets.filtered;
-  const t = f && f.length ? latestFeatureTime(f) : NaN; // CR-B13: a loop, not Math.max(...array)
-  return Number.isFinite(t) ? t : null;
-}
-
-function setRange(from, to) {
-  rangeFrom = from; rangeTo = to;
-  $('rangeFrom').value = from == null ? '' : toLocalInput(from);
-  $('rangeTo').value = to == null ? '' : toLocalInput(to);
-  const span = from != null && to == null && lastTraceTime() != null ? lastTraceTime() - from : null;
-  $('range1h').classList.toggle('on', span === 3600000);
-  $('range24h').classList.toggle('on', span === 86400000);
-  $('rangeAll').classList.toggle('on', from == null && to == null);
-  if (lastSets) {
-    followPosition = false; updateFollowBtn(); // show the whole selected range, not the last point
-    camera.request('range');
-    drawTraceSets(lastSets);
-  }
-  redrawOverlays();
-}
-
-$('rangeFrom').onchange = () => { const v = $('rangeFrom').value; setRange(v ? new Date(v).getTime() : null, rangeTo); };
-// CR-B10: the field has minute precision; a typed To includes its whole minute (14:30 keeps 14:30:20).
-$('rangeTo').onchange = () => { const v = $('rangeTo').value; setRange(rangeFrom, v ? new Date(v).getTime() + 59999 : null); };
-$('range1h').onclick = () => { const t = lastTraceTime(); if (t != null) setRange(t - 3600000, null); };
-$('range24h').onclick = () => { const t = lastTraceTime(); if (t != null) setRange(t - 86400000, null); };
-$('rangeAll').onclick = () => setRange(null, null);
-
-/** A big trace blocks the page while it is drawn: say so first (the line shows at once, one frame is given to paint it). */
-const BIG_TRACE_POINTS = 5000;
-async function drawTraceSetsBusy(allSets) {
-  const n = (allSets.filtered || []).length + (allSets.raw || []).length;
-  if (n < BIG_TRACE_POINTS) { drawTraceSets(allSets); return; }
-  await busy.run(t('busy_drawing', { n }), async () => { await nextFrame(); drawTraceSets(allSets); }, { delayMs: 0, errorText: (e) => t('err_drawing', { error: e.message }), swallow: true });
-}
-
-/** A map layer whose content is made the first time it is shown: thousands of raw points cost nothing until then. */
-function layerWhenShown(fill) {
-  const layer = L.layerGroup();
-  const onAdd = layer.onAdd;
-  layer.onAdd = function (m) {
-    layer.onAdd = onAdd;
-    fill(layer); // each one goes on the map as it is added
-    return this;
-  };
-  return layer;
-}
-
-function drawTraceSets(allSets) {
-  const sets = applyRange(allSets);
-  const ri = $('rangeInfo');
-  if (ri) {
-    const active = rangeFrom != null || rangeTo != null;
-    ri.hidden = !active;
-    if (active) ri.textContent = t('range_info', { n: sets.filtered.length, total: allSets.filtered.length }) +
-      (sets.filtered.length ? '' : t('range_info_empty'));
-  }
-  clearTrace();       // also drops lastSets (Forget / mode switch must not keep a trace around)
-  lastSets = allSets;
-  queueMicrotask(syncParking); // V-I3: the parking flags follow the displayed trace
-  noRawOnPhone = !!allSets.noRaw;
-  updateRawButton();
-  showFolders(); // a trace is displayed (paired/unlocked) → the folder section is relevant
-  filteredPtsArr = toPtsLocal(sets.filtered, rangeNumbers(allSets.filtered));
-  rawPtsArr = toPtsLocal(sets.raw || [], rangeNumbers(allSets.raw || []));
-  filteredTsSet = new Set(filteredPtsArr.map((p) => p.ts));
-  computeRejectedCauses();
-  buildRawNav();
-  if (noRawOnPhone && viewMode !== 'filtered') setViewMode('filtered'); // no raw to show: back to the filtered view
-  updateMomentControl();
-  renderGeojsonBrowsable(filteredPtsArr, rawPtsArr);
-  renderPhases();
-  const filteredPts = filteredPtsArr;
-  const rawPts = rawPtsArr;
-  const filteredTs = filteredTsSet;
-
-  // Raw layer (drawn under the filtered one); click → highlight in the GeoJSON view.
-  const tip = (key, p) => () => escHtml(t(key, { at: fmtTs(p.ts) }) + (p.f.properties?.accuracy_m ? ` ±${Math.round(p.f.properties.accuracy_m)} m` : ''));
-  const tipAt = { direction: 'top', offset: [0, -6] };
-  const rawLayer = layerWhenShown((layer) => rawPts.forEach((p, i) => {
-    L.circleMarker([p.lat, p.lon], { radius: 3, color: '#d97706', fillOpacity: 0.7 })
-      .bindTooltip(tip('map_raw_tip', p), tipAt)
-      .on('click', () => { followPosition = false; updateFollowBtn(); selectRaw(i); })
-      .addTo(layer);
-  }));
-
-  // Rejected layer: raw points NOT in the filtered trace (discarded by the accuracy filter).
-  const rejectedLayer = layerWhenShown((layer) => rawPts.forEach((p) => {
-    if (!filteredTs.has(p.ts)) {
-      L.circleMarker([p.lat, p.lon], { radius: 4, color: '#dc2626', fillOpacity: 0.8 })
-        .bindTooltip(tip('map_rejected_tip', p), tipAt)
-        .addTo(layer);
-    }
-  }));
-
-  // Filtered layer: polyline + markers + current position; click → ← → cursor + GeoJSON highlight.
-  const filteredLayer = L.layerGroup();
-  if (filteredPts.length) {
-    const latlngs = filteredPts.map((p) => [p.lat, p.lon]);
-    if (appMode === 'murena' && activeStore && notePayloadLook(activeStore, sealedSets ? sealedSets.filtered : [])) queueMicrotask(redrawLooks);
-    const st = appMode === 'murena' && activeStore ? deviceStyle(activeStore) : DEVICE_STYLES[0];
-    mainDrawnStyle = st;
-    const live = isLive(activeStore);
-    if (!live) addHopTrace(filteredLayer, filteredPts, (p) => userStepTo(filteredPtsArr.indexOf(p)), st, colorByMotion);
-    const cur = currentPosition(filteredPts, showAllPts);
-    const last = cur.point;
-    const acc = last.f.properties?.accuracy_m;
-    const marker = L.marker([last.lat, last.lon], { icon: frogIcon(st), keyboard: false }).addTo(filteredLayer);
-    marker.bindPopup(currentMarkerHtml(cur, escHtml(t('current_position'))));
-    currentFrog = marker;
-    if (acc) L.circle([last.lat, last.lon], { radius: acc, color: st.arc, opacity: 0.35, fillOpacity: 0.06 }).addTo(filteredLayer);
-    const camKey = appMode + '|' + (activeStore || '');
-    const act = cameraAction({ live, reason: camera.take(camKey) });
-    if (act === 'follow') {
-      const zoom = Math.max(map.getZoom(), 14);
-      map.setView([last.lat, last.lon], zoom);
-    } else if (act === 'fit') {
-      const all = [...latlngs, ...rawPts.map((p) => [p.lat, p.lon])];
-      map.fitBounds(L.polyline(all).getBounds().pad(0.2));
-    }
-    camera.moved(camKey);
-  }
-
-  traceLayer = filteredLayer;
-  rawLayerRef = rawLayer;
-  rejectedLayerRef = rejectedLayer;
-  // No layer-control checkboxes: the Filtered/Raw mode buttons in the right dock
-  // exclusively show the corresponding layer (syncModeLayers).
-  syncModeLayers();
-  if ($('downloadGeojson')) $('downloadGeojson').disabled = false;
-  updateEmptyState();
-  const navPts = currentStepPts();
-  if (navPts.length) stepTo(navPts.length - 1); // ← → cursor starts on the latest point of the current mode
-}
 
 /* ---------- import plaintext GeoJSON ---------- */
 
@@ -1657,9 +672,9 @@ if (window.electronStore) {
 
 /* ---------- sidebar toggle: Murena live vs Import backup ---------- */
 
-let appMode = 'murena';   // 'murena' (live refresh on) | 'import' (live refresh stopped)
-let liveTimer = null;     // 30 s auto-refresh, only while in murena mode
-let lastImported = null;  // name of the last imported backup
+export let appMode = 'murena';   // 'murena' (live refresh on) | 'import' (live refresh stopped)
+let liveTimer = null;            // 30 s auto-refresh, only while in murena mode
+let lastImported = null; // name of the last imported backup
 
 function startLive() {
   if (liveTimer) return;
@@ -1722,27 +737,15 @@ function setupTabs() {
  * Day summaries on: the phone's phase record of the same phase_id adds distance, moving time, parking.
  * Nothing is measured, grouped by movement, inherited from a neighbour or judged here (src/phases.mjs). */
 
-function haversineM(lat1, lon1, lat2, lon2) {
-  const R = 6371000, rad = Math.PI / 180;
-  const dLat = (lat2 - lat1) * rad, dLon = (lon2 - lon1) * rad;
-  const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(dLon / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(a));
-}
-
-const fmtSec = (s) => (s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`);
-const fmtMeters = (m) => (m >= 1000 ? num(m / 1000, 2) + ' km' : Math.round(m) + ' m');
-
 /** Icon and word of each activity of the phone (the word is the phone's, shown as it is). */
 const ACT_META = {
   walk: { icon: '🚶', label: t('act_walk') }, run: { icon: '🏃', label: t('act_run') }, bike: { icon: '🚲', label: t('act_bike') },
   vehicle: { icon: '🚗', label: t('act_vehicle') }, rest: { icon: '🛑', label: t('act_rest') }, parking: { icon: '🅿️', label: t('act_parking') },
   unknown: { icon: '❓', label: t('act_unknown') },
 };
-const actMeta = (a) => ACT_META[a] || ACT_META.unknown;
+export const actMeta = (a) => ACT_META[a] || ACT_META.unknown;
 
 let lastPhases = [];   // the phase cards of the shown trace (right-dock timeline + phase isolation)
-let phaseLayer = null; // map layer isolating the points of the clicked phase
-let activePhase = -1;  // index of the isolated phase, -1 = none
 
 const phaseTimeText = (ms) => new Date(ms).toLocaleTimeString(dateLocale(), { hour12: false });
 const phasePeriodText = (c) => `${new Date(c.t0).toLocaleString(dateLocale(), { hour12: false })} → ${phaseTimeText(c.t1)}`;
@@ -1765,12 +768,12 @@ function phaseQualityText(c) {
 }
 
 /** Points the phases page lists: raw mode, the final raw points; else the filtered trace. */
-function phasePoints() { return viewMode === 'raw' ? (rawNavPts.length ? rawNavPts : rawPtsArr) : filteredPtsArr; }
+function phasePoints() { return viewMode === 'raw' ? (app.rawNavPts.length ? app.rawNavPts : rawPtsArr) : filteredPtsArr; }
 
 /** True when the shown trace carries the labels of the phone (a file with phases_version 1 or more). */
-function traceHasPhases() { return hasLabels(phasePoints()); }
+export function traceHasPhases() { return hasLabels(phasePoints()); }
 
-function renderPhases() {
+export function renderPhases() {
   const host = $('phasesView');
   if (!host) return;
   const pts = phasePoints();
@@ -1831,45 +834,45 @@ function renderPhaseTimeline() {
   }
   host.innerHTML = `<h3>${escHtml(t('phases_dock_title'))} <span class="hint">${escHtml(t('phases_dock_hint'))}</span></h3>` + lastPhases.map((c, n) => {
     const meta = actMeta(c.activity);
-    return `<div class="phase-mini cat-${escHtml(c.activity)}${activePhase === n ? ' active' : ''}" data-phase="${n}">` +
+    return `<div class="phase-mini cat-${escHtml(c.activity)}${app.activePhase === n ? ' active' : ''}" data-phase="${n}">` +
       `<span class="phase-icon">${meta.icon}</span> <b>#${n + 1} ${escHtml(meta.label)}</b>` +
       `<span class="phase-meta">${escHtml(t('phases_pts', { n: c.count }))} · ${escHtml(phaseTimeText(c.t0))}→${escHtml(phaseTimeText(c.t1))}</span></div>`;
   }).join('');
   host.querySelectorAll('.phase-mini').forEach((el) => { el.onclick = () => togglePhase(+el.dataset.phase); makeActionable(el); });
   // Highlight the matching step in the full Phases view as well
-  document.querySelectorAll('.phase-step').forEach((el, i) => el.classList.toggle('active', i === activePhase));
+  document.querySelectorAll('.phase-step').forEach((el, i) => el.classList.toggle('active', i === app.activePhase));
 }
 
 /** Isolates the points of phase n on the map (hides the mode layers); click again to clear. */
 function togglePhase(n) {
-  if (!map || activePhase === n) { clearPhase(); return; }
+  if (!map || app.activePhase === n) { clearPhase(); return; }
   const ph = lastPhases[n];
   if (!ph) return;
-  activePhase = n;
-  if (phaseLayer) { map.removeLayer(phaseLayer); phaseLayer = null; }
-  phaseLayer = L.layerGroup();
+  app.activePhase = n;
+  if (app.phaseLayer) { map.removeLayer(app.phaseLayer); app.phaseLayer = null; }
+  app.phaseLayer = L.layerGroup();
   const latlngs = ph.points.map((p) => [p.lat, p.lon]);
-  L.polyline(latlngs, { color: '#7c3aed', weight: 5, opacity: 0.85 }).addTo(phaseLayer);
+  L.polyline(latlngs, { color: '#7c3aed', weight: 5, opacity: 0.85 }).addTo(app.phaseLayer);
   ph.points.forEach((p) => {
     L.circleMarker([p.lat, p.lon], { radius: 6, color: '#7c3aed', fillOpacity: 0.9 })
       .bindTooltip(escHtml(fmtTs(p.dts || p.ts)), { direction: 'top' })
-      .addTo(phaseLayer);
+      .addTo(app.phaseLayer);
   });
   // Show ONLY this phase's points: hide the current mode layers while it is active.
   if (traceLayer && map.hasLayer(traceLayer)) map.removeLayer(traceLayer);
   if (rawLayerRef && map.hasLayer(rawLayerRef)) map.removeLayer(rawLayerRef);
   if (rejectedLayerRef && map.hasLayer(rejectedLayerRef)) map.removeLayer(rejectedLayerRef);
-  phaseLayer.addTo(map);
-  map.fitBounds(phaseLayer.getBounds().pad(0.2));
+  app.phaseLayer.addTo(map);
+  map.fitBounds(app.phaseLayer.getBounds().pad(0.2));
   renderPhaseTimeline();
   renderPhasesView();
   setStatus(t('phase_isolated', { n: n + 1, count: ph.count }), 'ok');
 }
 
 /** Clears the phase isolation and restores the layers of the current mode. */
-function clearPhase() {
-  activePhase = -1;
-  if (phaseLayer && map) { map.removeLayer(phaseLayer); phaseLayer = null; }
+export function clearPhase() {
+  app.activePhase = -1;
+  if (app.phaseLayer && map) { map.removeLayer(app.phaseLayer); app.phaseLayer = null; }
   syncModeLayers();
   renderPhaseTimeline();
   renderPhasesView();
@@ -1877,7 +880,7 @@ function clearPhase() {
 
 /** Phases page: the list, or only the selected phase (what the phone says + its points table). */
 function renderPhasesView() {
-  if (activePhase >= 0 && lastPhases[activePhase]) showPhaseDetail(activePhase);
+  if (app.activePhase >= 0 && lastPhases[app.activePhase]) showPhaseDetail(app.activePhase);
   else renderPhases();
 }
 
@@ -1965,7 +968,6 @@ function fmtMs(x) { return x >= 1000 ? num(x / 1000, 1) + ' s' : Math.round(x) +
 /** A true / false value of a backup in words; anything else is shown as it is. */
 const yesNo = (v) => (v === true ? t('bool_true') : v === false ? t('bool_false') : v);
 
-/** Human-readable analysis: what the backup implies for the app's results. */
 /** Switches the main area between Map / Backup analysis / Compare views. */
 function showView(v) {
   const mapWrap = $('mapWrap'), rv = $('reportView'), pv = $('phasesView'), cv = $('compareView');
@@ -1998,8 +1000,7 @@ function setupViewTabs() {
   $('viewStats') && ($('viewStats').onclick = () => showView('stats'));
 }
 
-const kv = (k, v) => `<div><b>${escHtml(k)}</b></div><div>${escHtml(String(v))}</div>`;
-
+/** Human-readable analysis: what the backup implies for the app's results. */
 function renderAnalysis(name) {
   const j = backups[name];
   const rv = $('reportView');
@@ -2187,15 +1188,6 @@ function renderCompare() {
     </table>`;
 }
 
-/* ---------- misc ---------- */
-
-function setStatus(msg, cls) {
-  const s = $('davStatus');
-  if (!s) return;
-  s.textContent = msg;
-  s.className = 'status ' + (cls || '');
-}
-
 $('refreshBtn').onclick = () => { forcePoll = true; refreshScan(); };
 $('backupFile').onchange = (e) => { const f = e.target.files[0]; if (f) importBackup(f); };
 
@@ -2224,15 +1216,6 @@ setupTabs();
 setupViewTabs();
 $('backupSelect').onchange = () => { renderAnalysis($('backupSelect').value); renderCompare(); renderPhases(); };
 $('refSelect').onchange = () => renderCompare();
-$('followBtn').onclick = () => { followPosition = true; updateFollowBtn(); camera.request('follow'); if (sealedSets && appMode === 'murena') drawTraceSets(sealedSets); };
-
-/* ---------- right dock: trace mode + rejected toggle ---------- */
-
-$('modeFiltered').onclick = () => setViewMode('filtered');
-$('modeRaw').onclick = () => {
-  if (isLive(activeStore) && rawNavPts.length) { viewPrefs = withMode(viewPrefs, activeStore, VIEW_TRACE); savePrefs(); updateLiveBtn(); followPosition = false; if (lastSets) drawTraceSets(lastSets); redrawOverlays(); } // raw belongs to the trace view
-  setViewMode('raw');
-};
 $('deviceSelect').onchange = (e) => { if (e.target.value) selectStore(e.target.value); };
 
 /* ---------- WebDAV connection (step 1 of the pairing modal) ---------- */
@@ -2300,7 +1283,7 @@ function friendlyDavError(status, err) {
   return err || 'HTTP ' + status;
 }
 
-function showFolders() { const f = $('foldersSection'); if (f) f.hidden = false; }
+export function showFolders() { const f = $('foldersSection'); if (f) f.hidden = false; }
 function hideFolders() { const f = $('foldersSection'); if (f) f.hidden = true; }
 
 function updateDeviceButtons() {
@@ -2707,50 +1690,25 @@ $('davDisconnectBtn').onclick = async () => {
   await refreshScan();
   if (!(await told)) setStatus(t('signin_left'), 'err');
 };
-$('rejectedToggle').onclick = () => setRejectedVisible(!rejectedOn);
-$('showAllPtsToggle').onclick = () => {
-  showAllPts = !showAllPts;
-  $('showAllPtsToggle').classList.toggle('on', showAllPts);
-  $('showAllPtsToggle').setAttribute('aria-pressed', String(showAllPts));
-  redrawInPlace();
-};
 $('liveBtn').onclick = () => {
   if (!activeStore || appMode !== 'murena') return;
-  viewPrefs = withMode(viewPrefs, activeStore, isLive(activeStore) ? VIEW_TRACE : VIEW_LIVE);
+  app.viewPrefs = withMode(app.viewPrefs, activeStore, isLive(activeStore) ? VIEW_TRACE : VIEW_LIVE);
   savePrefs();
   updateLiveBtn();
   syncParking();
   if (isLive(activeStore) && viewMode !== 'filtered') setViewMode('filtered'); // raw points belong to the trace view
-  followPosition = false;
+  app.followPosition = false;
   camera.request('open'); // switching between the live and the trace view
   if (lastSets) drawTraceSets(lastSets);
   redrawOverlays();
 };
 $('parkMergeM').onchange = () => {
-  viewPrefs = withParkingMerge(viewPrefs, $('parkMergeM').value);
-  $('parkMergeM').value = viewPrefs.parkingMergeM;
+  app.viewPrefs = withParkingMerge(app.viewPrefs, $('parkMergeM').value);
+  $('parkMergeM').value = app.viewPrefs.parkingMergeM;
   savePrefs();
   syncParking();
 };
-$('parkMergeM').value = viewPrefs.parkingMergeM;
-$('motionColorToggle').onclick = () => {
-  colorByMotion = !colorByMotion;
-  $('motionColorToggle').classList.toggle('on', colorByMotion);
-  $('motionColorToggle').setAttribute('aria-pressed', String(colorByMotion));
-  syncActivityToggle();
-  redrawInPlace();
-};
-function redrawInPlace() {
-  const c = map.getCenter(), z = map.getZoom();
-  const keepFollow = followPosition;
-  followPosition = false; // redraw in place: do not jump to the latest point
-  if (lastSets) drawTraceSets(lastSets);
-  else if (filteredPtsArr.length && appMode === 'import') drawFeatures(filteredPtsArr.map((q) => q.f));
-  redrawOverlays(); // CR-B7: the other phones follow the same display settings
-  followPosition = keepFollow;
-  map.setView(c, z, { animate: false });
-};
-$('downloadGeojson').onclick = downloadGeojson;
+$('parkMergeM').value = app.viewPrefs.parkingMergeM;
 $('exportGpxRange').onclick = () => exportRange();
 
 /* ---------- collapsible left/right docks ---------- */
@@ -2855,7 +1813,6 @@ let forcePoll = false;           // the Refresh button asks for a status read ri
 let statusBusy = false;
 let watchMarker = null;          // the fresh position of a watch answer
 let lastNewsMs = 0;              // when the active phone's trace was last uploaded
-let currentFrog = null;          // marker of the selected phone's current position (dimmed when it is not current)
 
 /** The status sentence of an evaluation, in words (the `laststate` key is resolved here). */
 function statusSentenceOf(ev) {
@@ -2870,7 +1827,7 @@ function statusSentenceOf(ev) {
  * The status sentence is shown ONLY in the popup of the touched marker; a small warning badge (amber "!", with an
  * accessible text) flags a problem or a late status without touching; a normal status shows nothing.
  */
-function applyCurrentDim(ev, m = currentFrog) {
+function applyCurrentDim(ev, m = app.currentFrog) {
   if (!m) return;
   const notCurrent = !!(ev && ev.notCurrent);
   const sentence = statusSentenceOf(ev);
@@ -2954,7 +1911,7 @@ async function pollStatus(dir) {
 
 const statusOf = (dir) => (statusCache.get(dir) || {}).status || null;
 
-function removeWatchMarker() {
+export function removeWatchMarker() {
   if (watchMarker) { map.removeLayer(watchMarker); watchMarker = null; }
 }
 
@@ -2984,7 +1941,7 @@ function updateWatchMarker(dir, status) {
   g._pin = m;
   watchMarker = g;
   if (isMinimum(status) && !centredOn) { centredOn = dir; map.setView([fix.lat, fix.lon], Math.max(map.getZoom(), 14), { animate: false }); }
-  else if (followPosition) map.panTo([fix.lat, fix.lon]);
+  else if (app.followPosition) map.panTo([fix.lat, fix.lon]);
 }
 
 function watchLineText(view) {
@@ -3112,7 +2069,7 @@ async function loadDaysFiles(storePath, storeNode, pr, task) {
 }
 
 /** The parking sign on the map: an icon only, popup "Parked at HH:MM - N m from the phone position". Hidden when absent. */
-function syncParking() {
+export function syncParking() {
   if (parkingMarker) { map.removeLayer(parkingMarker); parkingMarker = null; }
   const here = appMode === 'murena' && activeStore && daysState.dir === activeStore;
   const rec = here && !isMinimum(statusOf(activeStore)) ? daysState.parking : null; // V-M1: a record from before is not the present parking
@@ -3123,7 +2080,7 @@ function syncParking() {
   const flags = parkingFlags({ record: rec, days: live ? [] : daysState.map.values(), pts: live ? [] : filteredPtsArr });
   if (!flags.length) return;
   parkingMarker = L.layerGroup().addTo(map);
-  for (const g of groupFlags(flags, viewPrefs.parkingMergeM)) {
+  for (const g of groupFlags(flags, app.viewPrefs.parkingMergeM)) {
     const n = g.items.length;
     const icon = L.divIcon({ className: 'parking-icon', html: '<span aria-hidden="true">P' + (n > 1 ? '<sup>' + n + '</sup>' : '') + '</span>', iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] });
     const m = L.marker([g.lat, g.lon], { icon, keyboard: false, alt: t('map_parking_alt') }).addTo(parkingMarker);
@@ -3195,4 +2152,3 @@ daysView = createDaysView({ el: $('daysView'), model: daysModel, actions: { show
 statsView = createStatsView({ el: $('statsView'), model: daysModel });
 
 boot();
-// Note: startLive() is called by setupTabs() → show('murena'); no separate timer needed here.
