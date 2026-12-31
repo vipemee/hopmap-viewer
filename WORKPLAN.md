@@ -7,6 +7,18 @@ and the shared TODO file (`C:\share-murena\Notes\perso\informatique\FindMe TODO.
 
 Legend: `[ ]` open · `[~]` partly done · `[x]` done · **(user)** needs the owner, not the agent.
 
+## Shared library pond-desktop (owner request 2026-12-31, branch pond-desktop)
+The viewer takes from [pond-desktop](https://github.com/vipemee/pond-desktop) (commit `7a4da60`) what it had its own copy of, as LilyPad Bridge does. Nothing changes for the user: same local API and status codes, same rules on `HopMap/`, same pairing v2, same files in userData. Where the library does something otherwise, the viewer keeps its own way.
+- [x] PD-1 Dependency at a fixed commit, by HTTPS; in the packaged program and in `scripts/refresh-win-unpacked.sh`.
+- [x] PD-2 Page: `bytes`, `x25519`, `hopmap-pairing`, `qr`, `once`. `src/pairing.mjs` keeps only the translated errors; `src/single-flight.mjs` and `public/vendor/qrcode.min.js` go.
+- [x] PD-3 Main process: `shell` (single instance, secure window, IPC guard, links) and `secrets`, with what the page gets unchanged (`available: false` without a keychain, `null` for what cannot be read).
+- [x] PD-4 `server.js`: the library's `Dav` checks the path policy, builds the addresses, writes and makes folders. Kept here: the request itself (the reason of a network error is shown to the user, the library does not give it), the listing parser (the library refuses answers that the viewer accepts), the sign-in probe (other order of addresses) and the raw `ETag`.
+- [x] PD-5 Tests: the existing ones, plus files saved by 0.1.0-beta9 read after the update, no keychain, refused writes in the client; README and threat model.
+- [ ] PD-6 Later change (decided 2026-12-31): browser sign-in (Login Flow v2). It needs its own step in the pairing window, cancelling, and taking the app password back when the account is forgotten.
+- [x] PD-7 `test/e2e-pairing.cjs` failed between 00:00 and 01:00 local time, also before this change: its fake phone is "still since" one hour ago, and the viewer then rightly shows the date too. The patterns now ask for that very date when the time is of another day, and for none otherwise.
+- [ ] PD-8 Once the library gives the reason of a network error and a raw answer, its request can replace the one kept in `server.js`.
+- [ ] PD-9 Later change (decided 2026-12-31): the library's strict folder listing in place of the tolerant one, so that a damaged answer is an error and not phones "No longer on the server".
+
 ## One category "Vehicle" (V-FB6, owner decision 2026-12-28, branch feat/vehicle-merge)
 Contract: hopmap draft PR #10, docs/DAYS.md section 2 (FB6).
 - [x] V-FB6 (unit-tested, not seen on real data) `car` and `other_vehicle` are read, shown and counted as `vehicle` ("Vehicle" / "En véhicule"): trip titles, statistics, GPX names, calendar, colours, activity list. Old days stay readable and totals add up. Train, bus, tram and parking unchanged. Released as 0.1.0-beta9 (owner decision 2026-12-28).

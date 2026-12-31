@@ -21,6 +21,8 @@ const fs = require('fs');
 const path = require('path');
 const { startServer } = require('../server.js');
 const crypto = require('crypto');
+const { hasKeychain, secretFile } = require('pond-desktop/secrets');
+const { onlyOne, openInBrowser, pageCalls, secureWindow, trusted } = require('pond-desktop/shell');
 
 const { pathToFileURL } = require('url');
 
@@ -59,39 +61,16 @@ let appOrigin = null; // e.g. http://127.0.0.1:53124, set once the server listen
 /* ---------- IPC guard ----------
  * Only the main frame of our own window, at our own origin, may call the bridge. */
 
-function isTrustedSender(event) {
-  try {
-    if (!mainWindow || !appOrigin) return false;
-    const frame = event.senderFrame;
-    if (!frame || frame !== mainWindow.webContents.mainFrame) return false;
-    return new URL(frame.url).origin === appOrigin;
-  } catch (e) { return false; }
-}
-
-function handle(channel, fn) {
-  ipcMain.handle(channel, (event, ...args) => {
-    if (!isTrustedSender(event)) throw new Error('IPC refused: untrusted sender');
-    return fn(event, ...args);
-  });
-}
+const isAppUrl = (url) => { try { return new URL(url).origin === appOrigin; } catch (e) { return false; } };
+const page = { window: () => mainWindow, isPage: isAppUrl };
+const handle = pageCalls(ipcMain, page);
 
 // Synchronous on purpose: the preload needs the token before the page's scripts run.
 ipcMain.on('hopmap-api-token', (event) => {
-  event.returnValue = isTrustedSender(event) ? apiToken : '';
-});
-
-/* ---------- navigation / external links ---------- */
-
-function isAppUrl(url) {
-  try { return new URL(url).origin === appOrigin; } catch (e) { return false; }
-}
-
-function openExternalSafe(url) {
   try {
-    const u = new URL(url);
-    if (u.protocol === 'http:' || u.protocol === 'https:') shell.openExternal(u.href);
-  } catch (e) { /* not a URL: ignore */ }
-}
+    event.returnValue = trusted(event, page) ? apiToken : '';
+  } catch (e) { event.returnValue = ''; } // the frame is gone
+});
 
 /* ---------- OS-secret storage of the pairing key ----------
  * safeStorage encrypts with the OS keychain (DPAPI / Keychain / libsecret).
@@ -99,59 +78,44 @@ function openExternalSafe(url) {
  * userData/account.sealed. If the OS provides no secret service (isEncryptionAvailable
  * false, e.g. headless Linux), the app falls back to memory-only. */
 
-/* On Linux without a keyring Electron falls back to a hard-coded password ("basic_text"):
- * that is no protection, so treat it as "no keychain" (memory-only). Async safeStorage API: the sync
- * one is deprecated; data written by the sync API stays readable. */
-async function keychainOk() {
-  if (!(await safeStorage.isAsyncEncryptionAvailable())) return false;
-  if (process.platform === 'linux' && typeof safeStorage.getSelectedStorageBackend === 'function') {
-    const b = safeStorage.getSelectedStorageBackend();
-    if (b === 'basic_text' || b === 'unknown') return false;
-  }
-  return true;
+/* On Linux without a keyring Electron falls back to a hard-coded password ("basic_text"): the library
+ * takes that for "no keychain". The page is told { available, value }; what cannot be read is null: the
+ * user then pairs or signs in again. */
+function keptSecret(name) {
+  const file = () => secretFile(safeStorage, path.join(app.getPath('userData'), name));
+  return {
+    async get() {
+      if (!(await hasKeychain(safeStorage))) return { available: false, value: null };
+      try {
+        return { available: true, value: await file().read() };
+      } catch (e) {
+        return { available: true, value: null };
+      }
+    },
+    async set(value) {
+      if (typeof value !== 'string' || !value || !(await hasKeychain(safeStorage))) return false;
+      await file().write(value);
+      return true;
+    },
+    async clear() {
+      try { await file().clear(); } catch (e) { /* as if not present */ }
+      return true;
+    },
+  };
 }
 
-/** Reads and decrypts a keychain file; re-encrypts it in place when the OS asks for it (key rotation). */
-async function readSecret(file) {
-  if (!(await keychainOk())) return { available: false, value: null };
-  try {
-    if (!fs.existsSync(file)) return { available: true, value: null };
-    const { result, shouldReEncrypt } = await safeStorage.decryptStringAsync(fs.readFileSync(file));
-    if (shouldReEncrypt) fs.writeFileSync(file, await safeStorage.encryptStringAsync(result));
-    return { available: true, value: result };
-  } catch (e) {
-    return { available: true, value: null };
-  }
-}
-
-async function writeSecret(file, value) {
-  if (typeof value !== 'string' || !value || !(await keychainOk())) return false;
-  fs.writeFileSync(file, await safeStorage.encryptStringAsync(value));
-  return true;
-}
-
-function secretFile() { return path.join(app.getPath('userData'), 'account.sealed'); }
-
-handle('hopmap-secret-get', () => readSecret(secretFile()));
-handle('hopmap-secret-set', (_e, value) => writeSecret(secretFile(), value));
-
-handle('hopmap-secret-clear', () => {
-  try { fs.unlinkSync(secretFile()); } catch (e) { /* not present */ }
-  return true;
-});
+const account = keptSecret('account.sealed');
+handle('hopmap-secret-get', () => account.get());
+handle('hopmap-secret-set', (value) => account.set(value));
+handle('hopmap-secret-clear', () => account.clear());
 
 /* Same OS-keychain storage for the WebDAV credentials (server/login/password as JSON),
  * so the desktop app reconnects to the remote workspace without re-asking. */
 
-function webdavFile() { return path.join(app.getPath('userData'), 'webdav.sealed'); }
-
-handle('hopmap-webdav-get', () => readSecret(webdavFile()));
-handle('hopmap-webdav-set', (_e, value) => writeSecret(webdavFile(), value));
-
-handle('hopmap-webdav-clear', () => {
-  try { fs.unlinkSync(webdavFile()); } catch (e) { /* not present */ }
-  return true;
-});
+const webdav = keptSecret('webdav.sealed');
+handle('hopmap-webdav-get', () => webdav.get());
+handle('hopmap-webdav-set', (value) => webdav.set(value));
+handle('hopmap-webdav-clear', () => webdav.clear());
 
 /* ---------- import history ----------
  * Plain JSON in userData (paths are not secret). Entries are written ONLY by
@@ -196,7 +160,7 @@ handle('hopmap-import-pick', async () => {
 });
 
 /* Re-import from "Recent imports": only paths that a dialog pick recorded in history. */
-handle('hopmap-import-read', (_e, p) => {
+handle('hopmap-import-read', (p) => {
   try {
     if (typeof p !== 'string' || !IMPORT_EXT.test(p) || !readHistory().includes(p)) return null;
     if (!fs.existsSync(p)) return null;
@@ -205,17 +169,13 @@ handle('hopmap-import-read', (_e, p) => {
 });
 
 // One instance only: a second launch just focuses the existing window.
-const gotLock = app.requestSingleInstanceLock();
-if (!gotLock) {
-  app.quit();
-} else {
-  app.on('second-instance', () => {
-    if (mainWindow) {
-      if (mainWindow.isMinimized()) mainWindow.restore();
-      mainWindow.focus();
-    }
-  });
-}
+const gotLock = onlyOne(app, () => {
+  if (mainWindow) {
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.focus();
+  }
+});
+if (!gotLock) app.quit();
 
 /* Per-launch secret of the local API: given to the server and to our own window only (IPC below), never
  * written into the served HTML. */
@@ -228,26 +188,18 @@ async function createWindow() {
   });
   appOrigin = `http://127.0.0.1:${server.address().port}`;
 
-  mainWindow = new BrowserWindow({
-    width: 1280,
-    height: 800,
-    title: 'HopMap Viewer',
-    icon: path.join(__dirname, 'icon.png'), // same pin icon as the Android app
-    autoHideMenuBar: true,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
+  // No Node in the page, no permission, no other page in the window: links open in the system browser.
+  mainWindow = secureWindow({ BrowserWindow }, {
+    isPage: isAppUrl,
+    outside: (url) => openInBrowser(shell, url, { plain: true }),
+    options: {
+      width: 1280,
+      height: 800,
+      title: 'HopMap Viewer',
+      icon: path.join(__dirname, 'icon.png'), // same pin icon as the Android app
+      webPreferences: { preload: path.join(__dirname, 'preload.cjs') },
     },
   });
-  const wc = mainWindow.webContents;
-  wc.on('will-navigate', (e, url) => {
-    if (!isAppUrl(url)) { e.preventDefault(); openExternalSafe(url); }
-  });
-  wc.setWindowOpenHandler(({ url }) => { openExternalSafe(url); return { action: 'deny' }; });
-  // Deny every permission request (camera, geolocation, notifications...): the viewer needs none.
-  wc.session.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   mainWindow.on('closed', () => { mainWindow = null; });
   await mainWindow.loadURL(`${appOrigin}/`);
 }

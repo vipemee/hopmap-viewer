@@ -6,7 +6,8 @@
 'use strict';
 const assert = require('assert');
 const http = require('http');
-const { startServer, davPath, scanInto } = require('../server.js');
+const { startServer, davPath, davPolicy, scanInto } = require('../server.js');
+const { fakeCloud } = require('pond-desktop/testing');
 
 const TOKEN = 'a1'.repeat(24);
 let PORT = 0;
@@ -87,7 +88,63 @@ function davPathTests() {
   bad('HopMap/solo/watch.req', 'PUT');
   bad('Documents/watch.req', 'PUT');
   bad('HopMap/solo/dev1/watch.req', 'MKCOL');
+  // What the client may do by itself: also the folders of watch.req, nothing else.
+  for (const p of ['HopMap', 'HopMap/solo', 'HopMap/solo/dev1']) assert.strictEqual(davPolicy('mkdir', p), true, p);
+  for (const [op, p] of [['mkdir', 'Documents'], ['mkdir', 'HopMap/pairing'], ['mkdir', 'HopMap/solo/dev1/x'], ['read', 'HopMapX'], ['read', 'Documents'],
+    ['put', 'HopMap/pairing/a.resp.json'], ['delete', 'HopMap/solo/dev1'], ['move', 'HopMap/solo/dev1/watch.req'], ['owner', 'HopMap']]) assert.strictEqual(davPolicy(op, p), false, op + ' ' + p);
   console.log('davPath: HopMap/ only, traversal and encoded tricks refused, writes limited to watch.req and pairing responses: OK');
+}
+
+/** What the page relies on: 404 stays 404, 401, 502, 304 with its ETag, the server's clock, missing folders made. */
+async function statusTests() {
+  const cloud = await fakeCloud();
+  const { login, password } = cloud.account;
+  const api = { 'X-HopMap-Client': '1', 'X-HopMap-Token': TOKEN };
+  const file = (p) => '/api/webdav/file?path=' + encodeURIComponent(p);
+  const signIn = (pw) => request('POST', '/api/webdav/login', { body: JSON.stringify({ server: cloud.url, login, password: pw }) });
+  try {
+    assert.strictEqual((await signIn('wrong')).status, 401);
+    assert.strictEqual((await signIn(password)).status, 200);
+    assert.strictEqual((await get('/api/webdav/scan?path=HopMap')).status, 404, 'no HopMap folder yet');
+
+    // PUT into missing folders: made, one after the other, then written again.
+    const watch = 'HopMap/solo/dev 1#/watch.req';
+    cloud.requests.length = 0;
+    assert.strictEqual((await request('PUT', file(watch), { body: 'first' })).status, 200);
+    assert.deepStrictEqual(cloud.requests.map((r) => `${r.method} ${r.path} ${r.status}`), [`PUT ${watch} 409`, 'MKCOL HopMap 201', 'MKCOL HopMap/solo 201', 'MKCOL HopMap/solo/dev 1# 201', `PUT ${watch} 201`]);
+    assert.strictEqual((await request('PUT', file(watch), { body: 'second' })).status, 200, 'written over, whatever is there');
+    assert.strictEqual(cloud.read(watch).toString(), 'second');
+    assert.strictEqual((await request('PUT', file(watch), { body: Buffer.alloc(1024 * 1024 + 1) }).catch(() => ({ status: 'cut' }))).status, 'cut', 'too large');
+    assert.strictEqual(cloud.read(watch).toString(), 'second');
+    console.log('PUT: missing folders made after a 409, always written over, 1 MB at most: OK');
+
+    const whole = await get(file(watch));
+    assert.strictEqual(whole.status, 200);
+    assert.strictEqual(whole.headers.etag, `"${cloud.tag(watch)}"`);
+    assert.ok(Date.parse(whole.headers['x-dav-date']) > 0);
+    const same = await get(file(watch), { ...api, 'If-None-Match': whole.headers.etag });
+    assert.deepStrictEqual([same.status, same.headers.etag, same.body.length], [304, whole.headers.etag, 0]);
+    const none = await get(file('HopMap/pairing/ab.resp.json'));
+    assert.strictEqual(none.status, 404);
+    assert.ok(Date.parse(none.headers['x-dav-date']) > 0, 'the clock also with a 404: the pairing needs it');
+    assert.strictEqual((await request('DELETE', file(watch))).status, 200);
+    assert.strictEqual((await request('DELETE', file(watch))).status, 404);
+    console.log('GET / DELETE: ETag, 304, X-Dav-Date, 404: OK');
+
+    for (const [status, want] of [[401, 401], [403, 401], [404, 404], [409, 502], [423, 502], [429, 502], [500, 502], [503, 502]]) {
+      cloud.before = () => ({ status });
+      const got = [await get('/api/webdav/scan?path=HopMap'), await get(file(watch)), await request('PUT', file(watch), { body: 'x' }), await request('DELETE', file(watch))];
+      assert.deepStrictEqual(got.map((r) => r.status), [want, want, want, want], 'WebDAV ' + status);
+    }
+    cloud.before = () => 'offline';
+    assert.strictEqual((await get(file(watch))).status, 502);
+    console.log('WebDAV errors: 404 stays 404, 401 and 403 are 401, the others 502: OK');
+  } finally {
+    await cloud.close();
+  }
+  // The reason of a network error is told to the user.
+  assert.match(JSON.parse((await signIn(password)).body.toString('utf8')).error, /ECONNREFUSED/);
+  console.log('server that does not answer: the reason is in the message: OK');
 }
 
 (async () => {
@@ -180,6 +237,8 @@ function davPathTests() {
     assert.ok(Date.now() - t0 < 10000, 'cut answer ends quickly');
     davMode = 'ok';
     console.log('WebDAV answer cut mid-transfer → 502 at once (no hang): OK');
+
+    await statusTests();
 
     // Static UI: page + CSP header; a malformed percent-encoding must not crash the server.
     const idx = await get('/', {});

@@ -33,12 +33,13 @@ What the viewer protects, against whom, and where the limits are.
 - **Path confinement**: whatever the page asks, the proxy reads only under `HopMap/` of the account and
   writes only `HopMap/solo/<device>/watch.req` (PUT, DELETE) and `HopMap/pairing/<id>.resp.json` (DELETE).
   Paths are checked segment by segment: no `.` / `..`, empty segment, backslash, `%` (double encoding) or
-  control character (`davPath` in `server.js`). Even with the token, the local API cannot reach the rest
+  control character (`davPath` in `server.js`), and the WebDAV client asks the same rules again before each
+  request (`davPolicy`; it may also make the missing folders of `watch.req`). Even with the token, the local API cannot reach the rest
   of the Murena account.
 - **CSP**: scripts from this origin only; images from this origin, `data:` and `tile.openstreetmap.org`;
   `connect-src 'self'`; no framing, no forms.
 - **Electron**: sandboxed renderer, `will-navigate` and `window.open` go to the system browser,
-  IPC handlers check the sender, permissions denied, imports only through the native picker or the
+  IPC handlers check the sender, permissions denied (`pond-desktop/shell`), imports only through the native picker or the
   recorded history.
 - **Storage**: `P` and the WebDAV login live in the OS keychain on the desktop app (`safeStorage`).
   On Linux without a keyring (`basic_text` backend) they are kept in memory only. The web version

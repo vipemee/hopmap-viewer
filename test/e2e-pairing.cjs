@@ -186,6 +186,14 @@ async function waitFor(code, what, ms = 60000) {
 }
 const ok = (msg) => console.log(msg + ': OK');
 
+/** Pattern of a time in a status sentence: "23:34", with its day in front ("30.12 23:34") when, and only when, that is not today. */
+function clockPattern(ms) {
+  const d = new Date(ms);
+  const two = (n) => String(n).padStart(2, '0');
+  const day = d.toDateString() === new Date().toDateString() ? '' : `${two(d.getDate())}\\.${two(d.getMonth() + 1)} `;
+  return day + '\\d\\d:\\d\\d';
+}
+
 /* The test plays the phone. beginPairing: open the modal, connect, wait for the QR, and rebuild the
  * session from the pinned RNG/clock. phoneResponse: write HopMap/pairing/<id>.resp.json like Pairing.kt. */
 let Pair, x25519, x25519Public, davUrl;
@@ -530,13 +538,15 @@ async function run() {
     ok('status.sealed read with a conditional GET (304 seen)');
 
     // V-F9: the sentence under the position, announced quiet period, then a reported problem (warning, marker dimmed), then back to normal
-    await waitFor(`/^Here, still since \\d\\d:\\d\\d \\(status sent \\d\\d:\\d\\d\\)\\.$/.test(window.__sentence())`, 'still sentence');
+    await waitFor(`/^Here, still since ${clockPattern(answer.stillSince)} \\(status sent \\d\\d:\\d\\d\\)\\.$/.test(window.__sentence())`, 'still sentence');
     if (await js(`!!window.__badge()`)) throw new Error('announced quiet period shown with a warning badge');
     ok('announced quiet period: "Here, still since ... (status sent ...)" in the popup, no badge');
+    let sent; // the last status of the phone
     const sendStatus = async (extra) => {
       const t0 = Date.now();
       seq += 1;
-      files.set(SEALED_STATUS, { body: phoneSealWatch(2, { v: 1, kind: 'status', seq, at: t0, state: 'still', stillSince: t0 - 600000, declaredMs: 1800000, nextNewsBy: t0 + 3150000, mode: 'normal', reason: 'still', ...extra }, DEV, passphrase), mtime: new Date() });
+      sent = { v: 1, kind: 'status', seq, at: t0, state: 'still', stillSince: t0 - 600000, declaredMs: 1800000, nextNewsBy: t0 + 3150000, mode: 'normal', reason: 'still', ...extra };
+      files.set(SEALED_STATUS, { body: phoneSealWatch(2, sent, DEV, passphrase), mtime: new Date() });
       await new Promise((r) => setTimeout(r, 4500));
       await js(`document.getElementById('refreshBtn').click()`);
     };
@@ -555,21 +565,21 @@ async function run() {
     if (!(await js(`!!window.__badge()`))) throw new Error('upload_failing without the warning badge');
     await waitFor(`!!document.querySelector('.frog-icon.not-current')`, 'dimmed marker (upload failing)');
     await sendStatus({ reason: 'upload_failing', detail: 'future-value', reasonSince: Date.now() - 300000 });
-    await waitFor(`/^Uploads have been failing since \\d\\d:\\d\\d; positions are kept on the phone/.test(window.__sentence())`, 'upload failing plain sentence');
+    await waitFor(`/^Uploads have been failing since ${clockPattern(sent.reasonSince)}; positions are kept on the phone/.test(window.__sentence())`, 'upload failing plain sentence');
     ok('upload_failing: own sentence (corrupt, then an unknown detail gives the plain one), warning tone, position dimmed');
     // MV4 no_gps_fix: state unknown, warning tone, position not necessarily current
     await sendStatus({ state: 'unknown', reason: 'no_gps_fix', reasonSince: Date.now() - 300000 });
-    await waitFor(`/^No GPS signal since \\d\\d:\\d\\d: the phone only gets coarse positions, so the movement is unknown/.test(window.__sentence())`, 'no GPS signal sentence');
+    await waitFor(`/^No GPS signal since ${clockPattern(sent.reasonSince)}: the phone only gets coarse positions, so the movement is unknown/.test(window.__sentence())`, 'no GPS signal sentence');
     if (!(await js(`!!window.__badge()`))) throw new Error('no_gps_fix without the warning badge');
     await waitFor(`!!document.querySelector('.frog-icon.not-current')`, 'dimmed marker (no GPS signal)');
     ok('no_gps_fix: own sentence, warning tone, position dimmed as not current');
     // ST1: a late status (past nextNewsBy): "Probably here, ...", the badge says so, the position is dimmed
     await sendStatus({ nextNewsBy: Date.now() - 600000, lastFixSrc: 'gps' });
-    await waitFor(`/^Probably here, still since \\d\\d:\\d\\d; last check \\d\\d:\\d\\d\\.$/.test(window.__sentence()) && !!document.querySelector('.frog-icon.not-current')`, 'late sentence');
+    await waitFor(`/^Probably here, still since ${clockPattern(sent.stillSince)}; last check \\d\\d:\\d\\d\\.$/.test(window.__sentence()) && !!document.querySelector('.frog-icon.not-current')`, 'late sentence');
     if (!/^Warning: Probably here/.test((await js(`window.__badge()`) || {}).text || '')) throw new Error('late status: the badge has no accessible text');
     ok('late status: "Probably here ... last check ...", warning badge with its text, position dimmed');
     await sendStatus({ lastFixSrc: 'gps' });
-    await waitFor(`/^Here, still since \\d\\d:\\d\\d \\(status sent \\d\\d:\\d\\d, last fix GPS\\)\\.$/.test(window.__sentence())`, 'fresh sentence with the source');
+    await waitFor(`/^Here, still since ${clockPattern(sent.stillSince)} \\(status sent \\d\\d:\\d\\d, last fix GPS\\)\\.$/.test(window.__sentence())`, 'fresh sentence with the source');
     ok('fresh status with lastFixSrc: the source is named');
     await sendStatus({});
     await waitFor(`/^Here, still since/.test(window.__sentence()) && !document.querySelector('.frog-icon.not-current') && !window.__badge()`, 'back to normal');
