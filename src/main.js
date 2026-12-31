@@ -9,8 +9,9 @@ import { traceSets } from './decrypt.js';
 import { createSealReader, isOlderCopy, cleanSeen } from './seal-memory.mjs';
 import {
   KIND_REQUEST, KIND_STATUS, WATCH_FILE, STATUS_FILE, LEASE_MS, MIN_WRITE_GAP_MS, POLL_WATCHING_MS, POLL_IDLE_MS,
-  sealWatchFile, openWatchFile, buildRequest, newLease, leaseStart, leaseWritten, leaseStop, leaseTick, leaseView, answerFor, pickStatus, watchFix,
+  sealWatchFile, openWatchFile, buildRequest, newLease, leaseStart, leaseWritten, leaseStop, leaseTick, leaseView, answerFor, pickStatus,
 } from './watch-request.mjs';
+import { isMinimum, NO_BASE, shownFix, isOldTrace, minimumLine, oldTraceNote, overlaySets } from './data-mode.mjs';
 import { fmtClock, fmtSpan } from './clock-text.mjs';
 import { evaluateStatus } from './status-report.mjs';
 import { resolveStyles, wishOf, joinedOf } from './style-assign.mjs';
@@ -449,7 +450,8 @@ async function showStore(storePath) {
     setStatus(t('not_paired_phone', { name: phoneName(storePath) }), 'err');
     return;
   }
-  if (!file) {
+  if (!file) await pollStatus(storePath); // V-M1: no copy is normal for a phone that shares only its last position
+  if (!file && !isMinimum(statusOf(storePath))) {
     // UPLOAD-LAYOUT 5.1 rule 3: a missing base is NOT an unpair (an unpair leaves viewer-unpaired.sealed, handled in
     // refreshScan). Keep P and the last trace on screen; old phones (up to 0.1.0-beta36) unpair without a marker, so
     // the message points to the manual "Forget this phone".
@@ -471,7 +473,8 @@ async function showStore(storePath) {
   let entry;
   try {
     if (!statusCache.has(storePath)) await pollStatus(storePath);
-    entry = await busy.run(t('busy_opening'), (task) => openSealed(file, pr, storeNode, (done, total) => task.progress(t('busy_opening_n', { done, total }))));
+    if (!file) dropDeviceCaches(storePath, sealedCache, deltaCache); // the old trace is no longer on the server
+    entry = !file ? NO_BASE : await busy.run(t('busy_opening'), (task) => openSealed(file, pr, storeNode, (done, total) => task.progress(t('busy_opening_n', { done, total }))));
     copyState[storePath] = 'ok';
   } catch (e) {
     if (!isNetworkError(e) && !isOlderCopy(e) && e.name !== 'TruncatedSealError') { copyState[storePath] = 'bad'; renderDeviceList(); }
@@ -486,12 +489,12 @@ async function showStore(storePath) {
   const changed = sealedSets !== entry.sets;
   sealedMeta = entry.env;
   sealedSets = entry.sets;
-  lastNewsMs = newsTimeOf(entry, file);
+  lastNewsMs = newsTimeOf(entry, file || {});
   deviceInfo.set(storePath, { env: entry.env, deltas: entry.deltas });
   rememberName(storePath, { env: entry.env, deltas: entry.deltas });
   if (changed || !traceLayer) await drawTraceSetsBusy(sealedSets); // redraw also after a mode switch cleared the map
   setDevTitle('🐸 ' + deviceTitle(storePath));
-  const line = t('trace_status', { n: sealedSets.filtered.length, raw: sealedSets.noRaw ? t('trace_raw_on_phone') : t('trace_raw_count', { n: sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) });
+  const line = isMinimum(statusOf(storePath)) ? minimumLine(statusOf(storePath), sealedSets, fmtTs) : t('trace_status', { n: sealedSets.filtered.length, raw: sealedSets.noRaw ? t('trace_raw_on_phone') : t('trace_raw_count', { n: sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) });
   const older = sealReader.olderNote(pr, storeNode);
   setStatus(line + older, older ? 'err' : 'ok');
   renderStatusBox();
@@ -561,14 +564,18 @@ async function refreshOverlays() {
     if (dir === activeStore) continue;
     const node = findNode(scanData.tree, dir);
     const file = node && findFile(node, SEALED_NAME);
-    if (!file) { removeOverlay(dir); continue; }
+    if (Date.now() - ((statusCache.get(dir) || {}).lastPollAt || 0) >= POLL_IDLE_MS) await pollStatus(dir); // its data mode
+    const status = statusOf(dir);
+    if (!file && !isMinimum(status)) { removeOverlay(dir); continue; }
     try {
-      const entry = await openSealed(file, pr, node);
+      const entry = file ? await openSealed(file, pr, node) : NO_BASE;
       copyState[dir] = 'ok';
       if (appMode !== 'murena' || dir === activeStore) continue; // the user moved on meanwhile
       deviceInfo.set(dir, { env: entry.env, deltas: entry.deltas });
       rememberName(dir, { env: entry.env, deltas: entry.deltas });
-      if (!overlays.has(dir) || overlays.get(dir).sets !== entry.sets) drawOverlay(dir, entry.sets);
+      const drawn = overlays.get(dir)?.sets, sets = overlaySets(status, entry.sets, drawn);
+      if (!sets) removeOverlay(dir);
+      else if (drawn !== sets) drawOverlay(dir, sets);
     } catch (e) { if (!isNetworkError(e) && !isOlderCopy(e) && e.name !== 'TruncatedSealError') copyState[dir] = 'bad'; /* this phone's key no longer opens its copy: it is simply not drawn; selecting it explains why */ }
   }
   applyVisibility();
@@ -604,7 +611,7 @@ function phoneEntries() {
   // folder holds no copy and no pos.bin any more, but it is not "gone": the server still has it)
   const dirsOf = scanOk ? [...new Set([...collectStores(scanData.tree), ...pairings.map((x) => dirOf(x.sealedPath)).filter((d) => { const n = findNode(scanData.tree, d); return n && n.type === 'dir'; })])] : [];
   const folders = dirsOf.map((dir) => { const n = findNode(scanData.tree, dir); return { dir, hasCopy: !!(n && findFile(n, SEALED_NAME)) }; });
-  return classifyPhones({ folders, pairingDirs: pairings.map((x) => dirOf(x.sealedPath)), copyState, scanOk });
+  return classifyPhones({ folders, pairingDirs: pairings.map((x) => dirOf(x.sealedPath)), copyState, scanOk, minimumDirs: pairings.map((x) => dirOf(x.sealedPath)).filter((d) => isMinimum(statusOf(d))) });
 }
 const hasLivePair = () => phoneEntries().some((e) => e.paired);
 
@@ -643,7 +650,7 @@ function renderDeviceList() {
     const hidden = hiddenDevices.has(dir);
     const main = dir === activeStore;
     const label = deviceLabel(dir);
-    const sub = [main ? t('dev_selected') : '', st.name, env && env.exportedAt ? t('dev_as_of', { at: when(env.exportedAt) }) : ''].filter(Boolean).join(' · ');
+    const sub = [main ? t('dev_selected') : '', st.name, isMinimum(statusOf(dir)) ? t('data_mode_short') : env && env.exportedAt ? t('dev_as_of', { at: when(env.exportedAt) }) : ''].filter(Boolean).join(' · ');
     return `<li class="dev-row${hidden ? ' off' : ''}${main ? ' main' : ''}" data-dir="${escHtml(dir)}">
       <button class="dev-eye" aria-pressed="${!hidden}" title="${escHtml(t(hidden ? 'dev_show_title' : 'dev_hide_title'))}" aria-label="${escHtml(t(hidden ? 'dev_show_aria' : 'dev_hide_aria', { name: label }))}">${hidden ? '🙈' : '👁'}</button>
       <button class="dev-rename" title="${escHtml(t('rename_title'))}" aria-label="${escHtml(t('rename_aria', { name: label }))}">✎</button>
@@ -2888,8 +2895,7 @@ function statusSentenceOf(ev) {
  * The status sentence is shown ONLY in the popup of the touched marker; a small warning badge (amber "!", with an
  * accessible text) flags a problem or a late status without touching; a normal status shows nothing.
  */
-function applyCurrentDim(ev) {
-  const m = currentFrog;
+function applyCurrentDim(ev, m = currentFrog) {
   if (!m) return;
   const notCurrent = !!(ev && ev.notCurrent);
   const sentence = statusSentenceOf(ev);
@@ -2953,6 +2959,7 @@ async function watchStopNow(reason) {
 async function pollStatus(dir) {
   const pr = pairingFor(dir);
   const c = statusCache.get(dir) || { etag: null, status: null, lastPollAt: 0 };
+  const wasMinimum = isMinimum(c.status);
   c.lastPollAt = Date.now();
   statusCache.set(dir, c);
   if (!pr) return;
@@ -2964,7 +2971,10 @@ async function pollStatus(dir) {
     const obj = await openWatchFile(new Uint8Array(await r.arrayBuffer()), KIND_STATUS, pr.passphrase, deviceIdOf(dir));
     c.etag = r.headers.get('ETag') || null;
     if (obj) { c.status = pickStatus(c.status, obj); rememberName(dir, { status: c.status }); }                       // unreadable / foreign file: ignored
-  } catch (e) { /* offline: try again next time */ }
+  } catch (e) { /* offline: try again next time */ } finally {
+    // V-M1: another data mode changes which phones count as paired and what is shown of this one
+    if (isMinimum(c.status) !== wasMinimum) { renderDeviceSelect(); updatePairHint(); refreshScan({ ifIdle: true }); }
+  }
 }
 
 const statusOf = (dir) => (statusCache.get(dir) || {}).status || null;
@@ -2974,12 +2984,17 @@ function removeWatchMarker() {
 }
 
 let lastPtMemo = { sets: null, t: 0 };
+/** Time of the last point of the selected phone's trace (0: none). CR-B13: computed once per trace (asked every 5 s), in a loop. */
+function lastPointMs() {
+  if (lastPtMemo.sets !== sealedSets) lastPtMemo = { sets: sealedSets, t: sealedSets && sealedSets.filtered.length ? latestFeatureTime(sealedSets.filtered) : 0 };
+  return lastPtMemo.t;
+}
+let centredOn = null; // V-M1: the phone sharing only its last position that the map was centred on (once, U9-5)
 /** The fresh position of a watch answer, while it is newer than everything the trace shows. */
 function updateWatchMarker(dir, status) {
-  const fix = dir === activeStore ? watchFix(status) : null;
-  // CR-B13: computed once per trace (this runs every 5 s), in a loop.
-  if (lastPtMemo.sets !== sealedSets) lastPtMemo = { sets: sealedSets, t: sealedSets && sealedSets.filtered.length ? latestFeatureTime(sealedSets.filtered) : 0 };
-  const lastPt = lastPtMemo.t;
+  const fix = dir === activeStore ? shownFix(status) : null;
+  const lastPt = lastPointMs();
+  if (centredOn !== dir) centredOn = null;
   if (!fix || fix.t <= lastPt || appMode !== 'murena' || mainHidden()) { removeWatchMarker(); return; }
   if (watchMarker && watchMarker._fixT === fix.t) return;
   removeWatchMarker();
@@ -2987,12 +3002,14 @@ function updateWatchMarker(dir, status) {
   const acc = fix.accM ? `, ±${Math.round(fix.accM)} m` : '';
   const g = L.layerGroup();
   const m = L.marker([fix.lat, fix.lon], { icon: frogIcon(st), keyboard: false }).addTo(g);
-  m.bindPopup(`<b>${escHtml(t('watch_fix_title'))}</b><br>${escHtml(t('watch_fix_popup', { at: fmtClock(fix.t), acc }))}`);
+  m.bindPopup(`<b>${escHtml(t(isMinimum(status) ? 'current_position' : 'watch_fix_title'))}</b><br>${escHtml(t('watch_fix_popup', { at: fmtClock(fix.t), acc }))}`);
   if (fix.accM) L.circle([fix.lat, fix.lon], { radius: fix.accM, color: st.arc, opacity: 0.35, fillOpacity: 0.06 }).addTo(g);
   g.addTo(map);
   g._fixT = fix.t;
+  g._pin = m;
   watchMarker = g;
-  if (followPosition) map.panTo([fix.lat, fix.lon]);
+  if (isMinimum(status) && !centredOn) { centredOn = dir; map.setView([fix.lat, fix.lon], Math.max(map.getZoom(), 14), { animate: false }); }
+  else if (followPosition) map.panTo([fix.lat, fix.lon]);
 }
 
 function watchLineText(view) {
@@ -3017,9 +3034,10 @@ function renderStatusBox() {
   if (!show) { removeWatchMarker(); return; }
   const status = statusOf(dir);
   const seenP = filteredPtsArr.length ? currentPosition(filteredPtsArr, showAllPts).point : null;
-  const lastSeenMs = seenP ? Date.parse(seenP.dts || seenP.ts) || seenP.t || 0 : 0;
+  const minimum = isMinimum(status), oldTrace = isOldTrace(status, lastPointMs());
+  const lastSeenMs = Math.max(seenP ? Date.parse(seenP.dts || seenP.ts) || seenP.t || 0 : 0, (minimum && shownFix(status)?.t) || 0);
   const ev = evaluateStatus(status, { nowMs: Date.now(), lastNewsMs, lastSeenMs });
-  applyCurrentDim(ev);
+  applyCurrentDim(oldTrace ? oldTraceNote(fmtTs(lastPointMs())) : ev);
   const mine = watch.dir === dir;
   const answer = mine ? answerFor(watch.lease, status) : null;
   const view = mine ? leaseView(watch.lease, Date.now(), answer) : { name: 'idle' };
@@ -3029,7 +3047,8 @@ function renderStatusBox() {
   btn.textContent = '📍 ' + t(on ? 'watch_button_stop' : 'watch_button');
   btn.setAttribute('aria-pressed', String(on));
   btn.title = t('watch_button_hint');
-  updateWatchMarker(dir, ev && ev.notCurrent ? null : status);
+  updateWatchMarker(dir, ev && ev.notCurrent && !minimum ? null : status);
+  if (minimum && watchMarker) applyCurrentDim(ev, watchMarker._pin); // the last position says itself how sure it is
 }
 
 /** Every 5 s: stop a request that lost its phone, poll the status when due, renew or end the lease, redraw. */
@@ -3147,7 +3166,7 @@ async function loadDaysFiles(storePath, storeNode, pr, task) {
 function syncParking() {
   if (parkingMarker) { map.removeLayer(parkingMarker); parkingMarker = null; }
   const here = appMode === 'murena' && activeStore && daysState.dir === activeStore;
-  const rec = here ? daysState.parking : null;
+  const rec = here && !isMinimum(statusOf(activeStore)) ? daysState.parking : null; // V-M1: a record from before is not the present parking
   if (!here || mainHidden()) return;
   // V-I3: trace view = every parking of the displayed trace (the record + the day entries placed on the trace), flags closer
   // than the setting grouped into one; live view = only the latest parking (the record).
@@ -3168,7 +3187,7 @@ function daysModel() {
   const ok = appMode === 'murena' && activeStore && daysState.dir === activeStore;
   let latest = '', off = 0;
   if (ok) for (const [d, v] of daysState.map) if (d > latest) { latest = d; off = v.tz_offset_min || 0; }
-  return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
+  return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, minimum: ok && isMinimum(statusOf(activeStore)), today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
 }
 
 /** Every point of the filtered trace, as the map draws it (same display filter), sorted by time. */

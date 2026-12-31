@@ -320,6 +320,11 @@
     "err_copy_incomplete": "The copy of {name} on the server is empty or incomplete. Read again when the phone replaces it.",
     "err_key_stale": `The saved key no longer opens this phone's trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (\u{1F517}). Not retrying until the file changes.`,
     "older_copy": "The server returned an older copy of this phone's data: it was refused. What was already on screen stays until the phone sends a new copy.",
+    "data_mode_minimum": "This phone shares only its last position.",
+    "data_mode_position": "Position of {at}.",
+    "data_mode_no_position": "No position received yet.",
+    "data_mode_old_trace": "The trace on the map is an older one, up to {at}: it does not show where the phone is now.",
+    "data_mode_short": "last position only",
     "trace_status": "Trace {n} pt(s) / {raw} \u2014 {snapshot}",
     "trace_raw_on_phone": "raw stays on the phone",
     "trace_raw_count": "raw {n} pt(s)",
@@ -991,6 +996,11 @@
     "err_copy_incomplete": "La copie de {name} sur le serveur est vide ou incompl\xE8te. Elle sera relue quand le t\xE9l\xE9phone la remplacera.",
     "err_key_stale": "La cl\xE9 enregistr\xE9e n'ouvre plus la trace de ce t\xE9l\xE9phone (il a probablement \xE9t\xE9 associ\xE9 \xE0 un autre ordinateur). Utilisez Avanc\xE9 > \xAB Oublier ce t\xE9l\xE9phone \xBB, puis associez-le de nouveau (\u{1F517}). Pas de nouvel essai tant que le fichier ne change pas.",
     "older_copy": "Le serveur a renvoy\xE9 une copie plus ancienne des donn\xE9es de ce t\xE9l\xE9phone : elle a \xE9t\xE9 refus\xE9e. Ce qui \xE9tait d\xE9j\xE0 affich\xE9 reste \xE0 l'\xE9cran jusqu'\xE0 ce que le t\xE9l\xE9phone envoie une nouvelle copie.",
+    "data_mode_minimum": "Ce t\xE9l\xE9phone ne partage que sa derni\xE8re position.",
+    "data_mode_position": "Position du {at}.",
+    "data_mode_no_position": "Aucune position re\xE7ue pour l'instant.",
+    "data_mode_old_trace": "La trace sur la carte est plus ancienne, jusqu'au {at} : elle ne montre pas o\xF9 est le t\xE9l\xE9phone maintenant.",
+    "data_mode_short": "derni\xE8re position seulement",
     "trace_status": "Trace {n} pt(s) / {raw} \u2014 {snapshot}",
     "trace_raw_on_phone": "la trace brute reste sur le t\xE9l\xE9phone",
     "trace_raw_count": "brute {n} pt(s)",
@@ -1964,11 +1974,44 @@
     if (current2 && Number.isFinite(current2.seq) && incoming.seq < current2.seq) return current2;
     return incoming;
   }
-  function watchFix(status) {
-    const w = status && status.watch, f = status && status.fix;
-    if (!w || w.state !== "active" || !f) return null;
-    if (![f.t, f.lat, f.lon].every(Number.isFinite) || Math.abs(f.lat) > 90 || Math.abs(f.lon) > 180) return null;
+  function saneFix(status) {
+    const f = status && status.fix;
+    if (!f || ![f.t, f.lat, f.lon].every(Number.isFinite) || Math.abs(f.lat) > 90 || Math.abs(f.lon) > 180) return null;
     return { t: f.t, lat: f.lat, lon: f.lon, accM: Number.isFinite(f.accM) ? f.accM : null };
+  }
+  function watchFix(status) {
+    const w = status && status.watch;
+    return w && w.state === "active" ? saneFix(status) : null;
+  }
+
+  // src/data-mode.mjs
+  var isMinimum = (status) => !!status && status.dataMode === "minimum";
+  var NO_BASE = { env: {}, sets: { filtered: [], raw: [], noRaw: true }, deltas: [] };
+  var shownFix = (status) => isMinimum(status) ? saneFix(status) : watchFix(status);
+  function isOldTrace(status, lastPointMs2) {
+    if (!isMinimum(status) || !(lastPointMs2 > 0)) return false;
+    const fix = saneFix(status);
+    const last = Math.max(fix ? fix.t : 0, Number.isFinite(status.lastFixAt) ? status.lastFixAt : 0);
+    return !(last > 0 && lastPointMs2 >= last);
+  }
+  function minimumLine(status, sets, fmt) {
+    const last = latestFeatureTime(sets.filtered);
+    const parts = [t("data_mode_minimum")];
+    const fix = saneFix(status);
+    if (fix && fix.t > last) parts.push(t("data_mode_position", { at: fmt(fix.t) }));
+    if (isOldTrace(status, last)) parts.push(t("data_mode_old_trace", { at: fmt(last) }));
+    if (!fix && !(last > 0)) parts.push(t("data_mode_no_position"));
+    return parts.join(" ");
+  }
+  var oldTraceNote = (at) => ({ key: "data_mode_old_trace", params: { at }, tone: "info", kind: "old_trace", notCurrent: true, badge: false });
+  function overlaySets(status, sets, prev) {
+    if (!isMinimum(status)) return sets;
+    const last = latestFeatureTime(sets.filtered);
+    const fix = saneFix(status);
+    if (!fix || fix.t <= last) return last > 0 && !isOldTrace(status, last) ? sets : null;
+    if (prev && prev.fixAt === fix.t) return prev;
+    const point = { type: "Feature", geometry: { type: "Point", coordinates: [fix.lon, fix.lat] }, properties: { timestamp: new Date(fix.t).toISOString(), ...fix.accM !== null && { accuracy_m: fix.accM } } };
+    return { filtered: [point], raw: [], noRaw: true, fixAt: fix.t };
   }
 
   // src/clock-text.mjs
@@ -3020,6 +3063,10 @@
         box.append(h("p", {}, t("days_no_phone")));
         return box;
       }
+      if (m.minimum) {
+        box.append(plainLine(t("data_mode_minimum")));
+        return box;
+      }
       box.append(plainLine(noDaysLine()));
       box.append(h("p", { class: "hint" }, t("days_none_hint")));
       if (m.hasTrace) box.append(h("button", { class: "toggle", type: "button", onclick: () => actions.exportRange() }, "\u2B07 " + t("days_export_range")));
@@ -3268,7 +3315,7 @@
         return;
       }
       if (m.noFiles) {
-        el.append(h("div", { class: "card" }, plainLine(noDaysLine())));
+        el.append(h("div", { class: "card" }, plainLine(m.minimum ? t("data_mode_minimum") : noDaysLine())));
         return;
       }
       const sel = h("div", { class: "stats-sel", role: "group", "aria-label": t("stats_period_aria") });
@@ -5294,7 +5341,7 @@
     GONE: "gone"
     // a saved pairing, the folder is not on the server any more
   };
-  function classifyPhones({ folders = [], pairingDirs = [], copyState: copyState2 = {}, scanOk = true } = {}) {
+  function classifyPhones({ folders = [], pairingDirs = [], copyState: copyState2 = {}, scanOk = true, minimumDirs = [] } = {}) {
     const pairs = new Set(pairingDirs);
     const seen = /* @__PURE__ */ new Set();
     const out = [];
@@ -5305,7 +5352,7 @@
       const cs = copyState2[f.dir];
       const copyReadable = f.hasCopy ? cs === "ok" ? true : cs === "bad" ? false : null : false;
       let state = STATE.NOT_PAIRED;
-      if (pairing2) state = !f.hasCopy ? STATE.COPY_MISSING : cs === "bad" ? STATE.KEY_STALE : STATE.PAIRED;
+      if (pairing2) state = !f.hasCopy ? minimumDirs.includes(f.dir) ? STATE.PAIRED : STATE.COPY_MISSING : cs === "bad" ? STATE.KEY_STALE : STATE.PAIRED;
       out.push({ dir: f.dir, state, pairing: pairing2, copyListed: !!f.hasCopy, copyReadable, paired: state === STATE.PAIRED });
     }
     for (const d of pairingDirs) {
@@ -6014,7 +6061,8 @@
       setStatus(t("not_paired_phone", { name: phoneName(storePath) }), "err");
       return;
     }
-    if (!file) {
+    if (!file) await pollStatus(storePath);
+    if (!file && !isMinimum(statusOf(storePath))) {
       let gone = false;
       try {
         gone = (await apiFetch("/api/webdav/file?path=" + encodeURIComponent(storePath + "/" + SEALED_NAME))).status === 404;
@@ -6042,7 +6090,8 @@
     let entry;
     try {
       if (!statusCache.has(storePath)) await pollStatus(storePath);
-      entry = await busy.run(t("busy_opening"), (task) => openSealed(file, pr, storeNode, (done, total) => task.progress(t("busy_opening_n", { done, total }))));
+      if (!file) dropDeviceCaches(storePath, sealedCache, deltaCache);
+      entry = !file ? NO_BASE : await busy.run(t("busy_opening"), (task) => openSealed(file, pr, storeNode, (done, total) => task.progress(t("busy_opening_n", { done, total }))));
       copyState[storePath] = "ok";
     } catch (e) {
       if (!isNetworkError(e) && !isOlderCopy(e) && e.name !== "TruncatedSealError") {
@@ -6056,12 +6105,12 @@
     const changed = sealedSets !== entry.sets;
     sealedMeta = entry.env;
     sealedSets = entry.sets;
-    lastNewsMs = newsTimeOf(entry, file);
+    lastNewsMs = newsTimeOf(entry, file || {});
     deviceInfo.set(storePath, { env: entry.env, deltas: entry.deltas });
     rememberName(storePath, { env: entry.env, deltas: entry.deltas });
     if (changed || !traceLayer) await drawTraceSetsBusy(sealedSets);
     setDevTitle("\u{1F438} " + deviceTitle(storePath));
-    const line = t("trace_status", { n: sealedSets.filtered.length, raw: sealedSets.noRaw ? t("trace_raw_on_phone") : t("trace_raw_count", { n: sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) });
+    const line = isMinimum(statusOf(storePath)) ? minimumLine(statusOf(storePath), sealedSets, fmtTs) : t("trace_status", { n: sealedSets.filtered.length, raw: sealedSets.noRaw ? t("trace_raw_on_phone") : t("trace_raw_count", { n: sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) });
     const older = sealReader.olderNote(pr, storeNode);
     setStatus(line + older, older ? "err" : "ok");
     renderStatusBox();
@@ -6117,17 +6166,21 @@
       if (dir === activeStore) continue;
       const node = findNode(scanData.tree, dir);
       const file = node && findFile(node, SEALED_NAME);
-      if (!file) {
+      if (Date.now() - ((statusCache.get(dir) || {}).lastPollAt || 0) >= POLL_IDLE_MS) await pollStatus(dir);
+      const status = statusOf(dir);
+      if (!file && !isMinimum(status)) {
         removeOverlay(dir);
         continue;
       }
       try {
-        const entry = await openSealed(file, pr, node);
+        const entry = file ? await openSealed(file, pr, node) : NO_BASE;
         copyState[dir] = "ok";
         if (appMode !== "murena" || dir === activeStore) continue;
         deviceInfo.set(dir, { env: entry.env, deltas: entry.deltas });
         rememberName(dir, { env: entry.env, deltas: entry.deltas });
-        if (!overlays.has(dir) || overlays.get(dir).sets !== entry.sets) drawOverlay(dir, entry.sets);
+        const drawn = overlays.get(dir)?.sets, sets = overlaySets(status, entry.sets, drawn);
+        if (!sets) removeOverlay(dir);
+        else if (drawn !== sets) drawOverlay(dir, sets);
       } catch (e) {
         if (!isNetworkError(e) && !isOlderCopy(e) && e.name !== "TruncatedSealError") copyState[dir] = "bad";
       }
@@ -6165,7 +6218,7 @@
       const n = findNode(scanData.tree, dir);
       return { dir, hasCopy: !!(n && findFile(n, SEALED_NAME)) };
     });
-    return classifyPhones({ folders, pairingDirs: pairings.map((x) => dirOf2(x.sealedPath)), copyState, scanOk });
+    return classifyPhones({ folders, pairingDirs: pairings.map((x) => dirOf2(x.sealedPath)), copyState, scanOk, minimumDirs: pairings.map((x) => dirOf2(x.sealedPath)).filter((d) => isMinimum(statusOf(d))) });
   }
   var hasLivePair = () => phoneEntries().some((e) => e.paired);
   function renderPhonesDiag() {
@@ -6201,7 +6254,7 @@
       const hidden = hiddenDevices.has(dir);
       const main = dir === activeStore;
       const label = deviceLabel(dir);
-      const sub = [main ? t("dev_selected") : "", st.name, env && env.exportedAt ? t("dev_as_of", { at: when(env.exportedAt) }) : ""].filter(Boolean).join(" \xB7 ");
+      const sub = [main ? t("dev_selected") : "", st.name, isMinimum(statusOf(dir)) ? t("data_mode_short") : env && env.exportedAt ? t("dev_as_of", { at: when(env.exportedAt) }) : ""].filter(Boolean).join(" \xB7 ");
       return `<li class="dev-row${hidden ? " off" : ""}${main ? " main" : ""}" data-dir="${escHtml(dir)}">
       <button class="dev-eye" aria-pressed="${!hidden}" title="${escHtml(t(hidden ? "dev_show_title" : "dev_hide_title"))}" aria-label="${escHtml(t(hidden ? "dev_show_aria" : "dev_hide_aria", { name: label }))}">${hidden ? "\u{1F648}" : "\u{1F441}"}</button>
       <button class="dev-rename" title="${escHtml(t("rename_title"))}" aria-label="${escHtml(t("rename_aria", { name: label }))}">\u270E</button>
@@ -8333,8 +8386,7 @@ ${rBlocks.join(",\n")}
     if (params.laststate) params.laststate = t(params.laststate);
     return t(ev.key, params);
   }
-  function applyCurrentDim(ev) {
-    const m = currentFrog;
+  function applyCurrentDim(ev, m = currentFrog) {
     if (!m) return;
     const notCurrent = !!(ev && ev.notCurrent);
     const sentence = statusSentenceOf(ev);
@@ -8393,6 +8445,7 @@ ${rBlocks.join(",\n")}
   async function pollStatus(dir) {
     const pr = pairingFor(dir);
     const c = statusCache.get(dir) || { etag: null, status: null, lastPollAt: 0 };
+    const wasMinimum = isMinimum(c.status);
     c.lastPollAt = Date.now();
     statusCache.set(dir, c);
     if (!pr) return;
@@ -8412,6 +8465,12 @@ ${rBlocks.join(",\n")}
         rememberName(dir, { status: c.status });
       }
     } catch (e) {
+    } finally {
+      if (isMinimum(c.status) !== wasMinimum) {
+        renderDeviceSelect();
+        updatePairHint();
+        refreshScan({ ifIdle: true });
+      }
     }
   }
   var statusOf = (dir) => (statusCache.get(dir) || {}).status || null;
@@ -8422,10 +8481,15 @@ ${rBlocks.join(",\n")}
     }
   }
   var lastPtMemo = { sets: null, t: 0 };
-  function updateWatchMarker(dir, status) {
-    const fix = dir === activeStore ? watchFix(status) : null;
+  function lastPointMs() {
     if (lastPtMemo.sets !== sealedSets) lastPtMemo = { sets: sealedSets, t: sealedSets && sealedSets.filtered.length ? latestFeatureTime(sealedSets.filtered) : 0 };
-    const lastPt = lastPtMemo.t;
+    return lastPtMemo.t;
+  }
+  var centredOn = null;
+  function updateWatchMarker(dir, status) {
+    const fix = dir === activeStore ? shownFix(status) : null;
+    const lastPt = lastPointMs();
+    if (centredOn !== dir) centredOn = null;
     if (!fix || fix.t <= lastPt || appMode !== "murena" || mainHidden()) {
       removeWatchMarker();
       return;
@@ -8436,12 +8500,16 @@ ${rBlocks.join(",\n")}
     const acc = fix.accM ? `, \xB1${Math.round(fix.accM)} m` : "";
     const g = L.layerGroup();
     const m = L.marker([fix.lat, fix.lon], { icon: frogIcon(st), keyboard: false }).addTo(g);
-    m.bindPopup(`<b>${escHtml(t("watch_fix_title"))}</b><br>${escHtml(t("watch_fix_popup", { at: fmtClock(fix.t), acc }))}`);
+    m.bindPopup(`<b>${escHtml(t(isMinimum(status) ? "current_position" : "watch_fix_title"))}</b><br>${escHtml(t("watch_fix_popup", { at: fmtClock(fix.t), acc }))}`);
     if (fix.accM) L.circle([fix.lat, fix.lon], { radius: fix.accM, color: st.arc, opacity: 0.35, fillOpacity: 0.06 }).addTo(g);
     g.addTo(map);
     g._fixT = fix.t;
+    g._pin = m;
     watchMarker = g;
-    if (followPosition) map.panTo([fix.lat, fix.lon]);
+    if (isMinimum(status) && !centredOn) {
+      centredOn = dir;
+      map.setView([fix.lat, fix.lon], Math.max(map.getZoom(), 14), { animate: false });
+    } else if (followPosition) map.panTo([fix.lat, fix.lon]);
   }
   function watchLineText(view) {
     const now = Date.now();
@@ -8475,9 +8543,10 @@ ${rBlocks.join(",\n")}
     }
     const status = statusOf(dir);
     const seenP = filteredPtsArr.length ? currentPosition(filteredPtsArr, showAllPts).point : null;
-    const lastSeenMs = seenP ? Date.parse(seenP.dts || seenP.ts) || seenP.t || 0 : 0;
+    const minimum = isMinimum(status), oldTrace = isOldTrace(status, lastPointMs());
+    const lastSeenMs = Math.max(seenP ? Date.parse(seenP.dts || seenP.ts) || seenP.t || 0 : 0, minimum && shownFix(status)?.t || 0);
     const ev = evaluateStatus(status, { nowMs: Date.now(), lastNewsMs, lastSeenMs });
-    applyCurrentDim(ev);
+    applyCurrentDim(oldTrace ? oldTraceNote(fmtTs(lastPointMs())) : ev);
     const mine = watch.dir === dir;
     const answer = mine ? answerFor(watch.lease, status) : null;
     const view = mine ? leaseView(watch.lease, Date.now(), answer) : { name: "idle" };
@@ -8487,7 +8556,8 @@ ${rBlocks.join(",\n")}
     btn.textContent = "\u{1F4CD} " + t(on ? "watch_button_stop" : "watch_button");
     btn.setAttribute("aria-pressed", String(on));
     btn.title = t("watch_button_hint");
-    updateWatchMarker(dir, ev && ev.notCurrent ? null : status);
+    updateWatchMarker(dir, ev && ev.notCurrent && !minimum ? null : status);
+    if (minimum && watchMarker) applyCurrentDim(ev, watchMarker._pin);
   }
   async function statusTick() {
     if (statusBusy) return;
@@ -8648,7 +8718,7 @@ ${rBlocks.join(",\n")}
       parkingMarker = null;
     }
     const here = appMode === "murena" && activeStore && daysState.dir === activeStore;
-    const rec = here ? daysState.parking : null;
+    const rec = here && !isMinimum(statusOf(activeStore)) ? daysState.parking : null;
     if (!here || mainHidden()) return;
     const live = isLive(activeStore);
     const flags = parkingFlags({ record: rec, days: live ? [] : daysState.map.values(), pts: live ? [] : filteredPtsArr });
@@ -8671,7 +8741,7 @@ ${rBlocks.join(",\n")}
         off = v.tz_offset_min || 0;
       }
     }
-    return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
+    return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, minimum: ok && isMinimum(statusOf(activeStore)), today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
   }
   function exportPoints() {
     const feats = lastSets ? lastSets.filtered : filteredPtsArr.map((p) => p.f);

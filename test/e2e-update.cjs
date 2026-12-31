@@ -122,10 +122,40 @@ async function run() {
   await waitFor(status('/Trace 5 pt.*older copy/'), 'version 1 refused after version 2');
   ok('older copy refused: last good trace and a message, also after a restart; the next good one is opened');
 
+  // V-M1: a phone that shares only its last position, first with a trace left from before, then without any viewer copy.
+  const { sealWatchFile, KIND_STATUS } = await import(pathToFileURL(path.join(__dirname, '../src/watch-request.mjs')).href);
+  const putStatus = async (seq, extra) => {
+    const at = Date.now();
+    cloud.put(STORE + '/status.sealed', await sealWatchFile(KIND_STATUS, { v: 1, kind: 'status', seq, at, state: 'walking', declaredMs: 300000, nextNewsBy: at + 525000, reason: 'none', lastFixAt: at, ...extra }, P, 'mydevice'));
+    await refresh();
+  };
+  const fix = { t: Date.now(), lat: 48.86, lon: 2.36, accM: 9 };
+  const inMinimum = `!/(^| )err/.test(document.getElementById('davStatus').className) && document.getElementById('pairHint').hidden && document.querySelectorAll('.dev-row').length === 1 && document.querySelector('.dev-row').textContent.includes('last position only')`;
+  put2(BASE, 12, trace(3));
+  await putStatus(1, { dataMode: 'minimum', fix });
+  await waitFor(status('/^This phone shares only its last position\\. Position of .* The trace on the map is an older one/') + ' && ' + inMinimum, 'the plain line, with an older trace');
+  await waitFor(`document.querySelectorAll('.frog-icon').length === 2 && document.querySelectorAll('.frog-icon.not-current').length === 1`, 'the last position, the end of the old trace dimmed');
+  cloud.remove(STORE + '/' + BASE);
+  cloud.remove(STORE + '/days');
+  await refresh();
+  const alone = status('/^This phone shares only its last position\\. Position of [^.]*\\.$/') + ' && ' + inMinimum + ` && document.querySelectorAll('.frog-icon').length === 1 && !document.querySelector('.frog-icon.not-current')`;
+  await waitFor(alone, 'no viewer copy: no error, the last position alone');
+  await js(`document.getElementById('viewDays').click()`);
+  await waitFor(`document.querySelector('#daysView .card').textContent === 'This phone shares only its last position.'`, 'Days page');
+  await js(`document.getElementById('viewMap').click()`);
+  await reload();
+  await waitFor(alone, 'the same after a restart');
+  assert.strictEqual((await saved()).seen[BASE], '12', 'the pairing and its generations stay');
+  put2(BASE, 13, trace(5));
+  await putStatus(2, {});
+  await waitFor(status('/^Trace 5 pt/'), 'back to the full mode');
+  ok('data mode "minimum": plain line, last position, no error without a viewer copy; then full again');
+
   const unpaired = JSON.stringify({ v: 1, kind: 'hopmap-viewer-unpaired' });
   put2(MARKER, 20, JSON.stringify({ v: 1, kind: 'other' }));
   await refresh();
   for (let i = 0; i < 100 && !(await saved()).seen[MARKER]; i++) await new Promise((r) => setTimeout(r, 100));
+  await new Promise((r) => setTimeout(r, 1100)); // another date: WebDAV has 1 s resolution
   put2(MARKER, 19, unpaired);
   await refresh();
   await waitFor(status('/Trace 5 pt.*older copy/'), 'the trace, with an older unpair marker on the server');
