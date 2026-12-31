@@ -7,6 +7,15 @@ and the shared TODO file (`C:\share-murena\Notes\perso\informatique\FindMe TODO.
 
 Legend: `[ ]` open · `[~]` partly done · `[x]` done · **(user)** needs the owner, not the agent.
 
+## Work for beta10 (owner request 2026-12-31, branch viewer-beta10)
+In this order, one or more commits each. The details of each point are under its own id below (CR-*, PD-*).
+- [ ] B10-1 **CR-S2** Every value of a trace, an imported file or the server is escaped where HTML is written, Leaflet tooltips and popups included; end-to-end test with a hostile import.
+- [ ] B10-2 **CR-S3** Fuses in the built program, guard for any future webContents, Electron patch update, a check of the shipped Electron version.
+- [ ] B10-3 **PD-9** The library's strict folder listing: a damaged or cut answer is an error, never phones "No longer on the server"; the last good list stays.
+- [ ] B10-4 **PD-6** Murena sign-in through the browser, with Cancel, and the app password taken back on "Forget saved account". Typing an app password stays the second choice.
+- [ ] B10-5 **CR-I2** Freeze when a trace opens: measure `drawTraceSets` with about 25,000 points, then fix what the measurement shows.
+- [ ] B10-6 **CR-C1** `src/main.js` split into modules without a change of behaviour, with CR-C3, CR-C4, CR-C5 and the open part of CR-I3 (unit tests of the store loader).
+
 ## Shared library pond-desktop (owner request 2026-12-31, branch pond-desktop)
 The viewer takes from [pond-desktop](https://github.com/vipemee/pond-desktop) (commit `7a4da60`) what it had its own copy of, as LilyPad Bridge does. Nothing changes for the user: same local API and status codes, same rules on `HopMap/`, same pairing v2, same files in userData. Where the library does something otherwise, the viewer keeps its own way.
 - [x] PD-1 Dependency at a fixed commit, by HTTPS; in the packaged program and in `scripts/refresh-win-unpacked.sh`.
