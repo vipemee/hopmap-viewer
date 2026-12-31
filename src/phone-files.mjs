@@ -6,7 +6,7 @@ import { dropDeviceCaches } from './unpair.mjs';
 import { makeSerialRunner } from 'pond-desktop/once';
 import { app } from './state.mjs';
 import { apiFetch } from './page.mjs';
-import { statusCache } from './main.js';
+import { statusCache } from './watch-ui.mjs';
 
 /* The phone app writes everything under this folder of the account (HopMap/solo/<deviceId>/,
  * HopMap/pairing/). Fixed: the phone hard-codes it, so a custom root could only break pairing. */

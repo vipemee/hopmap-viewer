@@ -21,9 +21,10 @@ import {
 import { momentReset, updateMomentControl } from './moment-ui.mjs';
 import { traceHasPhases, actMeta, clearPhase, renderPhases } from './phases-ui.mjs';
 import { showFolders } from './account-ui.mjs';
-import {
-  mainHidden, overlays, hiddenDevices, appMode, removeWatchMarker, redrawOverlays, syncParking, isLive, savePrefs, updateLiveBtn,
-} from './main.js';
+import { mainHidden, overlays, hiddenDevices, redrawOverlays, isLive, savePrefs, updateLiveBtn } from './phones-ui.mjs';
+import { removeWatchMarker } from './watch-ui.mjs';
+import { syncParking } from './days-ui.mjs';
+import { appMode } from './main.js';
 
 export let traceLayer = null;   // polyline + markers
 

@@ -2846,14 +2846,717 @@
     return { filtered: [point], raw: [], noRaw: true, fixAt: fix.t };
   }
 
-  // src/clock-text.mjs
+  // src/phones.mjs
+  var STATE = {
+    PAIRED: "paired",
+    // pairing + copy listed + key opens it (or not tried yet)
+    NOT_PAIRED: "not_paired",
+    // a folder, no saved pairing
+    COPY_MISSING: "copy_missing",
+    // a saved pairing, the folder is there, but it holds no viewer copy
+    KEY_STALE: "key_stale",
+    // a saved pairing, a copy, but the key no longer opens it
+    GONE: "gone"
+    // a saved pairing, the folder is not on the server any more
+  };
+  function classifyPhones({ folders = [], pairingDirs = [], copyState: copyState2 = {}, scanOk = true, minimumDirs = [] } = {}) {
+    const pairs = new Set(pairingDirs);
+    const seen = /* @__PURE__ */ new Set();
+    const out = [];
+    for (const f of folders) {
+      if (!f || seen.has(f.dir)) continue;
+      seen.add(f.dir);
+      const pairing2 = pairs.has(f.dir);
+      const cs = copyState2[f.dir];
+      const copyReadable = f.hasCopy ? cs === "ok" ? true : cs === "bad" ? false : null : false;
+      let state = STATE.NOT_PAIRED;
+      if (pairing2) state = !f.hasCopy ? minimumDirs.includes(f.dir) ? STATE.PAIRED : STATE.COPY_MISSING : cs === "bad" ? STATE.KEY_STALE : STATE.PAIRED;
+      out.push({ dir: f.dir, state, pairing: pairing2, copyListed: !!f.hasCopy, copyReadable, paired: state === STATE.PAIRED });
+    }
+    for (const d of pairingDirs) {
+      if (seen.has(d)) continue;
+      seen.add(d);
+      out.push({ dir: d, state: scanOk ? STATE.GONE : STATE.PAIRED, pairing: true, copyListed: scanOk ? false : null, copyReadable: null, paired: !scanOk });
+    }
+    return out;
+  }
+  function shortId(dir) {
+    const id = String(dir || "").split("/").filter(Boolean).pop() || "";
+    return id.slice(0, 8);
+  }
+  function diagnosticLine(entry, nameSource2) {
+    const yn = (v) => t(v === true ? "diag_yes" : v === false ? "diag_no" : "diag_unknown");
+    return t("diag_line", { id: shortId(entry.dir), state: entry.state, pairing: yn(entry.pairing), listed: yn(entry.copyListed), readable: yn(entry.copyReadable), source: nameSource2 || "none" });
+  }
+
+  // src/state.mjs
+  var app = {
+    sealedSets: null,
+    // {filtered, raw} decrypted from keystore.sealed.viewer
+    sealedMeta: null,
+    // decrypted envelope (exportedAt, device info for the title)
+    /* Paired state: the viewer passphrase P (base64url) received from the phone, and the path of the
+     * keystore.sealed.viewer it opens. Desktop: kept in the OS keychain; web version: memory only. */
+    paired: null,
+    // { passphrase, sealedPath } | null: the most recently paired phone
+    /* One key per phone (several phones can share a Murena account): the pairing of a device folder is
+     * found by the folder of its keystore.sealed.viewer. `paired` is the latest one (opens first). */
+    pairings: [],
+    // [{ passphrase, sealedPath, style, seen }] (seen: generations of the files opened, src/seal-memory.mjs)
+    followPosition: true,
+    // auto-recenter on the latest position (disabled if the user moves the map)
+    scanData: null,
+    activeStore: null,
+    // folder of the selected device (HopMap/solo/<deviceId>)
+    davConnected: false,
+    // WebDAV session active (the ONLY data source — no local mirror)
+    lastDavCreds: null,
+    // creds of the current session, memory only (desktop: also OS keychain)
+    /* V-I2: view per phone (whole trace, or only the last position), kept on this computer; V-I3 distance too. */
+    viewPrefs: { modes: {}, parkingMergeM: 30 },
+    stepMarker: null,
+    // map marker of the point selected with ← →
+    rawNavPts: [],
+    // final (non-provisional) raw points — what ← → steps through in raw mode
+    provGroups: /* @__PURE__ */ new Map(),
+    // final raw point ts -> [provisional fixes of the same acquisition cycle]
+    rawIdxOf: /* @__PURE__ */ new Map(),
+    // rawPtsArr point -> its index in rawPtsArr (GeoJSON data-ridx)
+    mainDrawnStyle: null,
+    // the look the selected phone was last drawn with
+    /** Accuracy circle of the point selected by click / ← → (trace mode). */
+    selCircle: null,
+    phaseLayer: null,
+    // map layer isolating the points of the clicked phase
+    activePhase: -1,
+    // index of the isolated phase, -1 = none
+    forcePoll: false,
+    // the Refresh button asks for a status read right now
+    lastNewsMs: 0,
+    // when the active phone's trace was last uploaded
+    currentFrog: null
+    // marker of the selected phone's current position (dimmed when it is not current)
+  };
+
+  // src/html.mjs
+  function escHtml(s) {
+    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+  }
+
+  // src/busy.mjs
+  function nextFrame(win = typeof window !== "undefined" ? window : null) {
+    if (win && typeof win.requestAnimationFrame === "function") {
+      return new Promise((res) => win.requestAnimationFrame(() => win.setTimeout(res, 0)));
+    }
+    return new Promise((res) => setTimeout(res, 0));
+  }
+  function createBusy({ render, onError, delayMs = 400, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
+    const tasks = /* @__PURE__ */ new Map();
+    let seq = 0;
+    const lines = () => [...tasks.values()].filter((x) => x.shown).map((x) => x.label);
+    const refresh = () => {
+      if (render) render(lines());
+    };
+    function start(label, delay) {
+      const id = ++seq;
+      const task = { label, shown: false, timer: null };
+      tasks.set(id, task);
+      const reveal = () => {
+        task.timer = null;
+        if (tasks.get(id) === task) {
+          task.shown = true;
+          refresh();
+        }
+      };
+      if (delay <= 0) reveal();
+      else task.timer = setTimer(reveal, delay);
+      return {
+        progress(text2) {
+          if (tasks.get(id) === task && task.label !== text2) {
+            task.label = text2;
+            if (task.shown) refresh();
+          }
+        },
+        end() {
+          if (!tasks.has(id)) return;
+          if (task.timer != null) clearTimer(task.timer);
+          const was = task.shown;
+          tasks.delete(id);
+          if (was) refresh();
+        }
+      };
+    }
+    async function run(label, fn, opts = {}) {
+      const h2 = start(label, opts.delayMs ?? delayMs);
+      try {
+        return await fn(h2);
+      } catch (e) {
+        if (opts.errorText && onError) onError(typeof opts.errorText === "function" ? opts.errorText(e) : String(opts.errorText));
+        if (opts.swallow) return void 0;
+        throw e;
+      } finally {
+        h2.end();
+      }
+    }
+    return { run, start, active: () => tasks.size, visible: lines };
+  }
+
+  // src/page.mjs
+  document.documentElement.lang = useLanguages(typeof navigator !== "undefined" ? navigator.languages : []);
+  applyStatic();
+  var $ = (id) => document.getElementById(id);
+  applyPalette(document.documentElement, "light");
+  function makeActionable(el) {
+    el.tabIndex = 0;
+    el.setAttribute("role", "button");
+    el.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        el.click();
+      }
+    });
+  }
+  function setDevTitle(t2) {
+    const el = $("devTitle");
+    if (!el) return;
+    el.textContent = t2 || "";
+    el.hidden = !t2;
+  }
+  var busy = createBusy({
+    render: (lines) => {
+      const el = $("busyLine");
+      if (!el) return;
+      el.hidden = !lines.length;
+      el.textContent = lines.length ? lines[lines.length - 1] : "";
+    },
+    onError: (text2) => setStatus(text2, "err")
+  });
+  var API_TOKEN = window.hopmapApiToken || (/(?:^#|&)k=([0-9a-f]{16,})/.exec(location.hash || "") || [])[1] || "";
+  var apiFetch = makeApiFetch({ fetchImpl: (u, o) => fetch(u, o), token: API_TOKEN });
+  function fmtTs(ts) {
+    const d = new Date(ts);
+    if (isNaN(d)) return t("invalid_time");
+    const utc2 = d.toISOString().slice(0, 19).replace("T", " ") + " UTC";
+    return d.toLocaleString(dateLocale(), { hour12: false }) + "  (" + utc2 + ")";
+  }
+  var fmtSec = (s) => s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`;
+  var fmtMeters = (m) => m >= 1e3 ? num(m / 1e3, 2) + " km" : Math.round(m) + " m";
+  var kv = (k, v) => `<div><b>${escHtml(k)}</b></div><div>${escHtml(String(v))}</div>`;
+  function setStatus(msg, cls) {
+    const s = $("davStatus");
+    if (!s) return;
+    s.textContent = msg;
+    s.className = "status " + (cls || "");
+  }
+
+  // src/camera.mjs
+  function cameraAction({ live, reason }) {
+    if (live) return "follow";
+    if (reason === "follow") return "follow";
+    if (reason === "open" || reason === "range" || reason === "fit") return "fit";
+    return "none";
+  }
+  function createCameraState() {
+    let pending = null, fittedKey = null;
+    return {
+      request(reason) {
+        pending = reason;
+      },
+      reset() {
+        pending = null;
+        fittedKey = null;
+      },
+      take(key) {
+        const reason = pending || (key !== fittedKey ? "open" : "refresh");
+        pending = null;
+        return reason;
+      },
+      moved(key) {
+        fittedKey = key;
+      }
+    };
+  }
+
+  // src/map.mjs
+  var map = L.map("map", { zoomControl: false }).setView([48.8566, 2.3522], 5);
+  L.control.zoom({ zoomInTitle: t("ui_zoom_in"), zoomOutTitle: t("ui_zoom_out") }).addTo(map);
+  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    maxZoom: 19,
+    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
+  }).addTo(map);
+  map.keyboard.disable();
+  map.on("dragstart zoomstart", () => {
+    app.followPosition = false;
+    updateFollowBtn();
+  });
+  function updateFollowBtn() {
+    const b = $("followBtn");
+    if (b) b.classList.toggle("on", app.followPosition);
+  }
+  var camera = createCameraState();
+
+  // src/style-assign.mjs
+  var STYLE_COUNT = 8;
+  function wishOf(props, count = STYLE_COUNT) {
+    const v = props && typeof props === "object" ? props.hopmap_style : void 0;
+    return typeof v === "number" && Number.isInteger(v) && v >= 0 && v < count ? v : null;
+  }
+  function joinedOf(props) {
+    const v = props && typeof props === "object" ? props.hopmap_joined : void 0;
+    return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+  }
+  var inRange = (x, count) => Number.isInteger(x) && x >= 0 && x < count ? x : null;
+  function resolveStyles(entries, count = STYLE_COUNT) {
+    const order = [...entries].sort((a, b) => {
+      const ja = a.joined ?? Infinity, jb = b.joined ?? Infinity;
+      if (ja !== jb) return ja < jb ? -1 : 1;
+      return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+    });
+    const result = /* @__PURE__ */ new Map();
+    const taken = /* @__PURE__ */ new Set();
+    for (const e of order) {
+      const w = inRange(e.wish, count);
+      if (w !== null && !taken.has(w)) {
+        result.set(e.key, w);
+        taken.add(w);
+      }
+    }
+    for (const e of order) {
+      if (result.has(e.key)) continue;
+      const keep = inRange(e.stored, count);
+      if (keep !== null && !taken.has(keep)) {
+        result.set(e.key, keep);
+        taken.add(keep);
+      }
+    }
+    for (const e of order) {
+      if (result.has(e.key)) continue;
+      let idx = -1;
+      for (let i = 0; i < count; i++) if (!taken.has(i)) {
+        idx = i;
+        break;
+      }
+      if (idx < 0) idx = result.size % count;
+      result.set(e.key, idx);
+      taken.add(idx);
+    }
+    return result;
+  }
+
+  // src/last-fix.mjs
+  function lastFixIso(props) {
+    const v = props && props.last_fix_ts;
+    if (v === void 0 || v === null || v === "") return "";
+    const d = new Date(typeof v === "number" ? v : String(v));
+    return isNaN(d) ? "" : d.toISOString();
+  }
+
+  // src/trace-render.mjs
+  var STATIC_MAX_POINTS = 1500;
+  var DETAIL_ZOOM = 16;
+  var MAX_PADS_IN_VIEW = 1500;
+  function hopArc(a, b, n) {
+    const k = Math.cos((a[0] + b[0]) / 2 * Math.PI / 180) || 1;
+    const dx = (b[1] - a[1]) * k, dy = b[0] - a[0];
+    const len = Math.hypot(dx, dy);
+    if (len === 0) return [a, b];
+    let px = -dy / len, py = dx / len;
+    if (py < 0 || py === 0 && px < 0) {
+      px = -px;
+      py = -py;
+    }
+    const h2 = 0.28 * len;
+    const c = [(a[0] + b[0]) / 2 + py * h2, (a[1] + b[1]) / 2 + px * h2 / k];
+    const out = [];
+    for (let i = 0; i <= n; i++) {
+      const t2 = i / n, u = 1 - t2;
+      out.push([u * u * a[0] + 2 * u * t2 * c[0] + t2 * t2 * b[0], u * u * a[1] + 2 * u * t2 * c[1] + t2 * t2 * b[1]]);
+    }
+    return out;
+  }
+  var BUCKETS = 6;
+  function activitiesOf(pts) {
+    return pts.map((p) => activityOf(p) || "");
+  }
+  function visibleParts(use, inView, segInView) {
+    const vis = use.map(inView);
+    const seg = (k) => vis[k] || vis[k + 1] || segInView(use[k], use[k + 1]);
+    const parts = [];
+    let part = [];
+    for (let k = 0; k < use.length; k++) {
+      const touches = vis[k] || k > 0 && seg(k - 1) || k < use.length - 1 && seg(k);
+      if (touches) part.push(use[k]);
+      else if (part.length) {
+        parts.push(part);
+        part = [];
+      }
+    }
+    if (part.length) parts.push(part);
+    return { parts, vis };
+  }
+  function addHopTrace(L2, map2, layer, pts, o) {
+    const n = pts.length;
+    const style = o.style;
+    const motions = o.byActivity ? activitiesOf(pts) : null;
+    const idxOf = new Map(pts.map((p, i) => [p, i]));
+    const gaps = findGaps(pts);
+    const cutBefore = new Set(gaps.map((g) => g.i));
+    const runs = [];
+    {
+      let cur = [];
+      for (let i = 0; i < n; i++) {
+        if (cutBefore.has(i) && cur.length) {
+          runs.push(cur);
+          cur = [];
+        }
+        cur.push(pts[i]);
+      }
+      if (cur.length) runs.push(cur);
+    }
+    const dyn = L2.layerGroup().addTo(layer);
+    const stat = { vertices: 0, pads: 0, lines: 0 };
+    gaps.forEach((g) => {
+      const a = pts[g.i - 1], b = pts[g.i];
+      const ll = [[a.lat, a.lon], [b.lat, b.lon]];
+      const text2 = gapLabel(g, a, b, o.gapReasonText);
+      L2.polyline(ll, { color: "#6b7280", weight: 2, opacity: 0.6, dashArray: "10 8", interactive: false }).addTo(layer);
+      L2.polyline(ll, { color: "#6b7280", weight: 14, opacity: 0 }).bindTooltip(escHtml(text2), { sticky: true }).addTo(layer);
+    });
+    function lineStyle(motion, b) {
+      return {
+        color: motions && o.activityColors && o.activityColors[motion] || style.arc,
+        weight: 3,
+        dashArray: "2 7",
+        lineCap: "round",
+        opacity: 0.3 + 0.7 * (b / (BUCKETS - 1)),
+        interactive: false
+      };
+    }
+    function drawLines(runPts, samples) {
+      const buckets = /* @__PURE__ */ new Map();
+      for (let k = 1; k < runPts.length; k++) {
+        const i = idxOf.get(runPts[k]);
+        const age = Math.min(BUCKETS - 1, Math.floor((i - 1) / Math.max(1, n - 1) * BUCKETS));
+        const key = (motions ? motions[i] : "") + "|" + age;
+        if (!buckets.has(key)) buckets.set(key, []);
+        const arc = hopArc([runPts[k - 1].lat, runPts[k - 1].lon], [runPts[k].lat, runPts[k].lon], samples);
+        stat.vertices += arc.length;
+        buckets.get(key).push(arc);
+      }
+      buckets.forEach((lines, key) => {
+        const [motion, ageStr] = key.split("|");
+        L2.polyline(lines, lineStyle(motion, +ageStr)).addTo(dyn);
+        stat.lines++;
+      });
+    }
+    const radius = n > 5e3 ? 3 : 5;
+    function drawPad(p) {
+      const i = idxOf.get(p);
+      const fade = n > 1 ? i / (n - 1) : 1;
+      const c = pointClass(p);
+      const odd = c.coarse || c.nonGps;
+      const pad = L2.circleMarker([p.lat, p.lon], odd ? { radius, color: "#6b7280", weight: 1.5, dashArray: "2 2", fillColor: "#ffffff", fillOpacity: 0.15, opacity: 0.8 } : { radius, color: style.stroke, weight: 1, fillColor: style.pad, fillOpacity: 0.35 + 0.65 * fade, opacity: 0.4 + 0.6 * fade }).bindTooltip(escHtml(o.label(p)), { direction: "top", offset: [0, -6] });
+      if (o.onPadClick) pad.on("click", () => o.onPadClick(p));
+      pad.addTo(dyn);
+      stat.pads++;
+    }
+    function render() {
+      dyn.clearLayers();
+      stat.vertices = 0;
+      stat.pads = 0;
+      stat.lines = 0;
+      if (n <= STATIC_MAX_POINTS) {
+        runs.forEach((r) => drawLines(r, 10));
+        pts.forEach((p) => drawPad(p));
+        return;
+      }
+      const detail = map2.getZoom() >= DETAIL_ZOOM;
+      const view = map2.getBounds().pad(0.25);
+      const inView = (p) => view.contains([p.lat, p.lon]);
+      const segInView = (a, b) => view.intersects([[a.lat, a.lon], [b.lat, b.lon]]);
+      const shown = [];
+      runs.forEach((r) => {
+        let use = r;
+        if (!detail) use = r._simp || (r._simp = simplifyIndices(r, SIMPLIFY_TOLERANCE_M).map((k) => r[k]));
+        const { parts, vis } = visibleParts(use, inView, segInView);
+        parts.forEach((part) => drawLines(part, detail ? 6 : 4));
+        use.forEach((p, k) => {
+          if (vis[k]) shown.push(p);
+        });
+      });
+      const step = shown.length > MAX_PADS_IN_VIEW ? shown.length / MAX_PADS_IN_VIEW : 1;
+      for (let k = 0; k < shown.length; k += step) drawPad(shown[Math.floor(k)]);
+    }
+    let timer = null;
+    const schedule = () => {
+      clearTimeout(timer);
+      timer = setTimeout(render, 80);
+    };
+    if (n > STATIC_MAX_POINTS) {
+      layer.on("add", () => {
+        map2.on("moveend zoomend", schedule);
+        schedule();
+      });
+      layer.on("remove", () => {
+        clearTimeout(timer);
+        map2.off("moveend zoomend", schedule);
+      });
+    }
+    if (n <= STATIC_MAX_POINTS || map2.hasLayer(layer)) render();
+    return { gaps, update: render, stats: () => ({ ...stat, n, gaps: gaps.length }) };
+  }
+
+  // src/view-prefs.mjs
+  var VIEW_TRACE = "trace";
+  var VIEW_LIVE = "live";
+  var DEFAULT_PARKING_MERGE_M = 30;
+  var PARKING_MERGE_MIN_M = 0;
+  var PARKING_MERGE_MAX_M = 1e3;
+  function parsePrefs(text2) {
+    let o = null;
+    try {
+      o = JSON.parse(text2 || "null");
+    } catch (e) {
+      o = null;
+    }
+    const modes = {};
+    if (o && o.modes && typeof o.modes === "object") {
+      for (const [dir, m] of Object.entries(o.modes)) if (m === VIEW_LIVE || m === VIEW_TRACE) modes[dir] = m;
+    }
+    return { modes, parkingMergeM: clampMerge(o && o.parkingMergeM) };
+  }
+  function clampMerge(x) {
+    const n = typeof x === "string" && x.trim() !== "" ? Number(x) : x;
+    if (!Number.isFinite(n) || n < PARKING_MERGE_MIN_M) return DEFAULT_PARKING_MERGE_M;
+    return Math.min(PARKING_MERGE_MAX_M, Math.round(n));
+  }
+  var modeOf = (prefs, dir) => prefs && prefs.modes && prefs.modes[dir] === VIEW_LIVE ? VIEW_LIVE : VIEW_TRACE;
+  function withMode(prefs, dir, mode) {
+    const modes = { ...prefs && prefs.modes };
+    if (mode === VIEW_LIVE) modes[dir] = VIEW_LIVE;
+    else delete modes[dir];
+    return { ...prefs, modes };
+  }
+  var withParkingMerge = (prefs, m) => ({ ...prefs, parkingMergeM: clampMerge(m) });
+
+  // src/moment.mjs
+  var STAY_MIN_MS = 10 * 60 * 1e3;
+  function findMoment(times, requested, gapMs = STAY_MIN_MS, flaggedGapBefore = () => false, stayUntil = (i) => times[i]) {
+    const n = times.length;
+    if (n === 0) return null;
+    let lo = 0, hi = n;
+    while (lo < hi) {
+      const mid = lo + hi >>> 1;
+      if (times[mid] < requested) lo = mid + 1;
+      else hi = mid;
+    }
+    const ge = lo;
+    if (ge < n && times[ge] === requested) {
+      let last = ge;
+      while (last + 1 < n && times[last + 1] === requested) last++;
+      return { index: last, before: ge > 0 ? ge - 1 : null, after: last + 1 < n ? last + 1 : null, offsetMs: 0, exact: true, inGap: false, inStay: false };
+    }
+    const before = ge > 0 ? ge - 1 : null;
+    const after = ge < n ? ge : null;
+    if (before === null) return { index: after, before: null, after, offsetMs: times[after] - requested, exact: false, inGap: false, inStay: false };
+    if (after === null) return { index: before, before, after: null, offsetMs: times[before] - requested, exact: false, inGap: false, inStay: false };
+    if (stayUntil(before) >= requested) return { index: before, before, after, offsetMs: times[before] - requested, exact: false, inGap: false, inStay: true };
+    const dB = requested - times[before], dA = times[after] - requested;
+    const closest = dB <= dA ? before : after;
+    const inGap = times[after] - times[before] > gapMs || !!flaggedGapBefore(after);
+    return { index: closest, before, after, offsetMs: times[closest] - requested, exact: false, inGap, inStay: false };
+  }
+  function momentIndex(pts) {
+    const out = { src: [], times: [], until: [], nums: [], activity: [], gapReason: [] };
+    (pts || []).forEach((p, i) => {
+      if (!p || !Number.isFinite(p.t) || p.t <= 0) return;
+      const props = p.f && p.f.properties || {};
+      const r = props.replaced_timestamp;
+      const ru = typeof r === "number" ? r : Date.parse(r || "");
+      out.src.push(i);
+      out.times.push(p.t);
+      out.until.push(Number.isFinite(ru) ? Math.max(p.t, ru) : p.t);
+      out.nums.push(p.num);
+      out.activity.push(activityOf(p) || "");
+      out.gapReason.push(typeof props.gap_reason === "string" ? props.gap_reason : "");
+    });
+    return out;
+  }
+  function findInIndex(idx, requested, gapMs = STAY_MIN_MS) {
+    return findMoment(idx.times, requested, gapMs, (i) => idx.gapReason[i] !== "", (i) => idx.until[i]);
+  }
   var two2 = (n) => String(n).padStart(2, "0");
+  var localOffsetAt = (ms) => -new Date(ms).getTimezoneOffset();
+  function toInputValue(ms, offsetAt = localOffsetAt) {
+    const d = new Date(ms + offsetAt(ms) * 6e4);
+    return d.getUTCFullYear() + "-" + two2(d.getUTCMonth() + 1) + "-" + two2(d.getUTCDate()) + "T" + two2(d.getUTCHours()) + ":" + two2(d.getUTCMinutes());
+  }
+  var INPUT_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
+  function fromInputValue(text2, offsetAt = localOffsetAt) {
+    const m = INPUT_RE.exec(String(text2 || ""));
+    if (!m) return null;
+    const [y, mo, d, h2, mi, s] = [+m[1], +m[2], +m[3], +m[4], +m[5], +(m[6] || 0)];
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || h2 > 23 || mi > 59 || s > 59) return null;
+    const wall = Date.UTC(y, mo - 1, d, h2, mi, s);
+    if (new Date(wall).getUTCMonth() !== mo - 1) return null;
+    const before = offsetAt(wall - 864e5), after = offsetAt(wall + 864e5);
+    const cands = [.../* @__PURE__ */ new Set([before, after])].map((off) => wall - off * 6e4).filter((ms) => offsetAt(ms) === (wall - ms) / 6e4).sort((a, b) => a - b);
+    if (cands.length) return cands[0];
+    return wall - before * 6e4;
+  }
+  function momentBounds(firstMs, lastMs, offsetAt = localOffsetAt) {
+    const firstMin = Math.floor(firstMs / 6e4) * 6e4;
+    return {
+      firstMs,
+      lastMs,
+      minValue: toInputValue(firstMin, offsetAt),
+      maxValue: toInputValue(lastMs, offsetAt),
+      containsMinute: (ms) => ms >= firstMin && ms <= lastMs,
+      firstDate: toInputValue(firstMs, offsetAt).slice(0, 10),
+      lastDate: toInputValue(lastMs, offsetAt).slice(0, 10),
+      /** "HH:mm": the earliest time proposed on a date (the first point on the first day, else midnight). */
+      earliest: (date) => date === toInputValue(firstMs, offsetAt).slice(0, 10) ? toInputValue(firstMs, offsetAt).slice(11) : "00:00",
+      latest: (date) => date === toInputValue(lastMs, offsetAt).slice(0, 10) ? toInputValue(lastMs, offsetAt).slice(11) : "23:59"
+    };
+  }
+  function momentDuration(seconds) {
+    const s = Math.floor(seconds);
+    if (s < 60) return t("under_1_min");
+    const min = Math.floor(s / 60);
+    if (min < 60) return min + " min";
+    const h2 = Math.floor(min / 60), r = min % 60;
+    return r === 0 ? h2 + " h" : h2 + " h " + r;
+  }
+  var REASONS = ["process_restarted", "alarm_late", "service_overdue", "timer_late", "location_off", "permission_missing", "recording_off", "no_fix", "no_gps_fix", "unknown"];
+  function gapReasonWords(code) {
+    return t("trace_gap_reason_" + (REASONS.includes(code) ? code : "unknown"));
+  }
+  var ACTIVITY = { walk: "find_moment_act_walk", run: "find_moment_act_run", bike: "find_moment_act_bike", vehicle: "find_moment_act_vehicle", rest: "find_moment_act_rest", parking: "find_moment_act_parking" };
+  function outsideText(requestedMs, bounds, offsetAt = localOffsetAt) {
+    if (bounds.containsMinute(requestedMs)) return "";
+    const date = toInputValue(requestedMs, offsetAt).slice(0, 10);
+    if (date >= bounds.firstDate && date <= bounds.lastDate) return t("find_moment_outside", { from: bounds.earliest(date), to: bounds.latest(date) });
+    return t("find_moment_outside_period", { from: bounds.minValue.replace("T", " "), to: bounds.maxValue.replace("T", " ") });
+  }
+  function momentLines(r, idx, requestedMs, offsetAt = localOffsetAt) {
+    const clock = (ms) => toInputValue(ms, offsetAt).slice(11);
+    const dayOf = (ms) => toInputValue(ms, offsetAt).slice(0, 10);
+    const date = dayOf(requestedMs);
+    const lines = [];
+    if (!r.inStay) {
+      if (r.exact) lines.push(t("find_moment_exact"));
+      else if (r.offsetMs < 0) lines.push(t("find_moment_before", { time: momentDuration(-r.offsetMs / 1e3) }));
+      else lines.push(t("find_moment_after", { time: momentDuration(r.offsetMs / 1e3) }));
+    }
+    const act = ACTIVITY[idx.activity[r.index]];
+    if (act) lines.push(t("find_moment_activity", { activity: t(act) }));
+    if (r.inStay) lines.push(t("find_moment_still", { from: clock(idx.times[r.index]), to: clock(idx.until[r.index]) }));
+    let other = null;
+    if (r.inGap && r.before !== null && r.after !== null) {
+      lines.push(t("find_moment_gap", { from: clock(idx.times[r.before]), n1: idx.nums[r.before], to: clock(idx.times[r.after]), n2: idx.nums[r.after] }));
+      const code = idx.gapReason[r.after];
+      if (code && REASONS.includes(code)) lines.push(t("trace_gap_reason", { reason: t("trace_gap_reason_" + code) }));
+      other = r.index === r.before ? r.after : r.before;
+    }
+    const onDay = r.before !== null && dayOf(idx.times[r.before]) === date || r.after !== null && dayOf(idx.times[r.after]) === date;
+    if (!onDay && !r.inStay) lines.push(t("find_moment_no_day"));
+    return { lines, other, otherText: other === null ? "" : t("find_moment_other_side", { n: idx.nums[other], time: clock(idx.times[other]) }) };
+  }
+
+  // src/replay.mjs
+  var replay = null;
+  function stopReplay() {
+    if (replay?.raf) cancelAnimationFrame(replay.raf);
+    if (replay?.marker) {
+      map.removeLayer(replay.marker);
+    }
+    replay = null;
+    const pb = $("playBtn");
+    if (pb) pb.textContent = "\u25B6";
+    const bar = $("replayBar");
+    if (bar) bar.hidden = true;
+  }
+  function startReplay(pts) {
+    stopReplay();
+    if (!pts.length) return;
+    $("replayBar").hidden = false;
+    const seek = $("seek");
+    seek.max = String(pts.length - 1);
+    seek.value = "0";
+    const marker = L.marker([pts[0].lat, pts[0].lon], { icon: frogIcon(REPLAY_STYLE), keyboard: false, zIndexOffset: 500 });
+    marker.addTo(map);
+    replay = { pts, marker, raf: null, playing: false, pos: 0 };
+    updateReplayLabel();
+    $("playBtn").onclick = togglePlay;
+    seek.oninput = () => {
+      if (replay) {
+        replay.pos = parseFloat(seek.value);
+        updateReplayLabel();
+        drawReplayMarker();
+      }
+    };
+  }
+  function togglePlay() {
+    if (!replay) return;
+    replay.playing = !replay.playing;
+    $("playBtn").textContent = replay.playing ? "\u23F8" : "\u25B6";
+    setFrogHop(replay.marker, replay.playing);
+    if (replay.playing) {
+      if (replay.pos >= replay.pts.length - 1) replay.pos = 0;
+      replay.wallStart = performance.now();
+      replay.traceStart = replay.pts[Math.floor(replay.pos)].t;
+      const step = () => {
+        if (!replay || !replay.playing) return;
+        const speed = parseFloat($("speed").value);
+        const t2 = replay.traceStart + (performance.now() - replay.wallStart) * speed;
+        const pts = replay.pts;
+        let i = 0;
+        while (i < pts.length - 1 && pts[i + 1].t < t2) i++;
+        if (i >= pts.length - 1) {
+          replay.pos = pts.length - 1;
+          replay.playing = false;
+          setFrogHop(replay.marker, false);
+          $("playBtn").textContent = "\u25B6";
+          updateReplayLabel();
+          drawReplayMarker();
+          return;
+        }
+        const a = pts[i], b = pts[i + 1];
+        const f = b.t > a.t ? Math.min(1, Math.max(0, (t2 - a.t) / (b.t - a.t))) : 0;
+        replay.pos = i + f;
+        $("seek").value = String(Math.floor(replay.pos));
+        updateReplayLabel();
+        drawReplayMarker();
+        replay.raf = requestAnimationFrame(step);
+      };
+      replay.raf = requestAnimationFrame(step);
+    }
+  }
+  function drawReplayMarker() {
+    if (!replay) return;
+    const pts = replay.pts;
+    const i = Math.min(pts.length - 1, Math.floor(replay.pos));
+    const j = Math.min(pts.length - 1, i + 1);
+    const f = replay.pos - i;
+    const lat = pts[i].lat + (pts[j].lat - pts[i].lat) * f;
+    const lon = pts[i].lon + (pts[j].lon - pts[i].lon) * f;
+    replay.marker.setLatLng([lat, lon]);
+  }
+  function updateReplayLabel() {
+    if (!replay) return;
+    const pts = replay.pts;
+    const i = Math.min(pts.length - 1, Math.floor(replay.pos));
+    $("replayTime").textContent = pts[i].ts ? fmtTs(pts[i].dts || pts[i].ts) : "";
+  }
+
+  // src/clock-text.mjs
+  var two3 = (n) => String(n).padStart(2, "0");
   function fmtClock(ms, nowMs = Date.now()) {
     if (!Number.isFinite(ms)) return "";
     const d = new Date(ms), n = new Date(nowMs);
-    const hm = two2(d.getHours()) + ":" + two2(d.getMinutes());
+    const hm = two3(d.getHours()) + ":" + two3(d.getMinutes());
     const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
-    return sameDay ? hm : two2(d.getDate()) + (getLocale() === "fr" ? "/" : ".") + two2(d.getMonth() + 1) + " " + hm;
+    return sameDay ? hm : two3(d.getDate()) + (getLocale() === "fr" ? "/" : ".") + two3(d.getMonth() + 1) + " " + hm;
   }
   function fmtSpan(ms, { approx = false } = {}) {
     const v = Number.isFinite(ms) && ms > 0 ? ms : 0;
@@ -2863,123 +3566,9 @@
     else if (v < 90 * 6e4) out = Math.round(v / 6e4) + " min";
     else {
       const m = Math.round(v / 6e4);
-      out = Math.floor(m / 60) + " h " + two2(m % 60);
+      out = Math.floor(m / 60) + " h " + two3(m % 60);
     }
     return (approx ? "~" : "") + out;
-  }
-
-  // src/status-report.mjs
-  var SKEW_MS = 6e4;
-  var DEFAULT_MOVING_DECLARED_MS = 3e5;
-  var slackFor = (declaredMs) => Math.max(12e4, 0.75 * declaredMs);
-  var CALM = /* @__PURE__ */ new Set(["none", "still", "night_quiet"]);
-  var PROBLEM_KEY = {
-    location_off: "status_location_off",
-    permission_missing: "status_permission_missing",
-    recording_disabled: "status_recording_disabled",
-    battery_saver: "status_battery_saver",
-    no_gps_fix: "status_no_gps_fix",
-    no_network: "status_no_network",
-    upload_failing: "status_upload_failing"
-  };
-  var UPLOAD_DETAIL_KEY = { corrupt: "status_upload_failing_corrupt", refused: "status_upload_failing_refused" };
-  var NOT_CURRENT_REASONS = /* @__PURE__ */ new Set(["location_off", "permission_missing", "recording_disabled", "last_gasp", "upload_failing", "no_gps_fix"]);
-  var GASPS = /* @__PURE__ */ new Set(["battery_low", "shutdown", "location_off", "permission_revoked"]);
-  var STATE_KEY = { still: "status_state_still", walking: "status_state_walking", vehicle: "status_state_vehicle" };
-  var isUnknownState = (state) => typeof state === "string" && !Object.hasOwn(STATE_KEY, state);
-  var SOURCE_KEY = { gps: "status_src_gps", network: "src_network", fused: "src_fused" };
-  var sourceLabel = (src) => typeof src === "string" && Object.hasOwn(SOURCE_KEY, src) ? t(SOURCE_KEY[src]) : null;
-  var num2 = (x) => Number.isFinite(x) ? x : null;
-  var CHECK_SRC_KEY = { gps: "status_src_gps", coarse: "status_src_approx" };
-  function lastCheckOf(status) {
-    if (!status) return null;
-    const raw = status.lastCheckTs ?? status.last_check_ts;
-    const ms = typeof raw === "string" ? Date.parse(raw) : raw;
-    if (!Number.isFinite(ms)) return null;
-    const s = status.lastCheckSrc ?? status.last_check_src;
-    const src = typeof s === "string" && ["gps", "coarse", "none"].includes(s.toLowerCase()) ? s.toLowerCase() : null;
-    return { ms, src };
-  }
-  function detailText(status, chk, lastSeenMs, at) {
-    const parts = [];
-    if (chk) {
-      if (num2(lastSeenMs)) parts.push(t("status_detail_seen", { at: at(lastSeenMs) }));
-      const key = chk.src && CHECK_SRC_KEY[chk.src];
-      parts.push(t(key ? "status_detail_check_src" : "status_detail_check", { at: at(chk.ms), source: key ? t(key) : "" }));
-    } else {
-      parts.push(t("status_detail_sent", { at: at(status.at) }));
-      const source = sourceLabel(status.lastFixSrc);
-      if (source) parts.push(t("status_detail_fix_src", { source }));
-    }
-    return parts.join(", ");
-  }
-  function evaluateStatus(status, { nowMs, lastNewsMs: lastNewsMs2, lastSeenMs } = {}) {
-    const news = num2(lastNewsMs2) || 0;
-    const at = (ms) => fmtClock(ms, nowMs);
-    const usable = status && status.v === 1 && num2(status.at) !== null;
-    if (!usable) {
-      if (!news) return null;
-      return { key: "status_unknown_old_phone", params: { at: at(news) }, tone: "info", kind: "old_phone", notCurrent: false, badge: false };
-    }
-    const statusNewer = status.at >= news;
-    const state = typeof status.state === "string" ? status.state : null;
-    const staleGasp = status.reason === "last_gasp" && num2(status.lastFixAt) !== null && status.lastFixAt > (num2(status.reasonSince) ?? status.at);
-    if (statusNewer && !staleGasp && typeof status.reason === "string" && !CALM.has(status.reason)) {
-      const since = at(num2(status.reasonSince) ?? status.at);
-      if (status.reason === "last_gasp" && GASPS.has(status.gasp)) {
-        const pct = status.battery ? num2(status.battery.pct) : null;
-        const key = status.gasp === "battery_low" ? pct !== null ? "status_last_gasp_battery_low" : "status_last_gasp_battery_low_nopct" : "status_last_gasp_" + status.gasp;
-        return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : "" }, tone: "warn", kind: "reported", notCurrent: true, badge: true };
-      }
-      if (PROBLEM_KEY[status.reason]) {
-        let key = PROBLEM_KEY[status.reason];
-        if (status.reason === "upload_failing" && typeof status.detail === "string" && Object.hasOwn(UPLOAD_DETAIL_KEY, status.detail)) key = UPLOAD_DETAIL_KEY[status.detail];
-        return { key, params: { since, at: at(status.at) }, tone: "warn", kind: "reported", notCurrent: NOT_CURRENT_REASONS.has(status.reason), badge: true };
-      }
-    }
-    const lastNews = Math.max(news, status.at);
-    let declared = num2(status.declaredMs);
-    let nextBy = num2(status.nextNewsBy);
-    if (!statusNewer) {
-      if (state === "still" || declared === null) declared = DEFAULT_MOVING_DECLARED_MS;
-      nextBy = news + declared + slackFor(declared);
-    } else if (nextBy === null && declared !== null) {
-      nextBy = status.at + declared + slackFor(declared);
-    }
-    if (nextBy === null) {
-      return { key: "status_unknown_old_phone", params: { at: at(lastNews) }, tone: "info", kind: "old_phone", notCurrent: false, badge: false };
-    }
-    if (nowMs > nextBy + SKEW_MS) {
-      const every = fmtSpan(declared ?? DEFAULT_MOVING_DECLARED_MS, { approx: true });
-      if (statusNewer && state === "still") {
-        return { key: "status_probably_still", params: { since: at(num2(status.stillSince) ?? num2(status.reasonSince) ?? status.at), at: at(lastCheckOf(status)?.ms ?? lastNews) }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
-      }
-      const lastState = statusNewer && state !== null ? Object.hasOwn(STATE_KEY, state) ? STATE_KEY[state] : "status_state_unknown" : "status_state_moving";
-      return { key: "status_overdue", params: { at: at(lastNews), every, laststate: lastState }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
-    }
-    if (statusNewer && state === "still") {
-      const night = status.reason === "night_quiet" || status.mode === "night";
-      const since = at(num2(status.stillSince) ?? num2(status.reasonSince) ?? status.at);
-      const chk = lastCheckOf(status);
-      return {
-        key: night ? "status_night_quiet" : "status_here_still",
-        params: { since, detail: detailText(status, chk, lastSeenMs, at) },
-        tone: "ok",
-        kind: "quiet",
-        notCurrent: false,
-        badge: false,
-        check: chk
-      };
-    }
-    if (statusNewer && isUnknownState(state)) {
-      return { key: "status_state_unknown_now", params: { at: at(status.at) }, tone: "info", kind: "unknown", notCurrent: true, badge: false };
-    }
-    return { key: "status_moving", params: { ago: fmtSpan(nowMs - lastNews) }, tone: "ok", kind: "moving", notCurrent: false, badge: false };
-  }
-
-  // src/html.mjs
-  function escHtml(s) {
-    return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
   }
 
   // src/gpx.mjs
@@ -3061,20 +3650,20 @@
   }
 
   // src/calendar.mjs
-  var BUCKETS = [[15 * 60, 8], [60 * 60, 12], [3 * 3600, 16], [Infinity, 20]];
+  var BUCKETS2 = [[15 * 60, 8], [60 * 60, 12], [3 * 3600, 16], [Infinity, 20]];
   var MIN_DOT_S = 60;
   function bucketOf(seconds) {
     if (!(typeof seconds === "number" && Number.isFinite(seconds)) || seconds < MIN_DOT_S) return 0;
-    for (let i = 0; i < BUCKETS.length; i++) if (seconds < BUCKETS[i][0]) return i + 1;
-    return BUCKETS.length;
+    for (let i = 0; i < BUCKETS2.length; i++) if (seconds < BUCKETS2[i][0]) return i + 1;
+    return BUCKETS2.length;
   }
-  var dotSize = (bucket) => bucket >= 1 && bucket <= BUCKETS.length ? BUCKETS[bucket - 1][1] : 0;
+  var dotSize = (bucket) => bucket >= 1 && bucket <= BUCKETS2.length ? BUCKETS2[bucket - 1][1] : 0;
   var DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
   var MONTH_RE = /^(\d{4})-(\d{2})$/;
-  var two3 = (n) => String(n).padStart(2, "0");
+  var two4 = (n) => String(n).padStart(2, "0");
   var ymd = (ms) => {
     const d = new Date(ms);
-    return d.getUTCFullYear() + "-" + two3(d.getUTCMonth() + 1) + "-" + two3(d.getUTCDate());
+    return d.getUTCFullYear() + "-" + two4(d.getUTCMonth() + 1) + "-" + two4(d.getUTCDate());
   };
   var msOf = (date) => {
     const m = DATE_RE.exec(date);
@@ -3085,7 +3674,7 @@
   function addMonths(ym, n) {
     const m = MONTH_RE.exec(ym);
     const idx = +m[1] * 12 + (+m[2] - 1) + n;
-    return Math.floor(idx / 12) + "-" + two3(idx % 12 + 1);
+    return Math.floor(idx / 12) + "-" + two4(idx % 12 + 1);
   }
   function monthTitle(ym) {
     const m = MONTH_RE.exec(ym);
@@ -3156,7 +3745,7 @@
   function legend() {
     return {
       families: FAMILIES.map((f) => ({ id: f.id, title: f.title, slot: f.slot })),
-      sizes: BUCKETS.map(([, size], i) => ({ size, text: t("cal_size_" + (i + 1)) }))
+      sizes: BUCKETS2.map(([, size], i) => ({ size, text: t("cal_size_" + (i + 1)) }))
     };
   }
 
@@ -3492,99 +4081,6 @@
     return { render };
   }
 
-  // src/device-name.mjs
-  var text = (x) => typeof x === "string" ? x.trim() : "";
-  function modelName(device) {
-    if (!device || typeof device !== "object") return "";
-    const man = text(device.manufacturer), mod = text(device.model);
-    return (man && mod && mod.toLowerCase().startsWith(man.toLowerCase()) ? mod : [man, mod].filter(Boolean).join(" ")).trim();
-  }
-  function nameFrom({ env, status, deltas } = {}) {
-    return text(status && status.deviceName) || newestDeltaName(deltas) || text(env && env.deviceName) || modelName(env && env.device) || modelName(status && status.device) || "";
-  }
-  function newestDeltaName(deltas) {
-    if (!Array.isArray(deltas)) return "";
-    const key = (d) => Number.isFinite(d && d.seq) ? d.seq : -1;
-    const at = (d) => {
-      const t2 = Date.parse(d && d.exportedAt);
-      return Number.isFinite(t2) ? t2 : 0;
-    };
-    const sorted = deltas.filter((d) => d && text(d.deviceName)).sort((a, b) => key(b) - key(a) || at(b) - at(a));
-    return sorted.length ? text(sorted[0].deviceName) : "";
-  }
-  var idOf = (dir) => String(dir || "").split("/").filter(Boolean).pop() || String(dir || "");
-  function fallbackLabel(dir) {
-    const id = idOf(dir).replace(/[^A-Za-z0-9]/g, "");
-    return id ? t("phone_fallback", { id: id.slice(0, 4) }) : t("phone_fallback_plain");
-  }
-  function displayName(dir, sources, remembered, custom) {
-    return text(custom && custom[dir]) || nameFrom(sources) || text(remembered && remembered[dir]) || fallbackLabel(dir);
-  }
-  function nameSource(dir, sources, remembered, custom) {
-    if (text(custom && custom[dir])) return t("namesrc_owner");
-    if (nameFrom(sources)) return t("namesrc_phone");
-    if (text(remembered && remembered[dir])) return t("namesrc_remembered");
-    return t("namesrc_none");
-  }
-  function isUnnamed(dir, sources, remembered, custom) {
-    return !(text(custom && custom[dir]) || nameFrom(sources) || text(remembered && remembered[dir]));
-  }
-  function setCustomName(custom, dir, name) {
-    const n = text(name).replace(/\s+/g, " ").slice(0, 60);
-    const next = { ...custom || {} };
-    if (n) next[dir] = n;
-    else delete next[dir];
-    return next;
-  }
-  function remember(remembered, dir, sources) {
-    const n = nameFrom(sources);
-    if (!n || remembered && remembered[dir] === n) return remembered || {};
-    return { ...remembered || {}, [dir]: n };
-  }
-
-  // src/phones.mjs
-  var STATE = {
-    PAIRED: "paired",
-    // pairing + copy listed + key opens it (or not tried yet)
-    NOT_PAIRED: "not_paired",
-    // a folder, no saved pairing
-    COPY_MISSING: "copy_missing",
-    // a saved pairing, the folder is there, but it holds no viewer copy
-    KEY_STALE: "key_stale",
-    // a saved pairing, a copy, but the key no longer opens it
-    GONE: "gone"
-    // a saved pairing, the folder is not on the server any more
-  };
-  function classifyPhones({ folders = [], pairingDirs = [], copyState: copyState2 = {}, scanOk = true, minimumDirs = [] } = {}) {
-    const pairs = new Set(pairingDirs);
-    const seen = /* @__PURE__ */ new Set();
-    const out = [];
-    for (const f of folders) {
-      if (!f || seen.has(f.dir)) continue;
-      seen.add(f.dir);
-      const pairing2 = pairs.has(f.dir);
-      const cs = copyState2[f.dir];
-      const copyReadable = f.hasCopy ? cs === "ok" ? true : cs === "bad" ? false : null : false;
-      let state = STATE.NOT_PAIRED;
-      if (pairing2) state = !f.hasCopy ? minimumDirs.includes(f.dir) ? STATE.PAIRED : STATE.COPY_MISSING : cs === "bad" ? STATE.KEY_STALE : STATE.PAIRED;
-      out.push({ dir: f.dir, state, pairing: pairing2, copyListed: !!f.hasCopy, copyReadable, paired: state === STATE.PAIRED });
-    }
-    for (const d of pairingDirs) {
-      if (seen.has(d)) continue;
-      seen.add(d);
-      out.push({ dir: d, state: scanOk ? STATE.GONE : STATE.PAIRED, pairing: true, copyListed: scanOk ? false : null, copyReadable: null, paired: !scanOk });
-    }
-    return out;
-  }
-  function shortId(dir) {
-    const id = String(dir || "").split("/").filter(Boolean).pop() || "";
-    return id.slice(0, 8);
-  }
-  function diagnosticLine(entry, nameSource2) {
-    const yn = (v) => t(v === true ? "diag_yes" : v === false ? "diag_no" : "diag_unknown");
-    return t("diag_line", { id: shortId(entry.dir), state: entry.state, pairing: yn(entry.pairing), listed: yn(entry.copyListed), readable: yn(entry.copyReadable), source: nameSource2 || "none" });
-  }
-
   // src/parking-flags.mjs
   var SAME_PARKING_MS = 60 * 6e4;
   var MAX_TRACE_GAP_MS = 15 * 6e4;
@@ -3636,1155 +4132,6 @@
     const times = group.items.map((i) => clock(i.at));
     return group.items.length === 1 ? t("parking_popup_nodist", { at: times[0] }) : t("parking_group_popup", { n: group.items.length, times: times.join(", ") });
   }
-
-  // src/view-prefs.mjs
-  var VIEW_TRACE = "trace";
-  var VIEW_LIVE = "live";
-  var DEFAULT_PARKING_MERGE_M = 30;
-  var PARKING_MERGE_MIN_M = 0;
-  var PARKING_MERGE_MAX_M = 1e3;
-  function parsePrefs(text2) {
-    let o = null;
-    try {
-      o = JSON.parse(text2 || "null");
-    } catch (e) {
-      o = null;
-    }
-    const modes = {};
-    if (o && o.modes && typeof o.modes === "object") {
-      for (const [dir, m] of Object.entries(o.modes)) if (m === VIEW_LIVE || m === VIEW_TRACE) modes[dir] = m;
-    }
-    return { modes, parkingMergeM: clampMerge(o && o.parkingMergeM) };
-  }
-  function clampMerge(x) {
-    const n = typeof x === "string" && x.trim() !== "" ? Number(x) : x;
-    if (!Number.isFinite(n) || n < PARKING_MERGE_MIN_M) return DEFAULT_PARKING_MERGE_M;
-    return Math.min(PARKING_MERGE_MAX_M, Math.round(n));
-  }
-  var modeOf = (prefs, dir) => prefs && prefs.modes && prefs.modes[dir] === VIEW_LIVE ? VIEW_LIVE : VIEW_TRACE;
-  function withMode(prefs, dir, mode) {
-    const modes = { ...prefs && prefs.modes };
-    if (mode === VIEW_LIVE) modes[dir] = VIEW_LIVE;
-    else delete modes[dir];
-    return { ...prefs, modes };
-  }
-  var withParkingMerge = (prefs, m) => ({ ...prefs, parkingMergeM: clampMerge(m) });
-
-  // src/busy.mjs
-  function nextFrame(win = typeof window !== "undefined" ? window : null) {
-    if (win && typeof win.requestAnimationFrame === "function") {
-      return new Promise((res) => win.requestAnimationFrame(() => win.setTimeout(res, 0)));
-    }
-    return new Promise((res) => setTimeout(res, 0));
-  }
-  function createBusy({ render, onError, delayMs = 400, setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
-    const tasks = /* @__PURE__ */ new Map();
-    let seq = 0;
-    const lines = () => [...tasks.values()].filter((x) => x.shown).map((x) => x.label);
-    const refresh = () => {
-      if (render) render(lines());
-    };
-    function start(label, delay) {
-      const id = ++seq;
-      const task = { label, shown: false, timer: null };
-      tasks.set(id, task);
-      const reveal = () => {
-        task.timer = null;
-        if (tasks.get(id) === task) {
-          task.shown = true;
-          refresh();
-        }
-      };
-      if (delay <= 0) reveal();
-      else task.timer = setTimer(reveal, delay);
-      return {
-        progress(text2) {
-          if (tasks.get(id) === task && task.label !== text2) {
-            task.label = text2;
-            if (task.shown) refresh();
-          }
-        },
-        end() {
-          if (!tasks.has(id)) return;
-          if (task.timer != null) clearTimer(task.timer);
-          const was = task.shown;
-          tasks.delete(id);
-          if (was) refresh();
-        }
-      };
-    }
-    async function run(label, fn, opts = {}) {
-      const h2 = start(label, opts.delayMs ?? delayMs);
-      try {
-        return await fn(h2);
-      } catch (e) {
-        if (opts.errorText && onError) onError(typeof opts.errorText === "function" ? opts.errorText(e) : String(opts.errorText));
-        if (opts.swallow) return void 0;
-        throw e;
-      } finally {
-        h2.end();
-      }
-    }
-    return { run, start, active: () => tasks.size, visible: lines };
-  }
-
-  // src/state.mjs
-  var app = {
-    sealedSets: null,
-    // {filtered, raw} decrypted from keystore.sealed.viewer
-    /* Paired state: the viewer passphrase P (base64url) received from the phone, and the path of the
-     * keystore.sealed.viewer it opens. Desktop: kept in the OS keychain; web version: memory only. */
-    paired: null,
-    // { passphrase, sealedPath } | null: the most recently paired phone
-    /* One key per phone (several phones can share a Murena account): the pairing of a device folder is
-     * found by the folder of its keystore.sealed.viewer. `paired` is the latest one (opens first). */
-    pairings: [],
-    // [{ passphrase, sealedPath, style, seen }] (seen: generations of the files opened, src/seal-memory.mjs)
-    followPosition: true,
-    // auto-recenter on the latest position (disabled if the user moves the map)
-    scanData: null,
-    activeStore: null,
-    // folder of the selected device (HopMap/solo/<deviceId>)
-    davConnected: false,
-    // WebDAV session active (the ONLY data source — no local mirror)
-    lastDavCreds: null,
-    // creds of the current session, memory only (desktop: also OS keychain)
-    /* V-I2: view per phone (whole trace, or only the last position), kept on this computer; V-I3 distance too. */
-    viewPrefs: { modes: {}, parkingMergeM: 30 },
-    stepMarker: null,
-    // map marker of the point selected with ← →
-    rawNavPts: [],
-    // final (non-provisional) raw points — what ← → steps through in raw mode
-    provGroups: /* @__PURE__ */ new Map(),
-    // final raw point ts -> [provisional fixes of the same acquisition cycle]
-    rawIdxOf: /* @__PURE__ */ new Map(),
-    // rawPtsArr point -> its index in rawPtsArr (GeoJSON data-ridx)
-    mainDrawnStyle: null,
-    // the look the selected phone was last drawn with
-    /** Accuracy circle of the point selected by click / ← → (trace mode). */
-    selCircle: null,
-    phaseLayer: null,
-    // map layer isolating the points of the clicked phase
-    activePhase: -1,
-    // index of the isolated phase, -1 = none
-    currentFrog: null
-    // marker of the selected phone's current position (dimmed when it is not current)
-  };
-
-  // src/page.mjs
-  document.documentElement.lang = useLanguages(typeof navigator !== "undefined" ? navigator.languages : []);
-  applyStatic();
-  var $ = (id) => document.getElementById(id);
-  applyPalette(document.documentElement, "light");
-  function makeActionable(el) {
-    el.tabIndex = 0;
-    el.setAttribute("role", "button");
-    el.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        el.click();
-      }
-    });
-  }
-  function setDevTitle(t2) {
-    const el = $("devTitle");
-    if (!el) return;
-    el.textContent = t2 || "";
-    el.hidden = !t2;
-  }
-  var busy = createBusy({
-    render: (lines) => {
-      const el = $("busyLine");
-      if (!el) return;
-      el.hidden = !lines.length;
-      el.textContent = lines.length ? lines[lines.length - 1] : "";
-    },
-    onError: (text2) => setStatus(text2, "err")
-  });
-  var API_TOKEN = window.hopmapApiToken || (/(?:^#|&)k=([0-9a-f]{16,})/.exec(location.hash || "") || [])[1] || "";
-  var apiFetch = makeApiFetch({ fetchImpl: (u, o) => fetch(u, o), token: API_TOKEN });
-  function fmtTs(ts) {
-    const d = new Date(ts);
-    if (isNaN(d)) return t("invalid_time");
-    const utc2 = d.toISOString().slice(0, 19).replace("T", " ") + " UTC";
-    return d.toLocaleString(dateLocale(), { hour12: false }) + "  (" + utc2 + ")";
-  }
-  var fmtSec = (s) => s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`;
-  var fmtMeters = (m) => m >= 1e3 ? num(m / 1e3, 2) + " km" : Math.round(m) + " m";
-  var kv = (k, v) => `<div><b>${escHtml(k)}</b></div><div>${escHtml(String(v))}</div>`;
-  function setStatus(msg, cls) {
-    const s = $("davStatus");
-    if (!s) return;
-    s.textContent = msg;
-    s.className = "status " + (cls || "");
-  }
-
-  // src/camera.mjs
-  function cameraAction({ live, reason }) {
-    if (live) return "follow";
-    if (reason === "follow") return "follow";
-    if (reason === "open" || reason === "range" || reason === "fit") return "fit";
-    return "none";
-  }
-  function createCameraState() {
-    let pending = null, fittedKey = null;
-    return {
-      request(reason) {
-        pending = reason;
-      },
-      reset() {
-        pending = null;
-        fittedKey = null;
-      },
-      take(key) {
-        const reason = pending || (key !== fittedKey ? "open" : "refresh");
-        pending = null;
-        return reason;
-      },
-      moved(key) {
-        fittedKey = key;
-      }
-    };
-  }
-
-  // src/map.mjs
-  var map = L.map("map", { zoomControl: false }).setView([48.8566, 2.3522], 5);
-  L.control.zoom({ zoomInTitle: t("ui_zoom_in"), zoomOutTitle: t("ui_zoom_out") }).addTo(map);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19,
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-  }).addTo(map);
-  map.keyboard.disable();
-  map.on("dragstart zoomstart", () => {
-    app.followPosition = false;
-    updateFollowBtn();
-  });
-  function updateFollowBtn() {
-    const b = $("followBtn");
-    if (b) b.classList.toggle("on", app.followPosition);
-  }
-  var camera = createCameraState();
-
-  // src/style-assign.mjs
-  var STYLE_COUNT = 8;
-  function wishOf(props, count = STYLE_COUNT) {
-    const v = props && typeof props === "object" ? props.hopmap_style : void 0;
-    return typeof v === "number" && Number.isInteger(v) && v >= 0 && v < count ? v : null;
-  }
-  function joinedOf(props) {
-    const v = props && typeof props === "object" ? props.hopmap_joined : void 0;
-    return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
-  }
-  var inRange = (x, count) => Number.isInteger(x) && x >= 0 && x < count ? x : null;
-  function resolveStyles(entries, count = STYLE_COUNT) {
-    const order = [...entries].sort((a, b) => {
-      const ja = a.joined ?? Infinity, jb = b.joined ?? Infinity;
-      if (ja !== jb) return ja < jb ? -1 : 1;
-      return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
-    });
-    const result = /* @__PURE__ */ new Map();
-    const taken = /* @__PURE__ */ new Set();
-    for (const e of order) {
-      const w = inRange(e.wish, count);
-      if (w !== null && !taken.has(w)) {
-        result.set(e.key, w);
-        taken.add(w);
-      }
-    }
-    for (const e of order) {
-      if (result.has(e.key)) continue;
-      const keep = inRange(e.stored, count);
-      if (keep !== null && !taken.has(keep)) {
-        result.set(e.key, keep);
-        taken.add(keep);
-      }
-    }
-    for (const e of order) {
-      if (result.has(e.key)) continue;
-      let idx = -1;
-      for (let i = 0; i < count; i++) if (!taken.has(i)) {
-        idx = i;
-        break;
-      }
-      if (idx < 0) idx = result.size % count;
-      result.set(e.key, idx);
-      taken.add(idx);
-    }
-    return result;
-  }
-
-  // src/last-fix.mjs
-  function lastFixIso(props) {
-    const v = props && props.last_fix_ts;
-    if (v === void 0 || v === null || v === "") return "";
-    const d = new Date(typeof v === "number" ? v : String(v));
-    return isNaN(d) ? "" : d.toISOString();
-  }
-
-  // src/trace-render.mjs
-  var STATIC_MAX_POINTS = 1500;
-  var DETAIL_ZOOM = 16;
-  var MAX_PADS_IN_VIEW = 1500;
-  function hopArc(a, b, n) {
-    const k = Math.cos((a[0] + b[0]) / 2 * Math.PI / 180) || 1;
-    const dx = (b[1] - a[1]) * k, dy = b[0] - a[0];
-    const len = Math.hypot(dx, dy);
-    if (len === 0) return [a, b];
-    let px = -dy / len, py = dx / len;
-    if (py < 0 || py === 0 && px < 0) {
-      px = -px;
-      py = -py;
-    }
-    const h2 = 0.28 * len;
-    const c = [(a[0] + b[0]) / 2 + py * h2, (a[1] + b[1]) / 2 + px * h2 / k];
-    const out = [];
-    for (let i = 0; i <= n; i++) {
-      const t2 = i / n, u = 1 - t2;
-      out.push([u * u * a[0] + 2 * u * t2 * c[0] + t2 * t2 * b[0], u * u * a[1] + 2 * u * t2 * c[1] + t2 * t2 * b[1]]);
-    }
-    return out;
-  }
-  var BUCKETS2 = 6;
-  function activitiesOf(pts) {
-    return pts.map((p) => activityOf(p) || "");
-  }
-  function visibleParts(use, inView, segInView) {
-    const vis = use.map(inView);
-    const seg = (k) => vis[k] || vis[k + 1] || segInView(use[k], use[k + 1]);
-    const parts = [];
-    let part = [];
-    for (let k = 0; k < use.length; k++) {
-      const touches = vis[k] || k > 0 && seg(k - 1) || k < use.length - 1 && seg(k);
-      if (touches) part.push(use[k]);
-      else if (part.length) {
-        parts.push(part);
-        part = [];
-      }
-    }
-    if (part.length) parts.push(part);
-    return { parts, vis };
-  }
-  function addHopTrace(L2, map2, layer, pts, o) {
-    const n = pts.length;
-    const style = o.style;
-    const motions = o.byActivity ? activitiesOf(pts) : null;
-    const idxOf = new Map(pts.map((p, i) => [p, i]));
-    const gaps = findGaps(pts);
-    const cutBefore = new Set(gaps.map((g) => g.i));
-    const runs = [];
-    {
-      let cur = [];
-      for (let i = 0; i < n; i++) {
-        if (cutBefore.has(i) && cur.length) {
-          runs.push(cur);
-          cur = [];
-        }
-        cur.push(pts[i]);
-      }
-      if (cur.length) runs.push(cur);
-    }
-    const dyn = L2.layerGroup().addTo(layer);
-    const stat = { vertices: 0, pads: 0, lines: 0 };
-    gaps.forEach((g) => {
-      const a = pts[g.i - 1], b = pts[g.i];
-      const ll = [[a.lat, a.lon], [b.lat, b.lon]];
-      const text2 = gapLabel(g, a, b, o.gapReasonText);
-      L2.polyline(ll, { color: "#6b7280", weight: 2, opacity: 0.6, dashArray: "10 8", interactive: false }).addTo(layer);
-      L2.polyline(ll, { color: "#6b7280", weight: 14, opacity: 0 }).bindTooltip(escHtml(text2), { sticky: true }).addTo(layer);
-    });
-    function lineStyle(motion, b) {
-      return {
-        color: motions && o.activityColors && o.activityColors[motion] || style.arc,
-        weight: 3,
-        dashArray: "2 7",
-        lineCap: "round",
-        opacity: 0.3 + 0.7 * (b / (BUCKETS2 - 1)),
-        interactive: false
-      };
-    }
-    function drawLines(runPts, samples) {
-      const buckets = /* @__PURE__ */ new Map();
-      for (let k = 1; k < runPts.length; k++) {
-        const i = idxOf.get(runPts[k]);
-        const age = Math.min(BUCKETS2 - 1, Math.floor((i - 1) / Math.max(1, n - 1) * BUCKETS2));
-        const key = (motions ? motions[i] : "") + "|" + age;
-        if (!buckets.has(key)) buckets.set(key, []);
-        const arc = hopArc([runPts[k - 1].lat, runPts[k - 1].lon], [runPts[k].lat, runPts[k].lon], samples);
-        stat.vertices += arc.length;
-        buckets.get(key).push(arc);
-      }
-      buckets.forEach((lines, key) => {
-        const [motion, ageStr] = key.split("|");
-        L2.polyline(lines, lineStyle(motion, +ageStr)).addTo(dyn);
-        stat.lines++;
-      });
-    }
-    const radius = n > 5e3 ? 3 : 5;
-    function drawPad(p) {
-      const i = idxOf.get(p);
-      const fade = n > 1 ? i / (n - 1) : 1;
-      const c = pointClass(p);
-      const odd = c.coarse || c.nonGps;
-      const pad = L2.circleMarker([p.lat, p.lon], odd ? { radius, color: "#6b7280", weight: 1.5, dashArray: "2 2", fillColor: "#ffffff", fillOpacity: 0.15, opacity: 0.8 } : { radius, color: style.stroke, weight: 1, fillColor: style.pad, fillOpacity: 0.35 + 0.65 * fade, opacity: 0.4 + 0.6 * fade }).bindTooltip(escHtml(o.label(p)), { direction: "top", offset: [0, -6] });
-      if (o.onPadClick) pad.on("click", () => o.onPadClick(p));
-      pad.addTo(dyn);
-      stat.pads++;
-    }
-    function render() {
-      dyn.clearLayers();
-      stat.vertices = 0;
-      stat.pads = 0;
-      stat.lines = 0;
-      if (n <= STATIC_MAX_POINTS) {
-        runs.forEach((r) => drawLines(r, 10));
-        pts.forEach((p) => drawPad(p));
-        return;
-      }
-      const detail = map2.getZoom() >= DETAIL_ZOOM;
-      const view = map2.getBounds().pad(0.25);
-      const inView = (p) => view.contains([p.lat, p.lon]);
-      const segInView = (a, b) => view.intersects([[a.lat, a.lon], [b.lat, b.lon]]);
-      const shown = [];
-      runs.forEach((r) => {
-        let use = r;
-        if (!detail) use = r._simp || (r._simp = simplifyIndices(r, SIMPLIFY_TOLERANCE_M).map((k) => r[k]));
-        const { parts, vis } = visibleParts(use, inView, segInView);
-        parts.forEach((part) => drawLines(part, detail ? 6 : 4));
-        use.forEach((p, k) => {
-          if (vis[k]) shown.push(p);
-        });
-      });
-      const step = shown.length > MAX_PADS_IN_VIEW ? shown.length / MAX_PADS_IN_VIEW : 1;
-      for (let k = 0; k < shown.length; k += step) drawPad(shown[Math.floor(k)]);
-    }
-    let timer = null;
-    const schedule = () => {
-      clearTimeout(timer);
-      timer = setTimeout(render, 80);
-    };
-    if (n > STATIC_MAX_POINTS) {
-      layer.on("add", () => {
-        map2.on("moveend zoomend", schedule);
-        schedule();
-      });
-      layer.on("remove", () => {
-        clearTimeout(timer);
-        map2.off("moveend zoomend", schedule);
-      });
-    }
-    if (n <= STATIC_MAX_POINTS || map2.hasLayer(layer)) render();
-    return { gaps, update: render, stats: () => ({ ...stat, n, gaps: gaps.length }) };
-  }
-
-  // src/moment.mjs
-  var STAY_MIN_MS = 10 * 60 * 1e3;
-  function findMoment(times, requested, gapMs = STAY_MIN_MS, flaggedGapBefore = () => false, stayUntil = (i) => times[i]) {
-    const n = times.length;
-    if (n === 0) return null;
-    let lo = 0, hi = n;
-    while (lo < hi) {
-      const mid = lo + hi >>> 1;
-      if (times[mid] < requested) lo = mid + 1;
-      else hi = mid;
-    }
-    const ge = lo;
-    if (ge < n && times[ge] === requested) {
-      let last = ge;
-      while (last + 1 < n && times[last + 1] === requested) last++;
-      return { index: last, before: ge > 0 ? ge - 1 : null, after: last + 1 < n ? last + 1 : null, offsetMs: 0, exact: true, inGap: false, inStay: false };
-    }
-    const before = ge > 0 ? ge - 1 : null;
-    const after = ge < n ? ge : null;
-    if (before === null) return { index: after, before: null, after, offsetMs: times[after] - requested, exact: false, inGap: false, inStay: false };
-    if (after === null) return { index: before, before, after: null, offsetMs: times[before] - requested, exact: false, inGap: false, inStay: false };
-    if (stayUntil(before) >= requested) return { index: before, before, after, offsetMs: times[before] - requested, exact: false, inGap: false, inStay: true };
-    const dB = requested - times[before], dA = times[after] - requested;
-    const closest = dB <= dA ? before : after;
-    const inGap = times[after] - times[before] > gapMs || !!flaggedGapBefore(after);
-    return { index: closest, before, after, offsetMs: times[closest] - requested, exact: false, inGap, inStay: false };
-  }
-  function momentIndex(pts) {
-    const out = { src: [], times: [], until: [], nums: [], activity: [], gapReason: [] };
-    (pts || []).forEach((p, i) => {
-      if (!p || !Number.isFinite(p.t) || p.t <= 0) return;
-      const props = p.f && p.f.properties || {};
-      const r = props.replaced_timestamp;
-      const ru = typeof r === "number" ? r : Date.parse(r || "");
-      out.src.push(i);
-      out.times.push(p.t);
-      out.until.push(Number.isFinite(ru) ? Math.max(p.t, ru) : p.t);
-      out.nums.push(p.num);
-      out.activity.push(activityOf(p) || "");
-      out.gapReason.push(typeof props.gap_reason === "string" ? props.gap_reason : "");
-    });
-    return out;
-  }
-  function findInIndex(idx, requested, gapMs = STAY_MIN_MS) {
-    return findMoment(idx.times, requested, gapMs, (i) => idx.gapReason[i] !== "", (i) => idx.until[i]);
-  }
-  var two4 = (n) => String(n).padStart(2, "0");
-  var localOffsetAt = (ms) => -new Date(ms).getTimezoneOffset();
-  function toInputValue(ms, offsetAt = localOffsetAt) {
-    const d = new Date(ms + offsetAt(ms) * 6e4);
-    return d.getUTCFullYear() + "-" + two4(d.getUTCMonth() + 1) + "-" + two4(d.getUTCDate()) + "T" + two4(d.getUTCHours()) + ":" + two4(d.getUTCMinutes());
-  }
-  var INPUT_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
-  function fromInputValue(text2, offsetAt = localOffsetAt) {
-    const m = INPUT_RE.exec(String(text2 || ""));
-    if (!m) return null;
-    const [y, mo, d, h2, mi, s] = [+m[1], +m[2], +m[3], +m[4], +m[5], +(m[6] || 0)];
-    if (mo < 1 || mo > 12 || d < 1 || d > 31 || h2 > 23 || mi > 59 || s > 59) return null;
-    const wall = Date.UTC(y, mo - 1, d, h2, mi, s);
-    if (new Date(wall).getUTCMonth() !== mo - 1) return null;
-    const before = offsetAt(wall - 864e5), after = offsetAt(wall + 864e5);
-    const cands = [.../* @__PURE__ */ new Set([before, after])].map((off) => wall - off * 6e4).filter((ms) => offsetAt(ms) === (wall - ms) / 6e4).sort((a, b) => a - b);
-    if (cands.length) return cands[0];
-    return wall - before * 6e4;
-  }
-  function momentBounds(firstMs, lastMs, offsetAt = localOffsetAt) {
-    const firstMin = Math.floor(firstMs / 6e4) * 6e4;
-    return {
-      firstMs,
-      lastMs,
-      minValue: toInputValue(firstMin, offsetAt),
-      maxValue: toInputValue(lastMs, offsetAt),
-      containsMinute: (ms) => ms >= firstMin && ms <= lastMs,
-      firstDate: toInputValue(firstMs, offsetAt).slice(0, 10),
-      lastDate: toInputValue(lastMs, offsetAt).slice(0, 10),
-      /** "HH:mm": the earliest time proposed on a date (the first point on the first day, else midnight). */
-      earliest: (date) => date === toInputValue(firstMs, offsetAt).slice(0, 10) ? toInputValue(firstMs, offsetAt).slice(11) : "00:00",
-      latest: (date) => date === toInputValue(lastMs, offsetAt).slice(0, 10) ? toInputValue(lastMs, offsetAt).slice(11) : "23:59"
-    };
-  }
-  function momentDuration(seconds) {
-    const s = Math.floor(seconds);
-    if (s < 60) return t("under_1_min");
-    const min = Math.floor(s / 60);
-    if (min < 60) return min + " min";
-    const h2 = Math.floor(min / 60), r = min % 60;
-    return r === 0 ? h2 + " h" : h2 + " h " + r;
-  }
-  var REASONS = ["process_restarted", "alarm_late", "service_overdue", "timer_late", "location_off", "permission_missing", "recording_off", "no_fix", "no_gps_fix", "unknown"];
-  function gapReasonWords(code) {
-    return t("trace_gap_reason_" + (REASONS.includes(code) ? code : "unknown"));
-  }
-  var ACTIVITY = { walk: "find_moment_act_walk", run: "find_moment_act_run", bike: "find_moment_act_bike", vehicle: "find_moment_act_vehicle", rest: "find_moment_act_rest", parking: "find_moment_act_parking" };
-  function outsideText(requestedMs, bounds, offsetAt = localOffsetAt) {
-    if (bounds.containsMinute(requestedMs)) return "";
-    const date = toInputValue(requestedMs, offsetAt).slice(0, 10);
-    if (date >= bounds.firstDate && date <= bounds.lastDate) return t("find_moment_outside", { from: bounds.earliest(date), to: bounds.latest(date) });
-    return t("find_moment_outside_period", { from: bounds.minValue.replace("T", " "), to: bounds.maxValue.replace("T", " ") });
-  }
-  function momentLines(r, idx, requestedMs, offsetAt = localOffsetAt) {
-    const clock = (ms) => toInputValue(ms, offsetAt).slice(11);
-    const dayOf = (ms) => toInputValue(ms, offsetAt).slice(0, 10);
-    const date = dayOf(requestedMs);
-    const lines = [];
-    if (!r.inStay) {
-      if (r.exact) lines.push(t("find_moment_exact"));
-      else if (r.offsetMs < 0) lines.push(t("find_moment_before", { time: momentDuration(-r.offsetMs / 1e3) }));
-      else lines.push(t("find_moment_after", { time: momentDuration(r.offsetMs / 1e3) }));
-    }
-    const act = ACTIVITY[idx.activity[r.index]];
-    if (act) lines.push(t("find_moment_activity", { activity: t(act) }));
-    if (r.inStay) lines.push(t("find_moment_still", { from: clock(idx.times[r.index]), to: clock(idx.until[r.index]) }));
-    let other = null;
-    if (r.inGap && r.before !== null && r.after !== null) {
-      lines.push(t("find_moment_gap", { from: clock(idx.times[r.before]), n1: idx.nums[r.before], to: clock(idx.times[r.after]), n2: idx.nums[r.after] }));
-      const code = idx.gapReason[r.after];
-      if (code && REASONS.includes(code)) lines.push(t("trace_gap_reason", { reason: t("trace_gap_reason_" + code) }));
-      other = r.index === r.before ? r.after : r.before;
-    }
-    const onDay = r.before !== null && dayOf(idx.times[r.before]) === date || r.after !== null && dayOf(idx.times[r.after]) === date;
-    if (!onDay && !r.inStay) lines.push(t("find_moment_no_day"));
-    return { lines, other, otherText: other === null ? "" : t("find_moment_other_side", { n: idx.nums[other], time: clock(idx.times[other]) }) };
-  }
-
-  // src/replay.mjs
-  var replay = null;
-  function stopReplay() {
-    if (replay?.raf) cancelAnimationFrame(replay.raf);
-    if (replay?.marker) {
-      map.removeLayer(replay.marker);
-    }
-    replay = null;
-    const pb = $("playBtn");
-    if (pb) pb.textContent = "\u25B6";
-    const bar = $("replayBar");
-    if (bar) bar.hidden = true;
-  }
-  function startReplay(pts) {
-    stopReplay();
-    if (!pts.length) return;
-    $("replayBar").hidden = false;
-    const seek = $("seek");
-    seek.max = String(pts.length - 1);
-    seek.value = "0";
-    const marker = L.marker([pts[0].lat, pts[0].lon], { icon: frogIcon(REPLAY_STYLE), keyboard: false, zIndexOffset: 500 });
-    marker.addTo(map);
-    replay = { pts, marker, raf: null, playing: false, pos: 0 };
-    updateReplayLabel();
-    $("playBtn").onclick = togglePlay;
-    seek.oninput = () => {
-      if (replay) {
-        replay.pos = parseFloat(seek.value);
-        updateReplayLabel();
-        drawReplayMarker();
-      }
-    };
-  }
-  function togglePlay() {
-    if (!replay) return;
-    replay.playing = !replay.playing;
-    $("playBtn").textContent = replay.playing ? "\u23F8" : "\u25B6";
-    setFrogHop(replay.marker, replay.playing);
-    if (replay.playing) {
-      if (replay.pos >= replay.pts.length - 1) replay.pos = 0;
-      replay.wallStart = performance.now();
-      replay.traceStart = replay.pts[Math.floor(replay.pos)].t;
-      const step = () => {
-        if (!replay || !replay.playing) return;
-        const speed = parseFloat($("speed").value);
-        const t2 = replay.traceStart + (performance.now() - replay.wallStart) * speed;
-        const pts = replay.pts;
-        let i = 0;
-        while (i < pts.length - 1 && pts[i + 1].t < t2) i++;
-        if (i >= pts.length - 1) {
-          replay.pos = pts.length - 1;
-          replay.playing = false;
-          setFrogHop(replay.marker, false);
-          $("playBtn").textContent = "\u25B6";
-          updateReplayLabel();
-          drawReplayMarker();
-          return;
-        }
-        const a = pts[i], b = pts[i + 1];
-        const f = b.t > a.t ? Math.min(1, Math.max(0, (t2 - a.t) / (b.t - a.t))) : 0;
-        replay.pos = i + f;
-        $("seek").value = String(Math.floor(replay.pos));
-        updateReplayLabel();
-        drawReplayMarker();
-        replay.raf = requestAnimationFrame(step);
-      };
-      replay.raf = requestAnimationFrame(step);
-    }
-  }
-  function drawReplayMarker() {
-    if (!replay) return;
-    const pts = replay.pts;
-    const i = Math.min(pts.length - 1, Math.floor(replay.pos));
-    const j = Math.min(pts.length - 1, i + 1);
-    const f = replay.pos - i;
-    const lat = pts[i].lat + (pts[j].lat - pts[i].lat) * f;
-    const lon = pts[i].lon + (pts[j].lon - pts[i].lon) * f;
-    replay.marker.setLatLng([lat, lon]);
-  }
-  function updateReplayLabel() {
-    if (!replay) return;
-    const pts = replay.pts;
-    const i = Math.min(pts.length - 1, Math.floor(replay.pos));
-    $("replayTime").textContent = pts[i].ts ? fmtTs(pts[i].dts || pts[i].ts) : "";
-  }
-
-  // src/phases-ui.mjs
-  var ACT_META = {
-    walk: { icon: "\u{1F6B6}", label: t("act_walk") },
-    run: { icon: "\u{1F3C3}", label: t("act_run") },
-    bike: { icon: "\u{1F6B2}", label: t("act_bike") },
-    vehicle: { icon: "\u{1F697}", label: t("act_vehicle") },
-    rest: { icon: "\u{1F6D1}", label: t("act_rest") },
-    parking: { icon: "\u{1F17F}\uFE0F", label: t("act_parking") },
-    unknown: { icon: "\u2753", label: t("act_unknown") }
-  };
-  var actMeta = (a) => ACT_META[a] || ACT_META.unknown;
-  var lastPhases = [];
-  var phaseTimeText = (ms) => new Date(ms).toLocaleTimeString(dateLocale(), { hour12: false });
-  var phasePeriodText = (c) => `${new Date(c.t0).toLocaleString(dateLocale(), { hour12: false })} \u2192 ${phaseTimeText(c.t1)}`;
-  function phaseNumbersText(c) {
-    const parts = [];
-    if (c.distance_m != null) parts.push(t("phase_distance", { d: fmtMeters(c.distance_m) }));
-    if (c.moving_ms != null) parts.push(t("phase_moving", { time: fmtSec(c.moving_ms / 1e3) }));
-    if (c.parking_ref) parts.push(t("phase_ends_parking"));
-    if (parts.length && c.wholeTrip) parts.push(t("phase_whole_trip"));
-    return parts.join(" \xB7 ");
-  }
-  function phaseQualityText(c) {
-    const parts = [];
-    if (c.activity_conf != null) parts.push(t("phase_confidence", { n: c.activity_conf }));
-    if (c.refined) parts.push(t("phase_refined"));
-    if (c.user) parts.push(t("phase_user"));
-    return parts.join(" \xB7 ");
-  }
-  function phasePoints() {
-    return viewMode === "raw" ? app.rawNavPts.length ? app.rawNavPts : rawPtsArr : filteredPtsArr;
-  }
-  function traceHasPhases() {
-    return hasLabels(phasePoints());
-  }
-  function renderPhases() {
-    const host = $("phasesView");
-    if (!host) return;
-    const pts = phasePoints();
-    const traceLabel = t(viewMode === "raw" ? "phases_trace_raw" : "phases_trace_filtered");
-    const title = escHtml(t("phases_title", { trace: traceLabel }));
-    if (!pts || !pts.length) {
-      lastPhases = [];
-      host.innerHTML = `<h2>${title}</h2><p class="hint">${escHtml(t("phases_no_points"))}</p>`;
-      renderPhaseTimeline();
-      return;
-    }
-    if (!hasLabels(pts)) {
-      lastPhases = [];
-      host.innerHTML = `<h2>${title}</h2><p class="hint" id="noPhasesNote">${escHtml(t("phases_none_note"))}</p>`;
-      renderPhaseTimeline();
-      return;
-    }
-    const cards = phaseCards(pts, phaseRecords(daysState.map));
-    lastPhases = cards;
-    if (host.hidden) {
-      host.innerHTML = "";
-      renderPhaseTimeline();
-      return;
-    }
-    const steps = cards.map((c, n) => {
-      const meta = actMeta(c.activity);
-      const q = phaseQualityText(c), nums = phaseNumbersText(c);
-      return `<div class="phase-step cat-${escHtml(c.activity)}">
-      <div class="phase-head"><span class="phase-icon">${meta.icon}</span>
-        <b>#${n + 1} ${escHtml(meta.label)}</b>
-        <span class="phase-meta">${escHtml(t("phases_pts", { n: c.count }))} \xB7 ${escHtml(phasePeriodText(c))}</span>
-      </div>
-      ${q || nums ? `<div class="phase-stats">${q ? `<span>${escHtml(q)}</span>` : ""}${nums ? `<span>${escHtml(nums)}</span>` : ""}</div>` : ""}
-    </div>`;
-    }).join("");
-    host.innerHTML = `
-    <h2>${title}</h2>
-    <p class="hint">${escHtml(t("phases_summary", { points: pts.length, phases: cards.length }) + (daysState.map.size ? "" : t("phases_summary_days")))}</p>
-    <div class="timeline">${steps || `<p class="hint">${escHtml(t("phases_none_in_phase"))}</p>`}</div>`;
-    host.querySelectorAll(".phase-step").forEach((el, n) => {
-      el.style.cursor = "pointer";
-      el.title = t("phases_click_title");
-      el.onclick = () => togglePhase(n);
-      makeActionable(el);
-    });
-    renderPhaseTimeline();
-  }
-  function renderPhaseTimeline() {
-    syncActivityToggle();
-    const host = $("phaseTimeline");
-    if (!host) return;
-    if (!lastPhases.length) {
-      const note = noPhasesNote(phasePoints());
-      host.innerHTML = note ? `<p class="hint" id="noPhasesDock">${escHtml(note)}</p>` : "";
-      return;
-    }
-    host.innerHTML = `<h3>${escHtml(t("phases_dock_title"))} <span class="hint">${escHtml(t("phases_dock_hint"))}</span></h3>` + lastPhases.map((c, n) => {
-      const meta = actMeta(c.activity);
-      return `<div class="phase-mini cat-${escHtml(c.activity)}${app.activePhase === n ? " active" : ""}" data-phase="${n}"><span class="phase-icon">${meta.icon}</span> <b>#${n + 1} ${escHtml(meta.label)}</b><span class="phase-meta">${escHtml(t("phases_pts", { n: c.count }))} \xB7 ${escHtml(phaseTimeText(c.t0))}\u2192${escHtml(phaseTimeText(c.t1))}</span></div>`;
-    }).join("");
-    host.querySelectorAll(".phase-mini").forEach((el) => {
-      el.onclick = () => togglePhase(+el.dataset.phase);
-      makeActionable(el);
-    });
-    document.querySelectorAll(".phase-step").forEach((el, i) => el.classList.toggle("active", i === app.activePhase));
-  }
-  function togglePhase(n) {
-    if (!map || app.activePhase === n) {
-      clearPhase();
-      return;
-    }
-    const ph = lastPhases[n];
-    if (!ph) return;
-    app.activePhase = n;
-    if (app.phaseLayer) {
-      map.removeLayer(app.phaseLayer);
-      app.phaseLayer = null;
-    }
-    app.phaseLayer = L.layerGroup();
-    const latlngs = ph.points.map((p) => [p.lat, p.lon]);
-    L.polyline(latlngs, { color: "#7c3aed", weight: 5, opacity: 0.85 }).addTo(app.phaseLayer);
-    ph.points.forEach((p) => {
-      L.circleMarker([p.lat, p.lon], { radius: 6, color: "#7c3aed", fillOpacity: 0.9 }).bindTooltip(escHtml(fmtTs(p.dts || p.ts)), { direction: "top" }).addTo(app.phaseLayer);
-    });
-    if (traceLayer && map.hasLayer(traceLayer)) map.removeLayer(traceLayer);
-    if (rawLayerRef && map.hasLayer(rawLayerRef)) map.removeLayer(rawLayerRef);
-    if (rejectedLayerRef && map.hasLayer(rejectedLayerRef)) map.removeLayer(rejectedLayerRef);
-    app.phaseLayer.addTo(map);
-    map.fitBounds(app.phaseLayer.getBounds().pad(0.2));
-    renderPhaseTimeline();
-    renderPhasesView();
-    setStatus(t("phase_isolated", { n: n + 1, count: ph.count }), "ok");
-  }
-  function clearPhase() {
-    app.activePhase = -1;
-    if (app.phaseLayer && map) {
-      map.removeLayer(app.phaseLayer);
-      app.phaseLayer = null;
-    }
-    syncModeLayers();
-    renderPhaseTimeline();
-    renderPhasesView();
-  }
-  function renderPhasesView() {
-    if (app.activePhase >= 0 && lastPhases[app.activePhase]) showPhaseDetail(app.activePhase);
-    else renderPhases();
-  }
-  function showPhaseDetail(n) {
-    const host = $("phasesView");
-    if (!host || host.hidden) return;
-    const ph = lastPhases[n];
-    if (!ph) {
-      renderPhases();
-      return;
-    }
-    const meta = actMeta(ph.activity);
-    const q = phaseQualityText(ph), nums = phaseNumbersText(ph);
-    const ptRows = ph.points.map((p) => `<tr><td style="white-space:nowrap">${escHtml(fmtTs(p.dts || p.ts))}</td><td>${p.f.properties?.accuracy_m != null ? Math.round(p.f.properties.accuracy_m) + " m" : "\u2014"}</td><td>${p.f.properties?.sampling_interval_ms != null ? num(p.f.properties.sampling_interval_ms / 1e3) + " s" : "\u2014"}</td><td>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</td></tr>`).join("");
-    host.innerHTML = `
-    <h2>${escHtml(t("phase_detail_title", { n: n + 1 }))} \u2014 <span class="cat-${escHtml(ph.activity)}">${meta.icon} ${escHtml(meta.label)}</span></h2>
-    <p><button id="phaseResetBtn" class="mini">${escHtml(t("phase_reset"))}</button></p>
-    <div class="card"><h3>${escHtml(t("phase_says"))}</h3><div class="kv">
-      ${kv(t("phase_period"), phasePeriodText(ph))}
-      ${kv(t("phase_points"), String(ph.count))}
-      ${q ? kv(t("phase_label"), q) : ""}
-      ${nums ? kv(t("phase_numbers"), nums) : ""}
-    </div></div>
-    <div class="card"><h3>${escHtml(t("phase_points_of", { n: ph.count }))}</h3>
-      <div class="ev-scroll"><table class="cmp">
-        <tr>${["col_datetime", "col_accuracy", "col_interval", "col_latlon"].map((k) => `<th>${escHtml(t(k))}</th>`).join("")}</tr>${ptRows}
-      </table></div>
-    </div>`;
-    const rb = $("phaseResetBtn");
-    if (rb) rb.onclick = () => clearPhase();
-  }
-
-  // src/point-ui.mjs
-  var stepIdx = -1;
-  var rejectedCauseMap = /* @__PURE__ */ new Map();
-  function seenHtml(p) {
-    return t("seen_last", { at: fmtTs(p.dts || p.ts) }) + (p.fix ? "<br>" + t("seen_measured", { at: fmtTs(p.fix) }) : "");
-  }
-  function setSelCircle(p) {
-    if (app.selCircle) {
-      map.removeLayer(app.selCircle);
-      app.selCircle = null;
-    }
-    const acc = p.f.properties?.accuracy_m;
-    if (acc && acc > 0) {
-      app.selCircle = L.circle([p.lat, p.lon], { radius: acc, color: "#f59e0b", opacity: 0.6, fillOpacity: 0.08 }).addTo(map);
-    }
-  }
-  var gjShown = null;
-  function renderGeojsonBrowsable(fPts, rPts) {
-    if (!$("geojsonRaw") || !$("geojsonSection")) return;
-    $("geojsonSection").hidden = false;
-    $("geojsonRaw").textContent = "";
-    gjShown = { fPts: fPts || [], rPts: rPts || [], written: false };
-    writeGeojson();
-  }
-  function writeGeojson() {
-    if (!gjShown || gjShown.written || !$("geojsonSection").open) return;
-    gjShown.written = true;
-    const blocks = (pts, cls, attr) => pts.map((p, i) => `<span class="${cls}" ${attr}="${i}">${escHtml(JSON.stringify(p.f, null, 2))}${i < pts.length - 1 ? "," : ""}</span>`).join("");
-    $("geojsonRaw").innerHTML = `<span class="gj-label f-label"></span>
-{
-  "type": "FeatureCollection",
-  "features": [
-${blocks(gjShown.fPts, "gj-point", "data-idx")}  ]
-}
-
-<span class="gj-label r-label"></span>
-[
-${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
-    updateGjLabels();
-  }
-  $("geojsonSection")?.addEventListener("toggle", () => {
-    writeGeojson();
-    markGeojsonPoint();
-  });
-  function markGeojsonPoint() {
-    if (!gjShown?.written || !$("geojsonSection").open) return;
-    $("geojsonRaw").querySelector(".gj-point.active")?.classList.remove("active");
-    const raw = viewMode === "raw";
-    const p = currentStepPts()[stepIdx];
-    if (!p) return;
-    const el = $("geojsonRaw").querySelector(`.gj-point[${raw ? "data-ridx" : "data-idx"}="${raw ? app.rawIdxOf.get(p) ?? stepIdx : stepIdx}"]`);
-    if (!el) return;
-    el.classList.add("active");
-    el.scrollIntoView({ block: "center" });
-  }
-  function updateGjLabels() {
-    const fl = document.querySelector(".gj-label.f-label");
-    const rl = document.querySelector(".gj-label.r-label");
-    if (fl) fl.textContent = t("gj_filtered", { n: filteredPtsArr.length }) + (viewMode === "filtered" ? t("gj_steps_click") : "");
-    if (rl) rl.textContent = t("gj_raw", { n: rawPtsArr.length }) + (viewMode === "raw" ? t("gj_steps") : "");
-  }
-  function currentStepPts() {
-    return viewMode === "raw" ? app.rawNavPts : filteredPtsArr;
-  }
-  function isProvisional(p) {
-    return !!p.f.properties?.provisional;
-  }
-  function buildRawNav() {
-    app.rawNavPts = [];
-    app.provGroups = /* @__PURE__ */ new Map();
-    app.rawIdxOf = new Map(rawPtsArr.map((p, i) => [p, i]));
-    let pending = [];
-    for (const p of rawPtsArr) {
-      if (isProvisional(p)) {
-        pending.push(p);
-        continue;
-      }
-      app.rawNavPts.push(p);
-      if (pending.length) {
-        app.provGroups.set(p.ts, pending);
-        pending = [];
-      }
-    }
-    if (pending.length && app.rawNavPts.length) {
-      const last = app.rawNavPts[app.rawNavPts.length - 1].ts;
-      app.provGroups.set(last, (app.provGroups.get(last) || []).concat(pending));
-    }
-  }
-  function isRejected(p) {
-    return viewMode === "raw" && !filteredTsSet.has(p.ts);
-  }
-  function computeRejectedCauses() {
-    rejectedCauseMap.clear();
-    if (!rawPtsArr.length || !filteredPtsArr.length) return;
-    let j = -1;
-    for (const rp of rawPtsArr) {
-      if (filteredTsSet.has(rp.ts)) continue;
-      while (j + 1 < filteredPtsArr.length && filteredPtsArr[j + 1].ts <= rp.ts) j++;
-      const ref = j >= 0 ? filteredPtsArr[j] : null;
-      rejectedCauseMap.set(rp.ts, { ref, distM: ref ? haversineM(ref.lat, ref.lon, rp.lat, rp.lon) : null });
-    }
-  }
-  function rejectionCause(p) {
-    const hit = rejectedCauseMap.get(p.ts);
-    if (hit) return hit;
-    let ref = null;
-    for (let k = filteredPtsArr.length - 1; k >= 0; k--) {
-      if (filteredPtsArr[k].ts <= p.ts) {
-        ref = filteredPtsArr[k];
-        break;
-      }
-    }
-    const cause = { ref, distM: ref ? haversineM(ref.lat, ref.lon, p.lat, p.lon) : null };
-    rejectedCauseMap.set(p.ts, cause);
-    return cause;
-  }
-  function selectRaw(i) {
-    if (!rawPtsArr.length) return;
-    if (viewMode !== "raw") setViewMode("raw");
-    const p = rawPtsArr[i];
-    let target = p;
-    if (isProvisional(p)) {
-      for (let k = i + 1; k < rawPtsArr.length; k++) {
-        if (!isProvisional(rawPtsArr[k])) {
-          target = rawPtsArr[k];
-          break;
-        }
-      }
-      if (target === p && app.rawNavPts.length) target = app.rawNavPts[app.rawNavPts.length - 1];
-    }
-    const ni = app.rawNavPts.indexOf(target);
-    if (ni >= 0) stepTo(ni);
-  }
-  function userStepTo(i) {
-    app.followPosition = false;
-    updateFollowBtn();
-    stepTo(i);
-  }
-  function stepTo(i) {
-    const pts = currentStepPts();
-    if (!pts.length || !map) return;
-    stepIdx = Math.max(0, Math.min(pts.length - 1, i));
-    const p = pts[stepIdx];
-    const rejected = isRejected(p);
-    if (app.stepMarker) {
-      map.removeLayer(app.stepMarker);
-      app.stepMarker = null;
-    }
-    app.stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: rejected ? "#dc2626" : "#f59e0b", weight: 3, fillColor: rejected ? "#dc2626" : "#f59e0b", fillOpacity: 0.9 }).addTo(map).bindTooltip(escHtml(`#${p.num} \u2014${fmtTs(p.dts || p.ts)}` + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : "") + (rejected ? t("tip_rejected") : "") + (viewMode === "raw" && app.provGroups.get(p.ts)?.length ? t("tip_provisional", { n: app.provGroups.get(p.ts).length }) : "")), { direction: "top" });
-    setSelCircle(p);
-    markGeojsonPoint();
-    renderPointInfo(p, rejected);
-    setStatus(t("point_status", { n: p.num, i: stepIdx + 1, total: pts.length, kind: t("kind_" + viewMode), at: fmtTs(p.dts || p.ts) }) + (p.f.properties?.accuracy_m ? t("point_status_acc", { m: Math.round(p.f.properties.accuracy_m) }) : "") + (rejected ? t("point_status_rejected") : ""), rejected ? "err" : "ok");
-    if (app.selCircle) map.flyToBounds(app.selCircle.getBounds().pad(0.2), { maxZoom: 18 });
-    else map.setView([p.lat, p.lon], Math.max(map.getZoom(), 15));
-  }
-  function renderPointInfo(p, rejected) {
-    const host = $("pointInfo");
-    if (!host) return;
-    if (!p) {
-      host.innerHTML = `<p class="hint">${escHtml(t("point_none"))}</p>`;
-      return;
-    }
-    const f = p.f || {};
-    const props = f.properties || {};
-    const coords = Array.isArray(f.geometry?.coordinates) ? f.geometry.coordinates : [];
-    const isTs = (k, v) => /timestamp|time|date/i.test(k) && typeof v === "string" && !isNaN(Date.parse(v));
-    const rows = Object.entries(props).map(([k, v]) => `<tr><td>${escHtml(k)}</td><td>${isTs(k, v) ? escHtml(fmtTs(v)) : escHtml(typeof v === "object" ? JSON.stringify(v) : String(v))}</td></tr>`);
-    if (!rows.length) rows.push(`<tr><td colspan="2" class="hint">${escHtml(t("pi_no_props"))}</td></tr>`);
-    if (pointSourceText(p)) rows.unshift(`<tr><td>${escHtml(t("pi_source"))}</td><td>${escHtml(pointSourceText(p))}</td></tr>`);
-    if (p.num) rows.unshift(`<tr><td>${escHtml(t("pi_number"))}</td><td>#${p.num} (${escHtml(t(props.row === p.num ? "pi_row_phone" : "pi_row_time"))})</td></tr>`);
-    const pts = currentStepPts();
-    let phaseLine = "";
-    const act = activityOf(p);
-    if (act) {
-      const meta = actMeta(act);
-      const extra = [Number.isInteger(props.activity_conf) ? props.activity_conf + " %" : "", props.refined === true ? t("phase_refined") : ""].filter(Boolean).join(", ");
-      phaseLine = `<div class="pt-phase cat-${act}">${meta.icon} ${escHtml(t("pi_activity", { label: meta.label }))}${extra ? " (" + escHtml(extra) + ")" : ""}</div>`;
-    }
-    let deltaLine = "";
-    if (pts.length > 1 && p.t) {
-      const parts = [];
-      if (stepIdx > 0) {
-        const prev = pts[stepIdx - 1];
-        if (prev.t) parts.push(`${escHtml(t("pi_prev"))} <b>${fmtSec((p.t - prev.t) / 1e3)}</b>`);
-      } else {
-        parts.push(`${escHtml(t("pi_prev"))} <b>\u2014</b> ${escHtml(t("pi_first"))}`);
-      }
-      if (stepIdx < pts.length - 1) {
-        const next = pts[stepIdx + 1];
-        if (next.t) parts.push(`${escHtml(t("pi_next"))} <b>${fmtSec((next.t - p.t) / 1e3)}</b>`);
-      } else {
-        parts.push(`${escHtml(t("pi_next"))} <b>\u2014</b> ${escHtml(t("pi_last"))}`);
-      }
-      deltaLine = `<div class="pt-delta">${parts.join(" &nbsp;\xB7&nbsp; ")}</div>`;
-    } else if (pts.length === 1) {
-      deltaLine = `<div class="pt-delta">${escHtml(t("pi_single"))}</div>`;
-    }
-    let rejectLine = "";
-    if (rejected) {
-      const cause = rejectionCause(p);
-      if (cause && cause.ref) {
-        const r = cause.ref;
-        rejectLine = `<div class="pt-reject">${escHtml(t("pi_rejected_vs"))} <b>${escHtml(fmtTs(r.dts || r.ts))}</b>` + (r.f.properties?.accuracy_m ? ` (\xB1${Math.round(r.f.properties.accuracy_m)} m)` : "") + `${escHtml(t("pi_distance"))} <b>${fmtMeters(cause.distM)}</b></div>`;
-      } else {
-        rejectLine = `<div class="pt-reject">${escHtml(t("pi_rejected_noref"))}</div>`;
-      }
-    }
-    let provLine = "";
-    if (viewMode === "raw" && !isProvisional(p)) {
-      const provs = app.provGroups.get(p.ts) || [];
-      if (provs.length) {
-        provLine = `<div class="pt-prov"><b>${escHtml(t(provs.length > 1 ? "pi_prov_many" : "pi_prov_one", { n: provs.length }))}</b>` + provs.map((q) => `<div class="pt-prov-item">\xB7 ${escHtml(fmtTs(q.dts || q.ts))}` + (q.f.properties?.accuracy_m ? ` \xB1${Math.round(q.f.properties.accuracy_m)} m` : "") + ` \u2014 ${fmtMeters(haversineM(q.lat, q.lon, p.lat, p.lon))}${escHtml(t("pi_from_final"))}` + (isRejected(q) ? escHtml(t("pi_prov_rejected")) : "") + `</div>`).join("") + `</div>`;
-      }
-    }
-    host.innerHTML = `<div class="pt-head"><b>${escHtml(t(viewMode === "raw" ? "pi_head_raw" : "pi_head_filtered", { i: stepIdx + 1, n: pts.length }))}</b><button id="ptRejectedBtn" class="mini ${rejected ? "rej" : "ok"}">${escHtml(t(rejected ? "pi_btn_rejected" : "pi_btn_kept"))}</button></div>` + phaseLine + deltaLine + rejectLine + provLine + `<table class="pt"><tr><td>${escHtml(t("pi_lat"))}</td><td>${escHtml(coords[1])}</td></tr><tr><td>${escHtml(t("pi_lon"))}</td><td>${escHtml(coords[0])}</td></tr>${rows.join("")}</table>`;
-    const b = $("ptRejectedBtn");
-    if (b) b.onclick = () => {
-      if (viewMode === "raw") setRejectedVisible(!rejectedOn);
-    };
-  }
-  document.addEventListener("keydown", (e) => {
-    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT" || e.target.isContentEditable)) return;
-    if (e.key === "ArrowRight") {
-      stepTo(stepIdx + 1);
-      e.preventDefault();
-    } else if (e.key === "ArrowLeft") {
-      stepTo(stepIdx - 1);
-      e.preventDefault();
-    }
-  });
-  function haversineM(lat1, lon1, lat2, lon2) {
-    const R2 = 6371e3, rad2 = Math.PI / 180;
-    const dLat = (lat2 - lat1) * rad2, dLon = (lon2 - lon1) * rad2;
-    const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad2) * Math.cos(lat2 * rad2) * Math.sin(dLon / 2) ** 2;
-    return 2 * R2 * Math.asin(Math.sqrt(a));
-  }
-
-  // src/moment-ui.mjs
-  var momentIdx = null;
-  var momentPoints = [];
-  var momentLayer = null;
-  function momentPts() {
-    return viewMode === "raw" ? app.rawNavPts : drawnPoints(filteredPtsArr, showAllPts);
-  }
-  function momentClearMarks() {
-    if (momentLayer) {
-      map.removeLayer(momentLayer);
-      momentLayer = null;
-    }
-  }
-  function momentReset() {
-    momentIdx = null;
-    momentPoints = [];
-    momentClearMarks();
-    const input = $("momentInput"), btn = $("momentBtn"), info = $("momentInfo");
-    if (!input) return;
-    input.disabled = true;
-    btn.disabled = true;
-    input.min = "";
-    input.max = "";
-    info.textContent = "";
-  }
-  function updateMomentControl() {
-    const input = $("momentInput"), btn = $("momentBtn"), info = $("momentInfo");
-    if (!input) return;
-    momentPoints = momentPts();
-    momentIdx = momentIndex(momentPoints);
-    momentClearMarks();
-    if (!momentIdx.times.length) {
-      input.disabled = true;
-      btn.disabled = true;
-      input.min = "";
-      input.max = "";
-      info.textContent = t("find_moment_empty");
-      return;
-    }
-    const b = momentBounds(momentIdx.times[0], momentLastMs());
-    input.disabled = false;
-    btn.disabled = false;
-    input.min = b.minValue;
-    input.max = b.maxValue;
-    info.textContent = "";
-  }
-  function momentLastMs() {
-    let last = momentIdx.times[momentIdx.times.length - 1];
-    for (const u of momentIdx.until) if (u > last) last = u;
-    return last;
-  }
-  function findMomentNow() {
-    if (!momentIdx || !momentIdx.times.length) return;
-    const info = $("momentInfo");
-    const ms = fromInputValue($("momentInput").value);
-    if (ms == null) {
-      info.textContent = t("find_moment_bad_input");
-      return;
-    }
-    const b = momentBounds(momentIdx.times[0], momentLastMs());
-    const refused = outsideText(ms, b);
-    if (refused) {
-      momentClearMarks();
-      info.textContent = refused;
-      return;
-    }
-    const r = findInIndex(momentIdx, ms);
-    const p = momentPoints[momentIdx.src[r.index]];
-    const si = currentStepPts().indexOf(p);
-    momentClearMarks();
-    if (si >= 0) userStepTo(si);
-    const out = momentLines(r, momentIdx, ms);
-    momentLayer = L.layerGroup().addTo(map);
-    if (out.other !== null) {
-      const o = momentPoints[momentIdx.src[out.other]];
-      L.circleMarker([o.lat, o.lon], { radius: 7, color: "#51685a", weight: 3, fillColor: "#ffffff", fillOpacity: 0.9 }).bindTooltip(escHtml(out.otherText), { permanent: true, direction: "top", offset: [0, -8] }).addTo(momentLayer);
-    }
-    const acc = p.f.properties?.accuracy_m;
-    const head = t("find_moment_popup", { n: "#" + p.num, at: fmtTs(p.dts || p.ts) }) + (acc ? ", " + t("find_moment_accuracy", { m: Math.round(acc) }) : "");
-    L.popup({ autoPan: false, closeOnClick: false }).setLatLng([p.lat, p.lon]).setContent("<b>" + escHtml(head) + "</b><br>" + out.lines.map(escHtml).join("<br>")).addTo(momentLayer);
-    info.textContent = out.lines.join("\n");
-  }
-  $("momentBtn").onclick = findMomentNow;
-  $("momentInput").onkeydown = (ev) => {
-    if (ev.key === "Enter") {
-      ev.preventDefault();
-      findMomentNow();
-    }
-  };
 
   // node_modules/pond-desktop/src/x25519.mjs
   var KeyError = class extends Error {
@@ -4899,6 +4246,115 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
   };
   var x255192 = inWords(x25519);
   var openResponse2 = inWords(openResponse);
+
+  // src/status-report.mjs
+  var SKEW_MS = 6e4;
+  var DEFAULT_MOVING_DECLARED_MS = 3e5;
+  var slackFor = (declaredMs) => Math.max(12e4, 0.75 * declaredMs);
+  var CALM = /* @__PURE__ */ new Set(["none", "still", "night_quiet"]);
+  var PROBLEM_KEY = {
+    location_off: "status_location_off",
+    permission_missing: "status_permission_missing",
+    recording_disabled: "status_recording_disabled",
+    battery_saver: "status_battery_saver",
+    no_gps_fix: "status_no_gps_fix",
+    no_network: "status_no_network",
+    upload_failing: "status_upload_failing"
+  };
+  var UPLOAD_DETAIL_KEY = { corrupt: "status_upload_failing_corrupt", refused: "status_upload_failing_refused" };
+  var NOT_CURRENT_REASONS = /* @__PURE__ */ new Set(["location_off", "permission_missing", "recording_disabled", "last_gasp", "upload_failing", "no_gps_fix"]);
+  var GASPS = /* @__PURE__ */ new Set(["battery_low", "shutdown", "location_off", "permission_revoked"]);
+  var STATE_KEY = { still: "status_state_still", walking: "status_state_walking", vehicle: "status_state_vehicle" };
+  var isUnknownState = (state) => typeof state === "string" && !Object.hasOwn(STATE_KEY, state);
+  var SOURCE_KEY = { gps: "status_src_gps", network: "src_network", fused: "src_fused" };
+  var sourceLabel = (src) => typeof src === "string" && Object.hasOwn(SOURCE_KEY, src) ? t(SOURCE_KEY[src]) : null;
+  var num2 = (x) => Number.isFinite(x) ? x : null;
+  var CHECK_SRC_KEY = { gps: "status_src_gps", coarse: "status_src_approx" };
+  function lastCheckOf(status) {
+    if (!status) return null;
+    const raw = status.lastCheckTs ?? status.last_check_ts;
+    const ms = typeof raw === "string" ? Date.parse(raw) : raw;
+    if (!Number.isFinite(ms)) return null;
+    const s = status.lastCheckSrc ?? status.last_check_src;
+    const src = typeof s === "string" && ["gps", "coarse", "none"].includes(s.toLowerCase()) ? s.toLowerCase() : null;
+    return { ms, src };
+  }
+  function detailText(status, chk, lastSeenMs, at) {
+    const parts = [];
+    if (chk) {
+      if (num2(lastSeenMs)) parts.push(t("status_detail_seen", { at: at(lastSeenMs) }));
+      const key = chk.src && CHECK_SRC_KEY[chk.src];
+      parts.push(t(key ? "status_detail_check_src" : "status_detail_check", { at: at(chk.ms), source: key ? t(key) : "" }));
+    } else {
+      parts.push(t("status_detail_sent", { at: at(status.at) }));
+      const source = sourceLabel(status.lastFixSrc);
+      if (source) parts.push(t("status_detail_fix_src", { source }));
+    }
+    return parts.join(", ");
+  }
+  function evaluateStatus(status, { nowMs, lastNewsMs, lastSeenMs } = {}) {
+    const news = num2(lastNewsMs) || 0;
+    const at = (ms) => fmtClock(ms, nowMs);
+    const usable = status && status.v === 1 && num2(status.at) !== null;
+    if (!usable) {
+      if (!news) return null;
+      return { key: "status_unknown_old_phone", params: { at: at(news) }, tone: "info", kind: "old_phone", notCurrent: false, badge: false };
+    }
+    const statusNewer = status.at >= news;
+    const state = typeof status.state === "string" ? status.state : null;
+    const staleGasp = status.reason === "last_gasp" && num2(status.lastFixAt) !== null && status.lastFixAt > (num2(status.reasonSince) ?? status.at);
+    if (statusNewer && !staleGasp && typeof status.reason === "string" && !CALM.has(status.reason)) {
+      const since = at(num2(status.reasonSince) ?? status.at);
+      if (status.reason === "last_gasp" && GASPS.has(status.gasp)) {
+        const pct = status.battery ? num2(status.battery.pct) : null;
+        const key = status.gasp === "battery_low" ? pct !== null ? "status_last_gasp_battery_low" : "status_last_gasp_battery_low_nopct" : "status_last_gasp_" + status.gasp;
+        return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : "" }, tone: "warn", kind: "reported", notCurrent: true, badge: true };
+      }
+      if (PROBLEM_KEY[status.reason]) {
+        let key = PROBLEM_KEY[status.reason];
+        if (status.reason === "upload_failing" && typeof status.detail === "string" && Object.hasOwn(UPLOAD_DETAIL_KEY, status.detail)) key = UPLOAD_DETAIL_KEY[status.detail];
+        return { key, params: { since, at: at(status.at) }, tone: "warn", kind: "reported", notCurrent: NOT_CURRENT_REASONS.has(status.reason), badge: true };
+      }
+    }
+    const lastNews = Math.max(news, status.at);
+    let declared = num2(status.declaredMs);
+    let nextBy = num2(status.nextNewsBy);
+    if (!statusNewer) {
+      if (state === "still" || declared === null) declared = DEFAULT_MOVING_DECLARED_MS;
+      nextBy = news + declared + slackFor(declared);
+    } else if (nextBy === null && declared !== null) {
+      nextBy = status.at + declared + slackFor(declared);
+    }
+    if (nextBy === null) {
+      return { key: "status_unknown_old_phone", params: { at: at(lastNews) }, tone: "info", kind: "old_phone", notCurrent: false, badge: false };
+    }
+    if (nowMs > nextBy + SKEW_MS) {
+      const every = fmtSpan(declared ?? DEFAULT_MOVING_DECLARED_MS, { approx: true });
+      if (statusNewer && state === "still") {
+        return { key: "status_probably_still", params: { since: at(num2(status.stillSince) ?? num2(status.reasonSince) ?? status.at), at: at(lastCheckOf(status)?.ms ?? lastNews) }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
+      }
+      const lastState = statusNewer && state !== null ? Object.hasOwn(STATE_KEY, state) ? STATE_KEY[state] : "status_state_unknown" : "status_state_moving";
+      return { key: "status_overdue", params: { at: at(lastNews), every, laststate: lastState }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
+    }
+    if (statusNewer && state === "still") {
+      const night = status.reason === "night_quiet" || status.mode === "night";
+      const since = at(num2(status.stillSince) ?? num2(status.reasonSince) ?? status.at);
+      const chk = lastCheckOf(status);
+      return {
+        key: night ? "status_night_quiet" : "status_here_still",
+        params: { since, detail: detailText(status, chk, lastSeenMs, at) },
+        tone: "ok",
+        kind: "quiet",
+        notCurrent: false,
+        badge: false,
+        check: chk
+      };
+    }
+    if (statusNewer && isUnknownState(state)) {
+      return { key: "status_state_unknown_now", params: { at: at(status.at) }, tone: "info", kind: "unknown", notCurrent: true, badge: false };
+    }
+    return { key: "status_moving", params: { ago: fmtSpan(nowMs - lastNews) }, tone: "ok", kind: "moving", notCurrent: false, badge: false };
+  }
 
   // node_modules/pond-desktop/vendor/qrcode.mjs
   var qrcode = function(typeNumber, errorCorrectionLevel) {
@@ -6550,37 +6006,486 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
   }
   var qrDataUrl = (text2, options) => `data:image/svg+xml,${encodeURIComponent(qrSvg(text2, options))}`;
 
-  // src/phone-files.mjs
-  var DAV_ROOT = "HopMap";
-  var SEALED_NAME = VIEWER_SEALED_NAME;
-  var sealReader = createSealReader({ onChange: (pr) => {
-    if (app.pairings.includes(pr)) savePairings();
-  } });
-  var copyState = {};
-  var pairingFor = (storePath) => app.pairings.find((x) => dirOf2(x.sealedPath) === storePath) || null;
-  var savePairings = makeSerialRunner(async () => {
-    if (!window.electronSecret) return;
+  // src/account-ui.mjs
+  function sayConnection(msg) {
+    for (const id of ["davStatus", "pairModalStatus"]) if ($(id)) $(id).textContent = msg;
+  }
+  async function signedIn(creds) {
+    app.davConnected = true;
+    app.lastDavCreds = creds;
+    $("davDisconnectBtn").hidden = false;
+    sayConnection(t("connected", { login: creds.login }));
+    updateForgetBtn();
+    await refreshScan();
+    if (app.paired) showFolders();
+  }
+  async function doDavConnect(creds, { persist = true } = {}) {
+    sayConnection(t("connecting"));
     try {
-      if (app.pairings.length) await window.electronSecret.set(JSON.stringify({ v: 3, pairings: app.pairings }));
-      else await window.electronSecret.clear();
+      const server = (creds.server || "https://murena.io").trim();
+      const login = (creds.login || "").trim();
+      const password = creds.password || "";
+      if (!login || !password) throw new Error(t("creds_required"));
+      const r = await apiFetch("/api/webdav/login", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ server, login, password })
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(friendlyDavError(r.status, j.error));
+      if (persist && window.electronWebdav) await window.electronWebdav.set(JSON.stringify({ server, login, password })).catch(() => {
+      });
+      await signedIn({ server, login, password });
+      return true;
+    } catch (e) {
+      sayConnection(t("connect_failed", { error: e.message }));
+      return false;
+    }
+  }
+  async function reconnectBrowserAccount(kept) {
+    sayConnection(t("connecting"));
+    const { status, error } = await window.electronSignIn.reconnect();
+    if (status === 200) {
+      await signedIn(kept);
+      return true;
+    }
+    sayConnection(t("connect_failed", { error: status === 401 ? t("signin_refused") : friendlyDavError(status, error) }));
+    return false;
+  }
+  async function forgetLogin() {
+    return !window.electronWebdav || await window.electronWebdav.clear().catch(() => true) !== false;
+  }
+  function friendlyDavError(status, err) {
+    if (status === 403) return t("dav_403");
+    if (status === 401) return t("dav_401");
+    if (status === 502) return t("dav_502", { error: err || t("network_error_word") });
+    return err || "HTTP " + status;
+  }
+  function showFolders() {
+    const f = $("foldersSection");
+    if (f) f.hidden = false;
+  }
+  function hideFolders() {
+    const f = $("foldersSection");
+    if (f) f.hidden = true;
+  }
+  function updateForgetBtn() {
+    const b = $("forgetSecretBtn");
+    if (b) b.hidden = !(window.electronSecret && (app.paired || app.lastDavCreds));
+  }
+  $("davDisconnectBtn").onclick = async () => {
+    stopPairing();
+    if (watch.lease.active) await watchStopNow("stopped");
+    await apiFetch("/api/webdav/logout").catch(() => {
+    });
+    app.davConnected = false;
+    app.lastDavCreds = null;
+    const told = forgetLogin();
+    $("davDisconnectBtn").hidden = true;
+    setDevTitle(t("mode_badge_live"));
+    $("davStatus").textContent = t("disconnected");
+    updateForgetBtn();
+    hideFolders();
+    await refreshScan();
+    if (!await told) setStatus(t("signin_left"), "err");
+  };
+
+  // src/device-name.mjs
+  var text = (x) => typeof x === "string" ? x.trim() : "";
+  function modelName(device) {
+    if (!device || typeof device !== "object") return "";
+    const man = text(device.manufacturer), mod = text(device.model);
+    return (man && mod && mod.toLowerCase().startsWith(man.toLowerCase()) ? mod : [man, mod].filter(Boolean).join(" ")).trim();
+  }
+  function nameFrom({ env, status, deltas } = {}) {
+    return text(status && status.deviceName) || newestDeltaName(deltas) || text(env && env.deviceName) || modelName(env && env.device) || modelName(status && status.device) || "";
+  }
+  function newestDeltaName(deltas) {
+    if (!Array.isArray(deltas)) return "";
+    const key = (d) => Number.isFinite(d && d.seq) ? d.seq : -1;
+    const at = (d) => {
+      const t2 = Date.parse(d && d.exportedAt);
+      return Number.isFinite(t2) ? t2 : 0;
+    };
+    const sorted = deltas.filter((d) => d && text(d.deviceName)).sort((a, b) => key(b) - key(a) || at(b) - at(a));
+    return sorted.length ? text(sorted[0].deviceName) : "";
+  }
+  var idOf = (dir) => String(dir || "").split("/").filter(Boolean).pop() || String(dir || "");
+  function fallbackLabel(dir) {
+    const id = idOf(dir).replace(/[^A-Za-z0-9]/g, "");
+    return id ? t("phone_fallback", { id: id.slice(0, 4) }) : t("phone_fallback_plain");
+  }
+  function displayName(dir, sources, remembered, custom) {
+    return text(custom && custom[dir]) || nameFrom(sources) || text(remembered && remembered[dir]) || fallbackLabel(dir);
+  }
+  function nameSource(dir, sources, remembered, custom) {
+    if (text(custom && custom[dir])) return t("namesrc_owner");
+    if (nameFrom(sources)) return t("namesrc_phone");
+    if (text(remembered && remembered[dir])) return t("namesrc_remembered");
+    return t("namesrc_none");
+  }
+  function isUnnamed(dir, sources, remembered, custom) {
+    return !(text(custom && custom[dir]) || nameFrom(sources) || text(remembered && remembered[dir]));
+  }
+  function setCustomName(custom, dir, name) {
+    const n = text(name).replace(/\s+/g, " ").slice(0, 60);
+    const next = { ...custom || {} };
+    if (n) next[dir] = n;
+    else delete next[dir];
+    return next;
+  }
+  function remember(remembered, dir, sources) {
+    const n = nameFrom(sources);
+    if (!n || remembered && remembered[dir] === n) return remembered || {};
+    return { ...remembered || {}, [dir]: n };
+  }
+
+  // src/phones-ui.mjs
+  function renderTree(node) {
+    const el = $("tree");
+    el.innerHTML = "";
+    el.appendChild(treeNode(node, 0));
+  }
+  function isStore(node) {
+    return node.type === "dir" && (node.children || []).some((c) => c.name === SEALED_NAME || c.name === "pos.bin" || c.type === "dir" && c.name === "pos");
+  }
+  function treeNode(node, depth) {
+    const ul = document.createElement("ul");
+    const li = document.createElement("li");
+    const label = document.createElement("span");
+    label.className = "label";
+    if (node.type === "dir") {
+      label.textContent = "\u{1F4C1} " + node.name;
+      li.className = "dir";
+      if (node.unlisted) {
+        const meta = document.createElement("span");
+        meta.className = "meta";
+        meta.textContent = t("tree_unlisted");
+        label.appendChild(meta);
+      }
+      if (isStore(node)) {
+        label.title = t("tree_show_device");
+        label.onclick = () => selectStore(node.path);
+        makeActionable(label);
+      }
+    } else {
+      li.className = "file";
+      label.textContent = "\u{1F4C4} " + node.name;
+      const meta = document.createElement("span");
+      meta.className = "meta";
+      meta.textContent = ` ${t("size_kb", { n: num(node.size / 1024, 1) })} \xB7 ${fmtTs(node.mtime)}`;
+      label.appendChild(meta);
+      if (node.name === SEALED_NAME) label.insertAdjacentHTML("beforeend", `<span class="badge sealed">${escHtml(t("tree_sealed_badge"))}</span>`);
+      else if (/\.bin$/.test(node.name)) label.insertAdjacentHTML("beforeend", '<span class="badge enc">MLS</span>');
+    }
+    li.appendChild(label);
+    if (node.children && node.children.length) {
+      for (const c of node.children) li.appendChild(treeNode(c, depth + 1));
+    }
+    ul.appendChild(li);
+    return ul;
+  }
+  function deviceTitle(storePath) {
+    return phoneName(storePath);
+  }
+  try {
+    app.viewPrefs = parsePrefs(localStorage.getItem("hopmap.viewPrefs"));
+  } catch (e) {
+  }
+  function savePrefs() {
+    try {
+      localStorage.setItem("hopmap.viewPrefs", JSON.stringify(app.viewPrefs));
     } catch (e) {
     }
-  });
-  var loader = createStoreLoader({ apiFetch, reader: sealReader });
-  function forgetFiles(dir) {
-    loader.forget(dir);
-    dropDeviceCaches(dir, statusCache);
   }
-  function parseSavedPairing(value) {
-    const ok = (x) => x && typeof x.passphrase === "string" && typeof x.sealedPath === "string";
+  var isLive = (dir) => appMode === "murena" && !!dir && modeOf(app.viewPrefs, dir) === VIEW_LIVE;
+  function updateLiveBtn() {
+    const b = $("liveBtn");
+    if (!b) return;
+    const on = isLive(app.activeStore);
+    b.classList.toggle("on", on);
+    b.setAttribute("aria-pressed", String(on));
+    b.hidden = !(appMode === "murena" && !!app.activeStore);
+  }
+  var deviceNames = {};
+  try {
+    deviceNames = JSON.parse(localStorage.getItem("hopmap.deviceNames") || "{}") || {};
+  } catch (e) {
+    deviceNames = {};
+  }
+  function rememberName(dir, sources) {
+    const next = remember(deviceNames, dir, sources);
+    if (next === deviceNames) return;
+    deviceNames = next;
     try {
-      const j = JSON.parse(value);
-      if (j && j.v === 3 && Array.isArray(j.pairings)) return j.pairings.filter(ok).map((x) => ({ passphrase: x.passphrase, sealedPath: x.sealedPath, style: Number.isInteger(x.style) ? x.style : void 0, seen: cleanSeen(x.seen) }));
-      if (j && j.v === 2 && ok(j)) return [{ passphrase: j.passphrase, sealedPath: j.sealedPath }];
+      localStorage.setItem("hopmap.deviceNames", JSON.stringify(deviceNames));
     } catch (e) {
     }
-    return [];
+    if (app.scanData) renderDeviceSelect();
   }
+  var customNames = {};
+  try {
+    customNames = JSON.parse(localStorage.getItem("hopmap.deviceCustomNames") || "{}") || {};
+  } catch (e) {
+    customNames = {};
+  }
+  function saveCustomName(dir, name) {
+    customNames = setCustomName(customNames, dir, name);
+    try {
+      localStorage.setItem("hopmap.deviceCustomNames", JSON.stringify(customNames));
+    } catch (e) {
+    }
+    refreshPhoneNames();
+  }
+  function phoneName(dir) {
+    return displayName(dir, nameSources(dir), deviceNames, customNames);
+  }
+  function nameSources(dir) {
+    const env = dir === app.activeStore && app.sealedMeta ? app.sealedMeta : deviceInfo.get(dir)?.env;
+    return { env, deltas: deviceInfo.get(dir)?.deltas, status: statusCache.get(dir)?.status };
+  }
+  function refreshPhoneNames() {
+    if (app.scanData) renderDeviceSelect();
+    renderDeviceList();
+    if (app.activeStore && appMode === "murena") setDevTitle("\u{1F438} " + deviceTitle(app.activeStore));
+  }
+  function collectStores(node, out = []) {
+    if (node.type === "dir") {
+      if (isStore(node)) out.push(node.path);
+      for (const c of node.children || []) collectStores(c, out);
+    }
+    return out;
+  }
+  function collectSealed(node, out = []) {
+    if (node.type === "file" && node.name === SEALED_NAME) out.push(node);
+    for (const c of node.children || []) collectSealed(c, out);
+    return out;
+  }
+  function renderDeviceSelect() {
+    const sel = $("deviceSelect");
+    if (!sel || !app.scanData) return;
+    const stores = collectStores(app.scanData.tree);
+    const byDir = new Map(phoneEntries().map((e) => [e.dir, e]));
+    const tag = { [STATE.PAIRED]: t("dev_tag_paired"), [STATE.NOT_PAIRED]: t("dev_tag_not_paired"), [STATE.COPY_MISSING]: t("dev_tag_copy_missing"), [STATE.KEY_STALE]: t("dev_tag_key_stale") };
+    sel.innerHTML = stores.map((s) => {
+      const n = phoneName(s);
+      return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n)}${escHtml(tag[(byDir.get(s) || {}).state] || "")}</option>`;
+    }).join("");
+    if (app.activeStore && stores.includes(app.activeStore)) sel.value = app.activeStore;
+  }
+  function selectStore(p) {
+    if (appMode === "murena" && app.activeStore && p !== app.activeStore) {
+      clearTrace();
+      app.sealedSets = null;
+      app.sealedMeta = null;
+      app.lastNewsMs = 0;
+      clearDays();
+      app.activeStore = p;
+      refreshOverlays();
+    }
+    app.activeStore = p;
+    updateLiveBtn();
+    hiddenDevices.delete(p);
+    setDevTitle("\u{1F438} " + deviceTitle(p));
+    const sel = $("deviceSelect");
+    if (sel && [...sel.options].some((o) => o.value === p)) sel.value = p;
+    showStore(p).then(refreshOverlays);
+  }
+  var hiddenDevices = /* @__PURE__ */ new Set();
+  var deviceInfo = /* @__PURE__ */ new Map();
+  var overlays = /* @__PURE__ */ new Map();
+  function baseLabel(dir) {
+    return phoneName(dir);
+  }
+  function deviceLabel(dir) {
+    const b = baseLabel(dir);
+    const dup = app.pairings.some((x) => dirOf2(x.sealedPath) !== dir && baseLabel(dirOf2(x.sealedPath)) === b);
+    return dup ? b + " \xB7 " + (dir.split("/").pop() || "").slice(0, 4) : b;
+  }
+  var mainHidden = () => appMode === "murena" && !!app.activeStore && hiddenDevices.has(app.activeStore);
+  function removeOverlay(dir) {
+    const o = overlays.get(dir);
+    if (o && map.hasLayer(o.layer)) map.removeLayer(o.layer);
+    overlays.delete(dir);
+  }
+  function clearOverlays() {
+    for (const d of [...overlays.keys()]) removeOverlay(d);
+  }
+  function drawOverlay(dir, sets) {
+    const old = overlays.get(dir);
+    if (old && map.hasLayer(old.layer)) map.removeLayer(old.layer);
+    const pts = toPtsLocal(applyRange(sets).filtered, rangeNumbers(sets.filtered));
+    const layer = L.layerGroup();
+    if (notePayloadLook(dir, sets.filtered)) queueMicrotask(redrawLooks);
+    if (pts.length) {
+      const st = deviceStyle(dir);
+      if (!isLive(dir)) addHopTrace2(layer, pts, null, st);
+      const cur = currentPosition(pts, showAllPts);
+      const last = cur.point;
+      L.marker([last.lat, last.lon], { icon: frogIcon(st), keyboard: false }).bindPopup(currentMarkerHtml(cur, escHtml(deviceLabel(dir)))).addTo(layer);
+    }
+    overlays.set(dir, { layer, sets, pts });
+    if (appMode === "murena" && !hiddenDevices.has(dir)) layer.addTo(map);
+  }
+  function redrawOverlays() {
+    for (const [dir, o] of [...overlays]) drawOverlay(dir, o.sets);
+  }
+  async function refreshOverlays() {
+    if (appMode !== "murena" || !app.scanData) return;
+    const dirs = new Set(app.pairings.map((x) => dirOf2(x.sealedPath)));
+    for (const d of [...overlays.keys()]) if (!dirs.has(d) || d === app.activeStore) removeOverlay(d);
+    for (const pr of app.pairings) {
+      const dir = dirOf2(pr.sealedPath);
+      if (dir === app.activeStore) continue;
+      const node = findNode(app.scanData.tree, dir);
+      const file = node && findFile(node, SEALED_NAME);
+      if (Date.now() - ((statusCache.get(dir) || {}).lastPollAt || 0) >= POLL_IDLE_MS) await pollStatus(dir);
+      const status = statusOf(dir);
+      if (!file && !isMinimum(status)) {
+        removeOverlay(dir);
+        continue;
+      }
+      try {
+        const entry = file ? await loader.openSealed(file, pr, node) : NO_BASE;
+        copyState[dir] = "ok";
+        if (appMode !== "murena" || dir === app.activeStore) continue;
+        deviceInfo.set(dir, { env: entry.env, deltas: entry.deltas });
+        rememberName(dir, { env: entry.env, deltas: entry.deltas });
+        const drawn = overlays.get(dir)?.sets, sets = overlaySets(status, entry.sets, drawn);
+        if (!sets) removeOverlay(dir);
+        else if (drawn !== sets) drawOverlay(dir, sets);
+      } catch (e) {
+        if (!isNetworkError(e) && !isOlderCopy(e) && e.name !== "TruncatedSealError") copyState[dir] = "bad";
+      }
+    }
+    applyVisibility();
+  }
+  function applyVisibility() {
+    for (const [dir, o] of overlays) {
+      const show = appMode === "murena" && !hiddenDevices.has(dir);
+      if (show && !map.hasLayer(o.layer)) o.layer.addTo(map);
+      if (!show && map.hasLayer(o.layer)) map.removeLayer(o.layer);
+    }
+    syncModeLayers();
+    for (const l of [app.stepMarker, app.selCircle, replay && replay.marker]) {
+      if (!l) continue;
+      if (mainHidden() && map.hasLayer(l)) map.removeLayer(l);
+      else if (!mainHidden() && !map.hasLayer(l)) l.addTo(map);
+    }
+    syncParking();
+    renderStatusBox();
+    renderDeviceList();
+  }
+  function setDeviceVisible(dir, on) {
+    if (on) hiddenDevices.delete(dir);
+    else hiddenDevices.add(dir);
+    applyVisibility();
+  }
+  function phoneEntries() {
+    const scanOk = !!(app.davConnected && app.scanData && app.scanData.tree && app.scanData.root !== t("not_connected"));
+    const dirsOf = scanOk ? [.../* @__PURE__ */ new Set([...collectStores(app.scanData.tree), ...app.pairings.map((x) => dirOf2(x.sealedPath)).filter((d) => {
+      const n = findNode(app.scanData.tree, d);
+      return n && n.type === "dir";
+    })])] : [];
+    const folders = dirsOf.map((dir) => {
+      const n = findNode(app.scanData.tree, dir);
+      return { dir, hasCopy: !!(n && findFile(n, SEALED_NAME)) };
+    });
+    return classifyPhones({ folders, pairingDirs: app.pairings.map((x) => dirOf2(x.sealedPath)), copyState, scanOk, minimumDirs: app.pairings.map((x) => dirOf2(x.sealedPath)).filter((d) => isMinimum(statusOf(d))) });
+  }
+  var hasLivePair = () => phoneEntries().some((e) => e.paired);
+  function renderPhonesDiag() {
+    const el = $("phonesDiag");
+    if (!el) return;
+    const lines = phoneEntries().map((e) => diagnosticLine(e, nameSource(e.dir, nameSources(e.dir), deviceNames, customNames)));
+    el.textContent = lines.length ? lines.join("\n") : t("diag_none");
+  }
+  var EXTRA_TEXT = {
+    [STATE.NOT_PAIRED]: t("phone_not_paired"),
+    [STATE.COPY_MISSING]: t("phone_copy_missing"),
+    [STATE.KEY_STALE]: t("phone_key_stale"),
+    [STATE.GONE]: t("phone_gone")
+  };
+  function renderDeviceList() {
+    const sec = $("devicesSection"), host = $("deviceList");
+    if (!sec || !host) return;
+    const entries = phoneEntries();
+    sec.hidden = !entries.length;
+    renderPhonesDiag();
+    const when = (iso) => {
+      const d = new Date(iso);
+      return isNaN(d) ? "" : d.toLocaleString(dateLocale(), { hour12: false, dateStyle: "short", timeStyle: "short" });
+    };
+    const extra = entries.filter((e) => !e.paired).map((e) => {
+      const label = e.state === STATE.GONE ? phoneName(e.dir) : deviceLabel(e.dir);
+      const action = e.state === STATE.NOT_PAIRED ? `<button class="dev-pair mini" title="${escHtml(t("btn_pair_short_title"))}">${escHtml(t("btn_pair_short"))}</button>` : `<button class="dev-forget mini" title="${escHtml(t("btn_forget_short_title"))}">${escHtml(t("btn_forget_short"))}</button>`;
+      return `<li class="dev-extra" data-dir="${escHtml(e.dir)}"><span class="dev-txt"><b>${escHtml(label)}</b><small>${escHtml(EXTRA_TEXT[e.state] || "")}</small></span>${action}<button class="dev-rename" title="${escHtml(t("rename_title"))}" aria-label="${escHtml(t("rename_aria", { name: label }))}">\u270E</button></li>`;
+    }).join("");
+    host.innerHTML = entries.filter((e) => e.paired).map((e) => e.dir).sort().map((dir) => {
+      const st = deviceStyle(dir);
+      const env = deviceInfo.get(dir)?.env;
+      const hidden = hiddenDevices.has(dir);
+      const main = dir === app.activeStore;
+      const label = deviceLabel(dir);
+      const sub = [main ? t("dev_selected") : "", st.name, isMinimum(statusOf(dir)) ? t("data_mode_short") : env && env.exportedAt ? t("dev_as_of", { at: when(env.exportedAt) }) : ""].filter(Boolean).join(" \xB7 ");
+      return `<li class="dev-row${hidden ? " off" : ""}${main ? " main" : ""}" data-dir="${escHtml(dir)}">
+      <button class="dev-eye" aria-pressed="${!hidden}" title="${escHtml(t(hidden ? "dev_show_title" : "dev_hide_title"))}" aria-label="${escHtml(t(hidden ? "dev_show_aria" : "dev_hide_aria", { name: label }))}">${hidden ? "\u{1F648}" : "\u{1F441}"}</button>
+      <button class="dev-rename" title="${escHtml(t("rename_title"))}" aria-label="${escHtml(t("rename_aria", { name: label }))}">\u270E</button>
+      <button class="dev-pick" title="${escHtml(t("dev_pick_title"))}">${frogSvg(st, 30, 27)}<span class="dev-txt"><b>${escHtml(label)}</b><small>${escHtml(sub)}</small></span></button>
+    </li>`;
+    }).join("") + extra;
+  }
+  var renamingDir = null;
+  function openRename(dir) {
+    renamingDir = dir;
+    $("renameInput").value = customNames[dir] || "";
+    $("renameInput").placeholder = isUnnamed(dir, nameSources(dir), deviceNames, customNames) ? t("rename_placeholder") : phoneName(dir);
+    $("renameForm").hidden = false;
+    $("renameInput").focus();
+  }
+  function closeRename() {
+    renamingDir = null;
+    $("renameForm").hidden = true;
+  }
+  $("renameForm").onsubmit = (e) => {
+    e.preventDefault();
+    if (renamingDir) saveCustomName(renamingDir, $("renameInput").value);
+    closeRename();
+  };
+  $("renameCancel").onclick = closeRename;
+  $("renameFolderBtn").onclick = () => {
+    const s = $("deviceSelect").value || app.activeStore;
+    if (s) openRename(s);
+  };
+  $("deviceList").onclick = (e) => {
+    const li = e.target.closest(".dev-row, .dev-extra");
+    if (!li) return;
+    const dir = li.dataset.dir;
+    if (e.target.closest(".dev-forget")) forgetPhone(dir, t("forgot_unpaired"));
+    else if (e.target.closest(".dev-pair")) openPairModal();
+    else if (e.target.closest(".dev-rename")) openRename(dir);
+    else if (e.target.closest(".dev-eye")) setDeviceVisible(dir, hiddenDevices.has(dir));
+    else if (e.target.closest(".dev-pick")) selectStore(dir);
+  };
+  $("deviceSelect").onchange = (e) => {
+    if (e.target.value) selectStore(e.target.value);
+  };
+  function updateDeviceButtons() {
+    const b = $("forgetDeviceBtn");
+    if (b) b.hidden = !(app.activeStore && pairingFor(app.activeStore));
+  }
+  $("liveBtn").onclick = () => {
+    if (!app.activeStore || appMode !== "murena") return;
+    app.viewPrefs = withMode(app.viewPrefs, app.activeStore, isLive(app.activeStore) ? VIEW_TRACE : VIEW_LIVE);
+    savePrefs();
+    updateLiveBtn();
+    syncParking();
+    if (isLive(app.activeStore) && viewMode !== "filtered") setViewMode("filtered");
+    app.followPosition = false;
+    camera.request("open");
+    if (lastSets) drawTraceSets(lastSets);
+    redrawOverlays();
+  };
 
   // src/pairing-ui.mjs
   function updatePairHint() {
@@ -6935,88 +6840,943 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
   $("pairModalCancel").onclick = () => closePairModal(true);
   $("pairModalClose").onclick = () => closePairModal(false);
 
-  // src/account-ui.mjs
-  function sayConnection(msg) {
-    for (const id of ["davStatus", "pairModalStatus"]) if ($(id)) $(id).textContent = msg;
+  // src/watch-ui.mjs
+  var deviceIdOf = (dir) => dir.split("/").pop();
+  var watch = { dir: null, lease: newLease(), lastTryAt: 0, notice: "" };
+  var statusCache = /* @__PURE__ */ new Map();
+  var statusBusy = false;
+  var watchMarker = null;
+  function statusSentenceOf(ev) {
+    if (!ev) return "";
+    const params = { ...ev.params };
+    if (params.laststate) params.laststate = t(params.laststate);
+    return t(ev.key, params);
   }
-  async function signedIn(creds) {
-    app.davConnected = true;
-    app.lastDavCreds = creds;
-    $("davDisconnectBtn").hidden = false;
-    sayConnection(t("connected", { login: creds.login }));
-    updateForgetBtn();
-    await refreshScan();
-    if (app.paired) showFolders();
+  function applyCurrentDim(ev, m = app.currentFrog) {
+    if (!m) return;
+    const notCurrent = !!(ev && ev.notCurrent);
+    const sentence = statusSentenceOf(ev);
+    const el = m.getElement && m.getElement();
+    if (el) {
+      el.classList.toggle("not-current", notCurrent);
+      let badge = el.querySelector(".frog-badge");
+      if (ev && ev.badge) {
+        const text2 = t("status_warning", { text: sentence });
+        if (!badge) {
+          badge = document.createElement("span");
+          badge.className = "frog-badge";
+          badge.setAttribute("role", "img");
+          badge.textContent = "!";
+          el.appendChild(badge);
+        }
+        badge.setAttribute("aria-label", text2);
+        badge.title = text2;
+      } else if (badge) badge.remove();
+    }
+    const pop = m.getPopup && m.getPopup();
+    if (pop) {
+      if (m._origPopup === void 0) m._origPopup = pop.getContent();
+      const base = notCurrent && typeof m._origPopup === "string" ? m._origPopup.replace(escHtml(t("current_position")), escHtml(t("status_not_current"))) : m._origPopup;
+      pop.setContent(typeof base === "string" && sentence ? `${base}<p class="popup-status ${escHtml(ev.tone)}">${escHtml(sentence)}</p>` : base);
+    }
   }
-  async function doDavConnect(creds, { persist = true } = {}) {
-    sayConnection(t("connecting"));
+  function newsTimeOf(entry, file) {
+    const env = entry.env;
+    const base = Date.parse(env && env.exportedAt) || Date.parse(file.mtime) || 0;
+    const deltas = entry.deltas.map((d) => Date.parse(d.exportedAt || "")).filter(Number.isFinite);
+    return Math.max(base, ...deltas);
+  }
+  var watchPath = (dir) => dir + "/" + WATCH_FILE;
+  async function watchWrite() {
+    const dir = watch.dir, pr = pairingFor(dir);
+    if (!pr) throw new Error("not paired");
+    watch.lastTryAt = Date.now();
+    const req = buildRequest(Date.now(), watch.lease.lastIssuedAt);
+    const bytes = await sealWatchFile(KIND_REQUEST, req, pr.passphrase, deviceIdOf(dir));
+    const r = await apiFetch("/api/webdav/file?path=" + encodeURIComponent(watchPath(dir)), { method: "PUT", body: bytes });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    watch.lease = leaseWritten(watch.lease, Date.now(), req);
+  }
+  async function watchDelete(dir, keepalive = false) {
     try {
-      const server = (creds.server || "https://murena.io").trim();
-      const login = (creds.login || "").trim();
-      const password = creds.password || "";
-      if (!login || !password) throw new Error(t("creds_required"));
-      const r = await apiFetch("/api/webdav/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ server, login, password })
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(friendlyDavError(r.status, j.error));
-      if (persist && window.electronWebdav) await window.electronWebdav.set(JSON.stringify({ server, login, password })).catch(() => {
-      });
-      await signedIn({ server, login, password });
-      return true;
+      await apiFetch("/api/webdav/file?path=" + encodeURIComponent(watchPath(dir)), { method: "DELETE", keepalive });
     } catch (e) {
-      sayConnection(t("connect_failed", { error: e.message }));
-      return false;
     }
   }
-  async function reconnectBrowserAccount(kept) {
-    sayConnection(t("connecting"));
-    const { status, error } = await window.electronSignIn.reconnect();
-    if (status === 200) {
-      await signedIn(kept);
-      return true;
+  async function watchStopNow(reason) {
+    const r = leaseStop(watch.lease, reason);
+    watch.lease = r.st;
+    if (r.action === "delete") await watchDelete(watch.dir);
+  }
+  async function pollStatus(dir) {
+    const pr = pairingFor(dir);
+    const c = statusCache.get(dir) || { etag: null, status: null, lastPollAt: 0 };
+    const wasMinimum = isMinimum(c.status);
+    c.lastPollAt = Date.now();
+    statusCache.set(dir, c);
+    if (!pr) return;
+    try {
+      const r = await apiFetch("/api/webdav/file?path=" + encodeURIComponent(dir + "/" + STATUS_FILE), { cache: "no-store", headers: c.etag ? { "If-None-Match": c.etag } : {} });
+      if (r.status === 304) return;
+      if (r.status === 404) {
+        c.status = null;
+        c.etag = null;
+        return;
+      }
+      if (!r.ok) return;
+      const obj = await openWatchFile(new Uint8Array(await r.arrayBuffer()), KIND_STATUS, pr.passphrase, deviceIdOf(dir));
+      c.etag = r.headers.get("ETag") || null;
+      if (obj) {
+        c.status = pickStatus(c.status, obj);
+        rememberName(dir, { status: c.status });
+      }
+    } catch (e) {
+    } finally {
+      if (isMinimum(c.status) !== wasMinimum) {
+        renderDeviceSelect();
+        updatePairHint();
+        refreshScan({ ifIdle: true });
+      }
     }
-    sayConnection(t("connect_failed", { error: status === 401 ? t("signin_refused") : friendlyDavError(status, error) }));
-    return false;
   }
-  async function forgetLogin() {
-    return !window.electronWebdav || await window.electronWebdav.clear().catch(() => true) !== false;
+  var statusOf = (dir) => (statusCache.get(dir) || {}).status || null;
+  function removeWatchMarker() {
+    if (watchMarker) {
+      map.removeLayer(watchMarker);
+      watchMarker = null;
+    }
   }
-  function friendlyDavError(status, err) {
-    if (status === 403) return t("dav_403");
-    if (status === 401) return t("dav_401");
-    if (status === 502) return t("dav_502", { error: err || t("network_error_word") });
-    return err || "HTTP " + status;
+  var lastPtMemo = { sets: null, t: 0 };
+  function lastPointMs() {
+    if (lastPtMemo.sets !== app.sealedSets) lastPtMemo = { sets: app.sealedSets, t: app.sealedSets && app.sealedSets.filtered.length ? latestFeatureTime(app.sealedSets.filtered) : 0 };
+    return lastPtMemo.t;
   }
-  function showFolders() {
-    const f = $("foldersSection");
-    if (f) f.hidden = false;
+  var centredOn = null;
+  function updateWatchMarker(dir, status) {
+    const fix = dir === app.activeStore ? shownFix(status) : null;
+    const lastPt = lastPointMs();
+    if (centredOn !== dir) centredOn = null;
+    if (!fix || fix.t <= lastPt || appMode !== "murena" || mainHidden()) {
+      removeWatchMarker();
+      return;
+    }
+    if (watchMarker && watchMarker._fixT === fix.t) return;
+    removeWatchMarker();
+    const st = deviceStyle(dir);
+    const acc = fix.accM ? `, \xB1${Math.round(fix.accM)} m` : "";
+    const g = L.layerGroup();
+    const m = L.marker([fix.lat, fix.lon], { icon: frogIcon(st), keyboard: false }).addTo(g);
+    m.bindPopup(`<b>${escHtml(t(isMinimum(status) ? "current_position" : "watch_fix_title"))}</b><br>${escHtml(t("watch_fix_popup", { at: fmtClock(fix.t), acc }))}`);
+    if (fix.accM) L.circle([fix.lat, fix.lon], { radius: fix.accM, color: st.arc, opacity: 0.35, fillOpacity: 0.06 }).addTo(g);
+    g.addTo(map);
+    g._fixT = fix.t;
+    g._pin = m;
+    watchMarker = g;
+    if (isMinimum(status) && !centredOn) {
+      centredOn = dir;
+      map.setView([fix.lat, fix.lon], Math.max(map.getZoom(), 14), { animate: false });
+    } else if (app.followPosition) map.panTo([fix.lat, fix.lon]);
   }
-  function hideFolders() {
-    const f = $("foldersSection");
-    if (f) f.hidden = true;
+  function watchLineText(view) {
+    const now = Date.now();
+    switch (view.name) {
+      case "sent":
+        return t("watch_sent", { at: fmtClock(view.sentAt, now), every: fmtSpan(5 * 6e4) }) + " " + t("watch_slow");
+      case "answered":
+        return t("watch_answered", { at: fmtClock(view.answeredAt || view.sentAt, now) }) + " " + t("watch_until", { until: fmtClock(view.until, now) });
+      case "no_answer":
+        return t("watch_no_answer", { minutes: Math.round(LEASE_MS / 6e4) });
+      case "refused":
+        return t("watch_refused");
+      case "rate_limited":
+        return t("watch_rate_limited");
+      case "expired":
+        return t("watch_expired");
+      case "stopped":
+        return t("watch_stopped");
+      default:
+        return "";
+    }
   }
-  function updateForgetBtn() {
-    const b = $("forgetSecretBtn");
-    if (b) b.hidden = !(window.electronSecret && (app.paired || app.lastDavCreds));
+  function renderStatusBox() {
+    const box = $("phoneStatus");
+    const dir = app.activeStore;
+    const show = appMode === "murena" && app.davConnected && !!dir && !!pairingFor(dir);
+    box.hidden = !show;
+    if (!show) {
+      removeWatchMarker();
+      return;
+    }
+    const status = statusOf(dir);
+    const seenP = filteredPtsArr.length ? currentPosition(filteredPtsArr, showAllPts).point : null;
+    const minimum = isMinimum(status), oldTrace = isOldTrace(status, lastPointMs());
+    const lastSeenMs = Math.max(seenP ? Date.parse(seenP.dts || seenP.ts) || seenP.t || 0 : 0, minimum && shownFix(status)?.t || 0);
+    const ev = evaluateStatus(status, { nowMs: Date.now(), lastNewsMs: app.lastNewsMs, lastSeenMs });
+    applyCurrentDim(oldTrace ? oldTraceNote(fmtTs(lastPointMs())) : ev);
+    const mine = watch.dir === dir;
+    const answer = mine ? answerFor(watch.lease, status) : null;
+    const view = mine ? leaseView(watch.lease, Date.now(), answer) : { name: "idle" };
+    $("watchLine").textContent = watch.notice || watchLineText(view);
+    const btn = $("watchBtn");
+    const on = mine && watch.lease.active;
+    btn.textContent = "\u{1F4CD} " + t(on ? "watch_button_stop" : "watch_button");
+    btn.setAttribute("aria-pressed", String(on));
+    btn.title = t("watch_button_hint");
+    updateWatchMarker(dir, ev && ev.notCurrent && !minimum ? null : status);
+    if (minimum && watchMarker) applyCurrentDim(ev, watchMarker._pin);
   }
-  $("davDisconnectBtn").onclick = async () => {
-    stopPairing();
-    if (watch.lease.active) await watchStopNow("stopped");
-    await apiFetch("/api/webdav/logout").catch(() => {
+  async function statusTick() {
+    if (statusBusy) return;
+    statusBusy = true;
+    try {
+      const dir = app.activeStore;
+      const usable = appMode === "murena" && app.davConnected && !!dir && !!pairingFor(dir);
+      if (watch.lease.active && (!usable || watch.dir !== dir)) await watchStopNow("stopped");
+      if (usable) {
+        const c = statusCache.get(dir) || { lastPollAt: 0 };
+        const every = watch.lease.active ? POLL_WATCHING_MS : POLL_IDLE_MS;
+        const now = Date.now();
+        if (app.forcePoll && now - c.lastPollAt >= 4e3 || now - c.lastPollAt >= every) {
+          app.forcePoll = false;
+          await pollStatus(dir);
+        }
+        if (watch.lease.active) {
+          const r = leaseTick(watch.lease, Date.now(), answerFor(watch.lease, statusOf(dir)));
+          watch.lease = r.st;
+          if (r.action === "delete") await watchDelete(watch.dir);
+          else if (r.action === "write" && Date.now() - watch.lastTryAt >= MIN_WRITE_GAP_MS) {
+            try {
+              await watchWrite();
+              watch.notice = "";
+            } catch (e) {
+              watch.notice = t("watch_write_failed");
+            }
+          }
+        }
+      }
+      renderStatusBox();
+    } finally {
+      statusBusy = false;
+    }
+  }
+  $("watchBtn").onclick = async () => {
+    const dir = app.activeStore;
+    if (watch.lease.active && watch.dir === dir) {
+      watch.notice = "";
+      await watchStopNow("stopped");
+      renderStatusBox();
+      return;
+    }
+    if (!dir || !pairingFor(dir)) return;
+    const r = leaseStart(watch.lease, Date.now());
+    if (r.tooSoon) {
+      watch.notice = t("watch_too_soon");
+      renderStatusBox();
+      return;
+    }
+    watch.notice = "";
+    watch.dir = dir;
+    watch.lease = r.st;
+    try {
+      await watchWrite();
+    } catch (e) {
+      watch.lease = { ...newLease(), lastIssuedAt: watch.lease.lastIssuedAt, lastWriteAt: watch.lease.lastWriteAt };
+      watch.notice = t("watch_write_failed");
+    }
+    const c = statusCache.get(dir);
+    if (c) c.lastPollAt = Date.now();
+    renderStatusBox();
+  };
+  setInterval(statusTick, 5e3);
+  window.addEventListener("pagehide", () => {
+    if (watch.lease.active && watch.dir) {
+      watchDelete(watch.dir, true);
+    }
+  });
+
+  // src/phone-files.mjs
+  var DAV_ROOT = "HopMap";
+  var SEALED_NAME = VIEWER_SEALED_NAME;
+  var sealReader = createSealReader({ onChange: (pr) => {
+    if (app.pairings.includes(pr)) savePairings();
+  } });
+  var copyState = {};
+  var pairingFor = (storePath) => app.pairings.find((x) => dirOf2(x.sealedPath) === storePath) || null;
+  var savePairings = makeSerialRunner(async () => {
+    if (!window.electronSecret) return;
+    try {
+      if (app.pairings.length) await window.electronSecret.set(JSON.stringify({ v: 3, pairings: app.pairings }));
+      else await window.electronSecret.clear();
+    } catch (e) {
+    }
+  });
+  var loader = createStoreLoader({ apiFetch, reader: sealReader });
+  function forgetFiles(dir) {
+    loader.forget(dir);
+    dropDeviceCaches(dir, statusCache);
+  }
+  function parseSavedPairing(value) {
+    const ok = (x) => x && typeof x.passphrase === "string" && typeof x.sealedPath === "string";
+    try {
+      const j = JSON.parse(value);
+      if (j && j.v === 3 && Array.isArray(j.pairings)) return j.pairings.filter(ok).map((x) => ({ passphrase: x.passphrase, sealedPath: x.sealedPath, style: Number.isInteger(x.style) ? x.style : void 0, seen: cleanSeen(x.seen) }));
+      if (j && j.v === 2 && ok(j)) return [{ passphrase: j.passphrase, sealedPath: j.sealedPath }];
+    } catch (e) {
+    }
+    return [];
+  }
+
+  // src/days-ui.mjs
+  var daysState = { dir: null, reads: /* @__PURE__ */ new Map(), noFiles: true, map: /* @__PURE__ */ new Map(), parking: null, phonePos: null };
+  var parkingMarker = null;
+  var daysView = null;
+  var statsView = null;
+  $("parkMergeM").onchange = () => {
+    app.viewPrefs = withParkingMerge(app.viewPrefs, $("parkMergeM").value);
+    $("parkMergeM").value = app.viewPrefs.parkingMergeM;
+    savePrefs();
+    syncParking();
+  };
+  $("parkMergeM").value = app.viewPrefs.parkingMergeM;
+  $("exportGpxRange").onclick = () => exportRange();
+  function clearDays() {
+    daysState.dir = null;
+    daysState.reads.clear();
+    daysState.map = /* @__PURE__ */ new Map();
+    daysState.noFiles = true;
+    daysState.parking = null;
+    daysState.phonePos = null;
+    syncParking();
+    daysView?.render();
+    statsView?.render();
+  }
+  function latestPosition(features) {
+    let best = null, bestT = -Infinity, any = null, anyT = -Infinity;
+    for (const f of features || []) {
+      const c = f && f.geometry && f.geometry.coordinates;
+      if (!c || !Number.isFinite(c[0]) || !Number.isFinite(c[1])) continue;
+      const raw = f.properties && f.properties.timestamp;
+      const tt = typeof raw === "number" ? raw : Date.parse(raw || "");
+      if (!Number.isFinite(tt)) continue;
+      const p = { lat: c[1], lon: c[0], f };
+      if (tt > anyT) {
+        anyT = tt;
+        any = p;
+      }
+      if (isDefinitive(p) && tt > bestT) {
+        bestT = tt;
+        best = p;
+      }
+    }
+    const r = best || any;
+    return r ? { lat: r.lat, lon: r.lon } : null;
+  }
+  var daysInFlight = /* @__PURE__ */ new Map();
+  async function loadDays(storePath, storeNode, pr) {
+    if (daysState.dir !== storePath) {
+      daysState.reads.clear();
+      daysState.map = /* @__PURE__ */ new Map();
+      daysState.parking = null;
+      daysState.dir = storePath;
+    }
+    await shareInFlight(daysInFlight, storePath, () => busy.run(t("busy_days"), (task) => loadDaysFiles(storePath, storeNode, pr, task), { errorText: (e) => t("err_days", { error: e.message }), swallow: true }));
+    if (app.activeStore === storePath) {
+      syncParking();
+      daysView?.render();
+      statsView?.render();
+    }
+  }
+  async function loadDaysFiles(storePath, storeNode, pr, task) {
+    daysState.phonePos = latestPosition(app.sealedSets && app.sealedSets.filtered);
+    await loader.readDays(daysState, storeNode, pr, (done, total) => task.progress(t("busy_days_n", { done, total })));
+  }
+  function syncParking() {
+    if (parkingMarker) {
+      map.removeLayer(parkingMarker);
+      parkingMarker = null;
+    }
+    const here = appMode === "murena" && app.activeStore && daysState.dir === app.activeStore;
+    const rec = here && !isMinimum(statusOf(app.activeStore)) ? daysState.parking : null;
+    if (!here || mainHidden()) return;
+    const live = isLive(app.activeStore);
+    const flags = parkingFlags({ record: rec, days: live ? [] : daysState.map.values(), pts: live ? [] : filteredPtsArr });
+    if (!flags.length) return;
+    parkingMarker = L.layerGroup().addTo(map);
+    for (const g of groupFlags(flags, app.viewPrefs.parkingMergeM)) {
+      const n = g.items.length;
+      const icon = L.divIcon({ className: "parking-icon", html: '<span aria-hidden="true">P' + (n > 1 ? "<sup>" + n + "</sup>" : "") + "</span>", iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] });
+      const m = L.marker([g.lat, g.lon], { icon, keyboard: false, alt: t("map_parking_alt") }).addTo(parkingMarker);
+      const only = n === 1 && g.items[0].exact ? rec : null;
+      m.bindPopup(() => escHtml(only ? parkingPopup(only, daysState.phonePos, (ms) => fmtClock(ms)) : groupPopupText(g, (ms) => fmtClock(ms))));
+    }
+  }
+  function daysModel() {
+    const ok = appMode === "murena" && app.activeStore && daysState.dir === app.activeStore;
+    let latest = "", off = 0;
+    if (ok) {
+      for (const [d, v] of daysState.map) if (d > latest) {
+        latest = d;
+        off = v.tz_offset_min || 0;
+      }
+    }
+    return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, minimum: ok && isMinimum(statusOf(app.activeStore)), today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
+  }
+  function exportPoints() {
+    const feats = lastSets ? lastSets.filtered : filteredPtsArr.map((p) => p.f);
+    return drawnPoints(toPtsLocal(feats), showAllPts);
+  }
+  function downloadText(name, text2) {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([text2], { type: "application/gpx+xml" }));
+    a.download = name;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+  var localOffsetMin = (ms) => -new Date(ms).getTimezoneOffset();
+  function exportDone(name, tracks, nothing) {
+    if (!tracks.length) {
+      setStatus(nothing, "err");
+      return;
+    }
+    downloadText(name, buildGpx(tracks));
+    const parts = tracks.reduce((n, t2) => n + t2.segments.length, 0);
+    setStatus(t("gpx_done", { name, tracks: tracks.length }) + (parts > tracks.length ? t("gpx_parts", { parts }) : "") + t("gpx_local"), "ok");
+  }
+  var BIG_GPX_POINTS = 2e4;
+  function exportBusy(fn) {
+    const n = lastSets ? lastSets.filtered.length : filteredPtsArr.length;
+    return busy.run(
+      t("busy_gpx"),
+      async () => {
+        if (n >= BIG_GPX_POINTS) await nextFrame();
+        fn();
+      },
+      { delayMs: n >= BIG_GPX_POINTS ? 0 : 400, errorText: (e) => t("err_gpx", { error: e.message }), swallow: true }
+    );
+  }
+  function exportDay(day) {
+    return exportBusy(() => exportDone(dayFileName(day), dayTracks(day, exportPoints()), t("gpx_none_day")));
+  }
+  function exportTrip(day, trip) {
+    return exportBusy(() => {
+      const tr = tripTrack(trip, exportPoints(), day.tz_offset_min || 0);
+      exportDone(tripFileName(trip, day.tz_offset_min || 0), tr ? [tr] : [], t("gpx_none_trip"));
     });
-    app.davConnected = false;
-    app.lastDavCreds = null;
-    const told = forgetLogin();
-    $("davDisconnectBtn").hidden = true;
-    setDevTitle(t("mode_badge_live"));
-    $("davStatus").textContent = t("disconnected");
-    updateForgetBtn();
-    hideFolders();
-    await refreshScan();
-    if (!await told) setStatus(t("signin_left"), "err");
+  }
+  function exportRange() {
+    return exportBusy(() => {
+      const pts = exportPoints();
+      const inside = pointsBetween(pts, rangeFrom, rangeTo);
+      const off = inside.length ? localOffsetMin(inside[0].t) : 0;
+      const tr = rangeTrack(pts, rangeFrom, rangeTo, off);
+      exportDone(tr ? rangeFileName(off, inside[0].t) : "hopmap-trace.gpx", tr ? [tr] : [], t("gpx_none_range"));
+    });
+  }
+  function showRangeOnMap(from, to) {
+    showView("map");
+    setRange(from, to);
+  }
+  daysView = createDaysView({ el: $("daysView"), model: daysModel, actions: { showRange: showRangeOnMap, exportDay, exportTrip, exportRange } });
+  statsView = createStatsView({ el: $("statsView"), model: daysModel });
+
+  // src/phases-ui.mjs
+  var ACT_META = {
+    walk: { icon: "\u{1F6B6}", label: t("act_walk") },
+    run: { icon: "\u{1F3C3}", label: t("act_run") },
+    bike: { icon: "\u{1F6B2}", label: t("act_bike") },
+    vehicle: { icon: "\u{1F697}", label: t("act_vehicle") },
+    rest: { icon: "\u{1F6D1}", label: t("act_rest") },
+    parking: { icon: "\u{1F17F}\uFE0F", label: t("act_parking") },
+    unknown: { icon: "\u2753", label: t("act_unknown") }
+  };
+  var actMeta = (a) => ACT_META[a] || ACT_META.unknown;
+  var lastPhases = [];
+  var phaseTimeText = (ms) => new Date(ms).toLocaleTimeString(dateLocale(), { hour12: false });
+  var phasePeriodText = (c) => `${new Date(c.t0).toLocaleString(dateLocale(), { hour12: false })} \u2192 ${phaseTimeText(c.t1)}`;
+  function phaseNumbersText(c) {
+    const parts = [];
+    if (c.distance_m != null) parts.push(t("phase_distance", { d: fmtMeters(c.distance_m) }));
+    if (c.moving_ms != null) parts.push(t("phase_moving", { time: fmtSec(c.moving_ms / 1e3) }));
+    if (c.parking_ref) parts.push(t("phase_ends_parking"));
+    if (parts.length && c.wholeTrip) parts.push(t("phase_whole_trip"));
+    return parts.join(" \xB7 ");
+  }
+  function phaseQualityText(c) {
+    const parts = [];
+    if (c.activity_conf != null) parts.push(t("phase_confidence", { n: c.activity_conf }));
+    if (c.refined) parts.push(t("phase_refined"));
+    if (c.user) parts.push(t("phase_user"));
+    return parts.join(" \xB7 ");
+  }
+  function phasePoints() {
+    return viewMode === "raw" ? app.rawNavPts.length ? app.rawNavPts : rawPtsArr : filteredPtsArr;
+  }
+  function traceHasPhases() {
+    return hasLabels(phasePoints());
+  }
+  function renderPhases() {
+    const host = $("phasesView");
+    if (!host) return;
+    const pts = phasePoints();
+    const traceLabel = t(viewMode === "raw" ? "phases_trace_raw" : "phases_trace_filtered");
+    const title = escHtml(t("phases_title", { trace: traceLabel }));
+    if (!pts || !pts.length) {
+      lastPhases = [];
+      host.innerHTML = `<h2>${title}</h2><p class="hint">${escHtml(t("phases_no_points"))}</p>`;
+      renderPhaseTimeline();
+      return;
+    }
+    if (!hasLabels(pts)) {
+      lastPhases = [];
+      host.innerHTML = `<h2>${title}</h2><p class="hint" id="noPhasesNote">${escHtml(t("phases_none_note"))}</p>`;
+      renderPhaseTimeline();
+      return;
+    }
+    const cards = phaseCards(pts, phaseRecords(daysState.map));
+    lastPhases = cards;
+    if (host.hidden) {
+      host.innerHTML = "";
+      renderPhaseTimeline();
+      return;
+    }
+    const steps = cards.map((c, n) => {
+      const meta = actMeta(c.activity);
+      const q = phaseQualityText(c), nums = phaseNumbersText(c);
+      return `<div class="phase-step cat-${escHtml(c.activity)}">
+      <div class="phase-head"><span class="phase-icon">${meta.icon}</span>
+        <b>#${n + 1} ${escHtml(meta.label)}</b>
+        <span class="phase-meta">${escHtml(t("phases_pts", { n: c.count }))} \xB7 ${escHtml(phasePeriodText(c))}</span>
+      </div>
+      ${q || nums ? `<div class="phase-stats">${q ? `<span>${escHtml(q)}</span>` : ""}${nums ? `<span>${escHtml(nums)}</span>` : ""}</div>` : ""}
+    </div>`;
+    }).join("");
+    host.innerHTML = `
+    <h2>${title}</h2>
+    <p class="hint">${escHtml(t("phases_summary", { points: pts.length, phases: cards.length }) + (daysState.map.size ? "" : t("phases_summary_days")))}</p>
+    <div class="timeline">${steps || `<p class="hint">${escHtml(t("phases_none_in_phase"))}</p>`}</div>`;
+    host.querySelectorAll(".phase-step").forEach((el, n) => {
+      el.style.cursor = "pointer";
+      el.title = t("phases_click_title");
+      el.onclick = () => togglePhase(n);
+      makeActionable(el);
+    });
+    renderPhaseTimeline();
+  }
+  function renderPhaseTimeline() {
+    syncActivityToggle();
+    const host = $("phaseTimeline");
+    if (!host) return;
+    if (!lastPhases.length) {
+      const note = noPhasesNote(phasePoints());
+      host.innerHTML = note ? `<p class="hint" id="noPhasesDock">${escHtml(note)}</p>` : "";
+      return;
+    }
+    host.innerHTML = `<h3>${escHtml(t("phases_dock_title"))} <span class="hint">${escHtml(t("phases_dock_hint"))}</span></h3>` + lastPhases.map((c, n) => {
+      const meta = actMeta(c.activity);
+      return `<div class="phase-mini cat-${escHtml(c.activity)}${app.activePhase === n ? " active" : ""}" data-phase="${n}"><span class="phase-icon">${meta.icon}</span> <b>#${n + 1} ${escHtml(meta.label)}</b><span class="phase-meta">${escHtml(t("phases_pts", { n: c.count }))} \xB7 ${escHtml(phaseTimeText(c.t0))}\u2192${escHtml(phaseTimeText(c.t1))}</span></div>`;
+    }).join("");
+    host.querySelectorAll(".phase-mini").forEach((el) => {
+      el.onclick = () => togglePhase(+el.dataset.phase);
+      makeActionable(el);
+    });
+    document.querySelectorAll(".phase-step").forEach((el, i) => el.classList.toggle("active", i === app.activePhase));
+  }
+  function togglePhase(n) {
+    if (!map || app.activePhase === n) {
+      clearPhase();
+      return;
+    }
+    const ph = lastPhases[n];
+    if (!ph) return;
+    app.activePhase = n;
+    if (app.phaseLayer) {
+      map.removeLayer(app.phaseLayer);
+      app.phaseLayer = null;
+    }
+    app.phaseLayer = L.layerGroup();
+    const latlngs = ph.points.map((p) => [p.lat, p.lon]);
+    L.polyline(latlngs, { color: "#7c3aed", weight: 5, opacity: 0.85 }).addTo(app.phaseLayer);
+    ph.points.forEach((p) => {
+      L.circleMarker([p.lat, p.lon], { radius: 6, color: "#7c3aed", fillOpacity: 0.9 }).bindTooltip(escHtml(fmtTs(p.dts || p.ts)), { direction: "top" }).addTo(app.phaseLayer);
+    });
+    if (traceLayer && map.hasLayer(traceLayer)) map.removeLayer(traceLayer);
+    if (rawLayerRef && map.hasLayer(rawLayerRef)) map.removeLayer(rawLayerRef);
+    if (rejectedLayerRef && map.hasLayer(rejectedLayerRef)) map.removeLayer(rejectedLayerRef);
+    app.phaseLayer.addTo(map);
+    map.fitBounds(app.phaseLayer.getBounds().pad(0.2));
+    renderPhaseTimeline();
+    renderPhasesView();
+    setStatus(t("phase_isolated", { n: n + 1, count: ph.count }), "ok");
+  }
+  function clearPhase() {
+    app.activePhase = -1;
+    if (app.phaseLayer && map) {
+      map.removeLayer(app.phaseLayer);
+      app.phaseLayer = null;
+    }
+    syncModeLayers();
+    renderPhaseTimeline();
+    renderPhasesView();
+  }
+  function renderPhasesView() {
+    if (app.activePhase >= 0 && lastPhases[app.activePhase]) showPhaseDetail(app.activePhase);
+    else renderPhases();
+  }
+  function showPhaseDetail(n) {
+    const host = $("phasesView");
+    if (!host || host.hidden) return;
+    const ph = lastPhases[n];
+    if (!ph) {
+      renderPhases();
+      return;
+    }
+    const meta = actMeta(ph.activity);
+    const q = phaseQualityText(ph), nums = phaseNumbersText(ph);
+    const ptRows = ph.points.map((p) => `<tr><td style="white-space:nowrap">${escHtml(fmtTs(p.dts || p.ts))}</td><td>${p.f.properties?.accuracy_m != null ? Math.round(p.f.properties.accuracy_m) + " m" : "\u2014"}</td><td>${p.f.properties?.sampling_interval_ms != null ? num(p.f.properties.sampling_interval_ms / 1e3) + " s" : "\u2014"}</td><td>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</td></tr>`).join("");
+    host.innerHTML = `
+    <h2>${escHtml(t("phase_detail_title", { n: n + 1 }))} \u2014 <span class="cat-${escHtml(ph.activity)}">${meta.icon} ${escHtml(meta.label)}</span></h2>
+    <p><button id="phaseResetBtn" class="mini">${escHtml(t("phase_reset"))}</button></p>
+    <div class="card"><h3>${escHtml(t("phase_says"))}</h3><div class="kv">
+      ${kv(t("phase_period"), phasePeriodText(ph))}
+      ${kv(t("phase_points"), String(ph.count))}
+      ${q ? kv(t("phase_label"), q) : ""}
+      ${nums ? kv(t("phase_numbers"), nums) : ""}
+    </div></div>
+    <div class="card"><h3>${escHtml(t("phase_points_of", { n: ph.count }))}</h3>
+      <div class="ev-scroll"><table class="cmp">
+        <tr>${["col_datetime", "col_accuracy", "col_interval", "col_latlon"].map((k) => `<th>${escHtml(t(k))}</th>`).join("")}</tr>${ptRows}
+      </table></div>
+    </div>`;
+    const rb = $("phaseResetBtn");
+    if (rb) rb.onclick = () => clearPhase();
+  }
+
+  // src/point-ui.mjs
+  var stepIdx = -1;
+  var rejectedCauseMap = /* @__PURE__ */ new Map();
+  function seenHtml(p) {
+    return t("seen_last", { at: fmtTs(p.dts || p.ts) }) + (p.fix ? "<br>" + t("seen_measured", { at: fmtTs(p.fix) }) : "");
+  }
+  function setSelCircle(p) {
+    if (app.selCircle) {
+      map.removeLayer(app.selCircle);
+      app.selCircle = null;
+    }
+    const acc = p.f.properties?.accuracy_m;
+    if (acc && acc > 0) {
+      app.selCircle = L.circle([p.lat, p.lon], { radius: acc, color: "#f59e0b", opacity: 0.6, fillOpacity: 0.08 }).addTo(map);
+    }
+  }
+  var gjShown = null;
+  function renderGeojsonBrowsable(fPts, rPts) {
+    if (!$("geojsonRaw") || !$("geojsonSection")) return;
+    $("geojsonSection").hidden = false;
+    $("geojsonRaw").textContent = "";
+    gjShown = { fPts: fPts || [], rPts: rPts || [], written: false };
+    writeGeojson();
+  }
+  function writeGeojson() {
+    if (!gjShown || gjShown.written || !$("geojsonSection").open) return;
+    gjShown.written = true;
+    const blocks = (pts, cls, attr) => pts.map((p, i) => `<span class="${cls}" ${attr}="${i}">${escHtml(JSON.stringify(p.f, null, 2))}${i < pts.length - 1 ? "," : ""}</span>`).join("");
+    $("geojsonRaw").innerHTML = `<span class="gj-label f-label"></span>
+{
+  "type": "FeatureCollection",
+  "features": [
+${blocks(gjShown.fPts, "gj-point", "data-idx")}  ]
+}
+
+<span class="gj-label r-label"></span>
+[
+${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
+    updateGjLabels();
+  }
+  $("geojsonSection")?.addEventListener("toggle", () => {
+    writeGeojson();
+    markGeojsonPoint();
+  });
+  function markGeojsonPoint() {
+    if (!gjShown?.written || !$("geojsonSection").open) return;
+    $("geojsonRaw").querySelector(".gj-point.active")?.classList.remove("active");
+    const raw = viewMode === "raw";
+    const p = currentStepPts()[stepIdx];
+    if (!p) return;
+    const el = $("geojsonRaw").querySelector(`.gj-point[${raw ? "data-ridx" : "data-idx"}="${raw ? app.rawIdxOf.get(p) ?? stepIdx : stepIdx}"]`);
+    if (!el) return;
+    el.classList.add("active");
+    el.scrollIntoView({ block: "center" });
+  }
+  function updateGjLabels() {
+    const fl = document.querySelector(".gj-label.f-label");
+    const rl = document.querySelector(".gj-label.r-label");
+    if (fl) fl.textContent = t("gj_filtered", { n: filteredPtsArr.length }) + (viewMode === "filtered" ? t("gj_steps_click") : "");
+    if (rl) rl.textContent = t("gj_raw", { n: rawPtsArr.length }) + (viewMode === "raw" ? t("gj_steps") : "");
+  }
+  function currentStepPts() {
+    return viewMode === "raw" ? app.rawNavPts : filteredPtsArr;
+  }
+  function isProvisional(p) {
+    return !!p.f.properties?.provisional;
+  }
+  function buildRawNav() {
+    app.rawNavPts = [];
+    app.provGroups = /* @__PURE__ */ new Map();
+    app.rawIdxOf = new Map(rawPtsArr.map((p, i) => [p, i]));
+    let pending = [];
+    for (const p of rawPtsArr) {
+      if (isProvisional(p)) {
+        pending.push(p);
+        continue;
+      }
+      app.rawNavPts.push(p);
+      if (pending.length) {
+        app.provGroups.set(p.ts, pending);
+        pending = [];
+      }
+    }
+    if (pending.length && app.rawNavPts.length) {
+      const last = app.rawNavPts[app.rawNavPts.length - 1].ts;
+      app.provGroups.set(last, (app.provGroups.get(last) || []).concat(pending));
+    }
+  }
+  function isRejected(p) {
+    return viewMode === "raw" && !filteredTsSet.has(p.ts);
+  }
+  function computeRejectedCauses() {
+    rejectedCauseMap.clear();
+    if (!rawPtsArr.length || !filteredPtsArr.length) return;
+    let j = -1;
+    for (const rp of rawPtsArr) {
+      if (filteredTsSet.has(rp.ts)) continue;
+      while (j + 1 < filteredPtsArr.length && filteredPtsArr[j + 1].ts <= rp.ts) j++;
+      const ref = j >= 0 ? filteredPtsArr[j] : null;
+      rejectedCauseMap.set(rp.ts, { ref, distM: ref ? haversineM(ref.lat, ref.lon, rp.lat, rp.lon) : null });
+    }
+  }
+  function rejectionCause(p) {
+    const hit = rejectedCauseMap.get(p.ts);
+    if (hit) return hit;
+    let ref = null;
+    for (let k = filteredPtsArr.length - 1; k >= 0; k--) {
+      if (filteredPtsArr[k].ts <= p.ts) {
+        ref = filteredPtsArr[k];
+        break;
+      }
+    }
+    const cause = { ref, distM: ref ? haversineM(ref.lat, ref.lon, p.lat, p.lon) : null };
+    rejectedCauseMap.set(p.ts, cause);
+    return cause;
+  }
+  function selectRaw(i) {
+    if (!rawPtsArr.length) return;
+    if (viewMode !== "raw") setViewMode("raw");
+    const p = rawPtsArr[i];
+    let target = p;
+    if (isProvisional(p)) {
+      for (let k = i + 1; k < rawPtsArr.length; k++) {
+        if (!isProvisional(rawPtsArr[k])) {
+          target = rawPtsArr[k];
+          break;
+        }
+      }
+      if (target === p && app.rawNavPts.length) target = app.rawNavPts[app.rawNavPts.length - 1];
+    }
+    const ni = app.rawNavPts.indexOf(target);
+    if (ni >= 0) stepTo(ni);
+  }
+  function userStepTo(i) {
+    app.followPosition = false;
+    updateFollowBtn();
+    stepTo(i);
+  }
+  function stepTo(i) {
+    const pts = currentStepPts();
+    if (!pts.length || !map) return;
+    stepIdx = Math.max(0, Math.min(pts.length - 1, i));
+    const p = pts[stepIdx];
+    const rejected = isRejected(p);
+    if (app.stepMarker) {
+      map.removeLayer(app.stepMarker);
+      app.stepMarker = null;
+    }
+    app.stepMarker = L.circleMarker([p.lat, p.lon], { radius: 9, color: rejected ? "#dc2626" : "#f59e0b", weight: 3, fillColor: rejected ? "#dc2626" : "#f59e0b", fillOpacity: 0.9 }).addTo(map).bindTooltip(escHtml(`#${p.num} \u2014${fmtTs(p.dts || p.ts)}` + (p.f.properties?.accuracy_m ? ` \xB1${Math.round(p.f.properties.accuracy_m)} m` : "") + (rejected ? t("tip_rejected") : "") + (viewMode === "raw" && app.provGroups.get(p.ts)?.length ? t("tip_provisional", { n: app.provGroups.get(p.ts).length }) : "")), { direction: "top" });
+    setSelCircle(p);
+    markGeojsonPoint();
+    renderPointInfo(p, rejected);
+    setStatus(t("point_status", { n: p.num, i: stepIdx + 1, total: pts.length, kind: t("kind_" + viewMode), at: fmtTs(p.dts || p.ts) }) + (p.f.properties?.accuracy_m ? t("point_status_acc", { m: Math.round(p.f.properties.accuracy_m) }) : "") + (rejected ? t("point_status_rejected") : ""), rejected ? "err" : "ok");
+    if (app.selCircle) map.flyToBounds(app.selCircle.getBounds().pad(0.2), { maxZoom: 18 });
+    else map.setView([p.lat, p.lon], Math.max(map.getZoom(), 15));
+  }
+  function renderPointInfo(p, rejected) {
+    const host = $("pointInfo");
+    if (!host) return;
+    if (!p) {
+      host.innerHTML = `<p class="hint">${escHtml(t("point_none"))}</p>`;
+      return;
+    }
+    const f = p.f || {};
+    const props = f.properties || {};
+    const coords = Array.isArray(f.geometry?.coordinates) ? f.geometry.coordinates : [];
+    const isTs = (k, v) => /timestamp|time|date/i.test(k) && typeof v === "string" && !isNaN(Date.parse(v));
+    const rows = Object.entries(props).map(([k, v]) => `<tr><td>${escHtml(k)}</td><td>${isTs(k, v) ? escHtml(fmtTs(v)) : escHtml(typeof v === "object" ? JSON.stringify(v) : String(v))}</td></tr>`);
+    if (!rows.length) rows.push(`<tr><td colspan="2" class="hint">${escHtml(t("pi_no_props"))}</td></tr>`);
+    if (pointSourceText(p)) rows.unshift(`<tr><td>${escHtml(t("pi_source"))}</td><td>${escHtml(pointSourceText(p))}</td></tr>`);
+    if (p.num) rows.unshift(`<tr><td>${escHtml(t("pi_number"))}</td><td>#${p.num} (${escHtml(t(props.row === p.num ? "pi_row_phone" : "pi_row_time"))})</td></tr>`);
+    const pts = currentStepPts();
+    let phaseLine = "";
+    const act = activityOf(p);
+    if (act) {
+      const meta = actMeta(act);
+      const extra = [Number.isInteger(props.activity_conf) ? props.activity_conf + " %" : "", props.refined === true ? t("phase_refined") : ""].filter(Boolean).join(", ");
+      phaseLine = `<div class="pt-phase cat-${act}">${meta.icon} ${escHtml(t("pi_activity", { label: meta.label }))}${extra ? " (" + escHtml(extra) + ")" : ""}</div>`;
+    }
+    let deltaLine = "";
+    if (pts.length > 1 && p.t) {
+      const parts = [];
+      if (stepIdx > 0) {
+        const prev = pts[stepIdx - 1];
+        if (prev.t) parts.push(`${escHtml(t("pi_prev"))} <b>${fmtSec((p.t - prev.t) / 1e3)}</b>`);
+      } else {
+        parts.push(`${escHtml(t("pi_prev"))} <b>\u2014</b> ${escHtml(t("pi_first"))}`);
+      }
+      if (stepIdx < pts.length - 1) {
+        const next = pts[stepIdx + 1];
+        if (next.t) parts.push(`${escHtml(t("pi_next"))} <b>${fmtSec((next.t - p.t) / 1e3)}</b>`);
+      } else {
+        parts.push(`${escHtml(t("pi_next"))} <b>\u2014</b> ${escHtml(t("pi_last"))}`);
+      }
+      deltaLine = `<div class="pt-delta">${parts.join(" &nbsp;\xB7&nbsp; ")}</div>`;
+    } else if (pts.length === 1) {
+      deltaLine = `<div class="pt-delta">${escHtml(t("pi_single"))}</div>`;
+    }
+    let rejectLine = "";
+    if (rejected) {
+      const cause = rejectionCause(p);
+      if (cause && cause.ref) {
+        const r = cause.ref;
+        rejectLine = `<div class="pt-reject">${escHtml(t("pi_rejected_vs"))} <b>${escHtml(fmtTs(r.dts || r.ts))}</b>` + (r.f.properties?.accuracy_m ? ` (\xB1${Math.round(r.f.properties.accuracy_m)} m)` : "") + `${escHtml(t("pi_distance"))} <b>${fmtMeters(cause.distM)}</b></div>`;
+      } else {
+        rejectLine = `<div class="pt-reject">${escHtml(t("pi_rejected_noref"))}</div>`;
+      }
+    }
+    let provLine = "";
+    if (viewMode === "raw" && !isProvisional(p)) {
+      const provs = app.provGroups.get(p.ts) || [];
+      if (provs.length) {
+        provLine = `<div class="pt-prov"><b>${escHtml(t(provs.length > 1 ? "pi_prov_many" : "pi_prov_one", { n: provs.length }))}</b>` + provs.map((q) => `<div class="pt-prov-item">\xB7 ${escHtml(fmtTs(q.dts || q.ts))}` + (q.f.properties?.accuracy_m ? ` \xB1${Math.round(q.f.properties.accuracy_m)} m` : "") + ` \u2014 ${fmtMeters(haversineM(q.lat, q.lon, p.lat, p.lon))}${escHtml(t("pi_from_final"))}` + (isRejected(q) ? escHtml(t("pi_prov_rejected")) : "") + `</div>`).join("") + `</div>`;
+      }
+    }
+    host.innerHTML = `<div class="pt-head"><b>${escHtml(t(viewMode === "raw" ? "pi_head_raw" : "pi_head_filtered", { i: stepIdx + 1, n: pts.length }))}</b><button id="ptRejectedBtn" class="mini ${rejected ? "rej" : "ok"}">${escHtml(t(rejected ? "pi_btn_rejected" : "pi_btn_kept"))}</button></div>` + phaseLine + deltaLine + rejectLine + provLine + `<table class="pt"><tr><td>${escHtml(t("pi_lat"))}</td><td>${escHtml(coords[1])}</td></tr><tr><td>${escHtml(t("pi_lon"))}</td><td>${escHtml(coords[0])}</td></tr>${rows.join("")}</table>`;
+    const b = $("ptRejectedBtn");
+    if (b) b.onclick = () => {
+      if (viewMode === "raw") setRejectedVisible(!rejectedOn);
+    };
+  }
+  document.addEventListener("keydown", (e) => {
+    if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.tagName === "SELECT" || e.target.isContentEditable)) return;
+    if (e.key === "ArrowRight") {
+      stepTo(stepIdx + 1);
+      e.preventDefault();
+    } else if (e.key === "ArrowLeft") {
+      stepTo(stepIdx - 1);
+      e.preventDefault();
+    }
+  });
+  function haversineM(lat1, lon1, lat2, lon2) {
+    const R2 = 6371e3, rad2 = Math.PI / 180;
+    const dLat = (lat2 - lat1) * rad2, dLon = (lon2 - lon1) * rad2;
+    const a = Math.sin(dLat / 2) ** 2 + Math.cos(lat1 * rad2) * Math.cos(lat2 * rad2) * Math.sin(dLon / 2) ** 2;
+    return 2 * R2 * Math.asin(Math.sqrt(a));
+  }
+
+  // src/moment-ui.mjs
+  var momentIdx = null;
+  var momentPoints = [];
+  var momentLayer = null;
+  function momentPts() {
+    return viewMode === "raw" ? app.rawNavPts : drawnPoints(filteredPtsArr, showAllPts);
+  }
+  function momentClearMarks() {
+    if (momentLayer) {
+      map.removeLayer(momentLayer);
+      momentLayer = null;
+    }
+  }
+  function momentReset() {
+    momentIdx = null;
+    momentPoints = [];
+    momentClearMarks();
+    const input = $("momentInput"), btn = $("momentBtn"), info = $("momentInfo");
+    if (!input) return;
+    input.disabled = true;
+    btn.disabled = true;
+    input.min = "";
+    input.max = "";
+    info.textContent = "";
+  }
+  function updateMomentControl() {
+    const input = $("momentInput"), btn = $("momentBtn"), info = $("momentInfo");
+    if (!input) return;
+    momentPoints = momentPts();
+    momentIdx = momentIndex(momentPoints);
+    momentClearMarks();
+    if (!momentIdx.times.length) {
+      input.disabled = true;
+      btn.disabled = true;
+      input.min = "";
+      input.max = "";
+      info.textContent = t("find_moment_empty");
+      return;
+    }
+    const b = momentBounds(momentIdx.times[0], momentLastMs());
+    input.disabled = false;
+    btn.disabled = false;
+    input.min = b.minValue;
+    input.max = b.maxValue;
+    info.textContent = "";
+  }
+  function momentLastMs() {
+    let last = momentIdx.times[momentIdx.times.length - 1];
+    for (const u of momentIdx.until) if (u > last) last = u;
+    return last;
+  }
+  function findMomentNow() {
+    if (!momentIdx || !momentIdx.times.length) return;
+    const info = $("momentInfo");
+    const ms = fromInputValue($("momentInput").value);
+    if (ms == null) {
+      info.textContent = t("find_moment_bad_input");
+      return;
+    }
+    const b = momentBounds(momentIdx.times[0], momentLastMs());
+    const refused = outsideText(ms, b);
+    if (refused) {
+      momentClearMarks();
+      info.textContent = refused;
+      return;
+    }
+    const r = findInIndex(momentIdx, ms);
+    const p = momentPoints[momentIdx.src[r.index]];
+    const si = currentStepPts().indexOf(p);
+    momentClearMarks();
+    if (si >= 0) userStepTo(si);
+    const out = momentLines(r, momentIdx, ms);
+    momentLayer = L.layerGroup().addTo(map);
+    if (out.other !== null) {
+      const o = momentPoints[momentIdx.src[out.other]];
+      L.circleMarker([o.lat, o.lon], { radius: 7, color: "#51685a", weight: 3, fillColor: "#ffffff", fillOpacity: 0.9 }).bindTooltip(escHtml(out.otherText), { permanent: true, direction: "top", offset: [0, -8] }).addTo(momentLayer);
+    }
+    const acc = p.f.properties?.accuracy_m;
+    const head = t("find_moment_popup", { n: "#" + p.num, at: fmtTs(p.dts || p.ts) }) + (acc ? ", " + t("find_moment_accuracy", { m: Math.round(acc) }) : "");
+    L.popup({ autoPan: false, closeOnClick: false }).setLatLng([p.lat, p.lon]).setContent("<b>" + escHtml(head) + "</b><br>" + out.lines.map(escHtml).join("<br>")).addTo(momentLayer);
+    info.textContent = out.lines.join("\n");
+  }
+  $("momentBtn").onclick = findMomentNow;
+  $("momentInput").onkeydown = (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      findMomentNow();
+    }
   };
 
   // src/trace-view.mjs
@@ -7887,11 +8647,6 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
   $("cmpFile").onchange = (e) => loadCompareFile(e.target);
 
   // src/main.js
-  var sealedMeta = null;
-  var daysState = { dir: null, reads: /* @__PURE__ */ new Map(), noFiles: true, map: /* @__PURE__ */ new Map(), parking: null, phonePos: null };
-  var parkingMarker = null;
-  var daysView = null;
-  var statsView = null;
   var scanFailed = "";
   var scanRunner = makeSerialRunner(() => refreshScanNow());
   function refreshScan(opts) {
@@ -7950,156 +8705,6 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     }
     return false;
   }
-  function renderTree(node) {
-    const el = $("tree");
-    el.innerHTML = "";
-    el.appendChild(treeNode(node, 0));
-  }
-  function isStore(node) {
-    return node.type === "dir" && (node.children || []).some((c) => c.name === SEALED_NAME || c.name === "pos.bin" || c.type === "dir" && c.name === "pos");
-  }
-  function treeNode(node, depth) {
-    const ul = document.createElement("ul");
-    const li = document.createElement("li");
-    const label = document.createElement("span");
-    label.className = "label";
-    if (node.type === "dir") {
-      label.textContent = "\u{1F4C1} " + node.name;
-      li.className = "dir";
-      if (node.unlisted) {
-        const meta = document.createElement("span");
-        meta.className = "meta";
-        meta.textContent = t("tree_unlisted");
-        label.appendChild(meta);
-      }
-      if (isStore(node)) {
-        label.title = t("tree_show_device");
-        label.onclick = () => selectStore(node.path);
-        makeActionable(label);
-      }
-    } else {
-      li.className = "file";
-      label.textContent = "\u{1F4C4} " + node.name;
-      const meta = document.createElement("span");
-      meta.className = "meta";
-      meta.textContent = ` ${t("size_kb", { n: num(node.size / 1024, 1) })} \xB7 ${fmtTs(node.mtime)}`;
-      label.appendChild(meta);
-      if (node.name === SEALED_NAME) label.insertAdjacentHTML("beforeend", `<span class="badge sealed">${escHtml(t("tree_sealed_badge"))}</span>`);
-      else if (/\.bin$/.test(node.name)) label.insertAdjacentHTML("beforeend", '<span class="badge enc">MLS</span>');
-    }
-    li.appendChild(label);
-    if (node.children && node.children.length) {
-      for (const c of node.children) li.appendChild(treeNode(c, depth + 1));
-    }
-    ul.appendChild(li);
-    return ul;
-  }
-  function deviceTitle(storePath) {
-    return phoneName(storePath);
-  }
-  try {
-    app.viewPrefs = parsePrefs(localStorage.getItem("hopmap.viewPrefs"));
-  } catch (e) {
-  }
-  function savePrefs() {
-    try {
-      localStorage.setItem("hopmap.viewPrefs", JSON.stringify(app.viewPrefs));
-    } catch (e) {
-    }
-  }
-  var isLive = (dir) => appMode === "murena" && !!dir && modeOf(app.viewPrefs, dir) === VIEW_LIVE;
-  function updateLiveBtn() {
-    const b = $("liveBtn");
-    if (!b) return;
-    const on = isLive(app.activeStore);
-    b.classList.toggle("on", on);
-    b.setAttribute("aria-pressed", String(on));
-    b.hidden = !(appMode === "murena" && !!app.activeStore);
-  }
-  var deviceNames = {};
-  try {
-    deviceNames = JSON.parse(localStorage.getItem("hopmap.deviceNames") || "{}") || {};
-  } catch (e) {
-    deviceNames = {};
-  }
-  function rememberName(dir, sources) {
-    const next = remember(deviceNames, dir, sources);
-    if (next === deviceNames) return;
-    deviceNames = next;
-    try {
-      localStorage.setItem("hopmap.deviceNames", JSON.stringify(deviceNames));
-    } catch (e) {
-    }
-    if (app.scanData) renderDeviceSelect();
-  }
-  var customNames = {};
-  try {
-    customNames = JSON.parse(localStorage.getItem("hopmap.deviceCustomNames") || "{}") || {};
-  } catch (e) {
-    customNames = {};
-  }
-  function saveCustomName(dir, name) {
-    customNames = setCustomName(customNames, dir, name);
-    try {
-      localStorage.setItem("hopmap.deviceCustomNames", JSON.stringify(customNames));
-    } catch (e) {
-    }
-    refreshPhoneNames();
-  }
-  function phoneName(dir) {
-    return displayName(dir, nameSources(dir), deviceNames, customNames);
-  }
-  function nameSources(dir) {
-    const env = dir === app.activeStore && sealedMeta ? sealedMeta : deviceInfo.get(dir)?.env;
-    return { env, deltas: deviceInfo.get(dir)?.deltas, status: statusCache.get(dir)?.status };
-  }
-  function refreshPhoneNames() {
-    if (app.scanData) renderDeviceSelect();
-    renderDeviceList();
-    if (app.activeStore && appMode === "murena") setDevTitle("\u{1F438} " + deviceTitle(app.activeStore));
-  }
-  function collectStores(node, out = []) {
-    if (node.type === "dir") {
-      if (isStore(node)) out.push(node.path);
-      for (const c of node.children || []) collectStores(c, out);
-    }
-    return out;
-  }
-  function collectSealed(node, out = []) {
-    if (node.type === "file" && node.name === SEALED_NAME) out.push(node);
-    for (const c of node.children || []) collectSealed(c, out);
-    return out;
-  }
-  function renderDeviceSelect() {
-    const sel = $("deviceSelect");
-    if (!sel || !app.scanData) return;
-    const stores = collectStores(app.scanData.tree);
-    const byDir = new Map(phoneEntries().map((e) => [e.dir, e]));
-    const tag = { [STATE.PAIRED]: t("dev_tag_paired"), [STATE.NOT_PAIRED]: t("dev_tag_not_paired"), [STATE.COPY_MISSING]: t("dev_tag_copy_missing"), [STATE.KEY_STALE]: t("dev_tag_key_stale") };
-    sel.innerHTML = stores.map((s) => {
-      const n = phoneName(s);
-      return `<option value="${escHtml(s)}" title="${escHtml(s)}">${escHtml(n)}${escHtml(tag[(byDir.get(s) || {}).state] || "")}</option>`;
-    }).join("");
-    if (app.activeStore && stores.includes(app.activeStore)) sel.value = app.activeStore;
-  }
-  function selectStore(p) {
-    if (appMode === "murena" && app.activeStore && p !== app.activeStore) {
-      clearTrace();
-      app.sealedSets = null;
-      sealedMeta = null;
-      lastNewsMs = 0;
-      clearDays();
-      app.activeStore = p;
-      refreshOverlays();
-    }
-    app.activeStore = p;
-    updateLiveBtn();
-    hiddenDevices.delete(p);
-    setDevTitle("\u{1F438} " + deviceTitle(p));
-    const sel = $("deviceSelect");
-    if (sel && [...sel.options].some((o) => o.value === p)) sel.value = p;
-    showStore(p).then(refreshOverlays);
-  }
   function snapshotText(entry, file, hasStatus = false, storeNode = null) {
     const env = entry.env;
     const at = env && env.exportedAt ? fmtTs(env.exportedAt) : fmtTs(file.mtime);
@@ -8132,7 +8737,7 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
       if (app.activeStore === storePath) {
         clearTrace();
         app.sealedSets = null;
-        sealedMeta = null;
+        app.sealedMeta = null;
         clearDays();
         setDevTitle("\u{1F438} " + deviceTitle(storePath));
       }
@@ -8153,8 +8758,8 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
         if (app.activeStore === storePath) {
           clearTrace();
           app.sealedSets = null;
-          sealedMeta = null;
-          lastNewsMs = 0;
+          app.sealedMeta = null;
+          app.lastNewsMs = 0;
           clearDays();
           removeOverlay(storePath);
           renderStatusBox();
@@ -8181,9 +8786,9 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     }
     if (app.activeStore !== storePath || appMode !== "murena") return;
     const changed = app.sealedSets !== entry.sets;
-    sealedMeta = entry.env;
+    app.sealedMeta = entry.env;
     app.sealedSets = entry.sets;
-    lastNewsMs = newsTimeOf(entry, file || {});
+    app.lastNewsMs = newsTimeOf(entry, file || {});
     deviceInfo.set(storePath, { env: entry.env, deltas: entry.deltas });
     rememberName(storePath, { env: entry.env, deltas: entry.deltas });
     if (changed || !traceLayer) await drawTraceSetsBusy(app.sealedSets);
@@ -8196,182 +8801,6 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     const olderNow = sealReader.olderNote(pr, storeNode);
     if (olderNow !== older && app.activeStore === storePath && appMode === "murena") setStatus(line + olderNow, olderNow ? "err" : "ok");
   }
-  var hiddenDevices = /* @__PURE__ */ new Set();
-  var deviceInfo = /* @__PURE__ */ new Map();
-  var overlays = /* @__PURE__ */ new Map();
-  function baseLabel(dir) {
-    return phoneName(dir);
-  }
-  function deviceLabel(dir) {
-    const b = baseLabel(dir);
-    const dup = app.pairings.some((x) => dirOf2(x.sealedPath) !== dir && baseLabel(dirOf2(x.sealedPath)) === b);
-    return dup ? b + " \xB7 " + (dir.split("/").pop() || "").slice(0, 4) : b;
-  }
-  var mainHidden = () => appMode === "murena" && !!app.activeStore && hiddenDevices.has(app.activeStore);
-  function removeOverlay(dir) {
-    const o = overlays.get(dir);
-    if (o && map.hasLayer(o.layer)) map.removeLayer(o.layer);
-    overlays.delete(dir);
-  }
-  function clearOverlays() {
-    for (const d of [...overlays.keys()]) removeOverlay(d);
-  }
-  function drawOverlay(dir, sets) {
-    const old = overlays.get(dir);
-    if (old && map.hasLayer(old.layer)) map.removeLayer(old.layer);
-    const pts = toPtsLocal(applyRange(sets).filtered, rangeNumbers(sets.filtered));
-    const layer = L.layerGroup();
-    if (notePayloadLook(dir, sets.filtered)) queueMicrotask(redrawLooks);
-    if (pts.length) {
-      const st = deviceStyle(dir);
-      if (!isLive(dir)) addHopTrace2(layer, pts, null, st);
-      const cur = currentPosition(pts, showAllPts);
-      const last = cur.point;
-      L.marker([last.lat, last.lon], { icon: frogIcon(st), keyboard: false }).bindPopup(currentMarkerHtml(cur, escHtml(deviceLabel(dir)))).addTo(layer);
-    }
-    overlays.set(dir, { layer, sets, pts });
-    if (appMode === "murena" && !hiddenDevices.has(dir)) layer.addTo(map);
-  }
-  function redrawOverlays() {
-    for (const [dir, o] of [...overlays]) drawOverlay(dir, o.sets);
-  }
-  async function refreshOverlays() {
-    if (appMode !== "murena" || !app.scanData) return;
-    const dirs = new Set(app.pairings.map((x) => dirOf2(x.sealedPath)));
-    for (const d of [...overlays.keys()]) if (!dirs.has(d) || d === app.activeStore) removeOverlay(d);
-    for (const pr of app.pairings) {
-      const dir = dirOf2(pr.sealedPath);
-      if (dir === app.activeStore) continue;
-      const node = findNode(app.scanData.tree, dir);
-      const file = node && findFile(node, SEALED_NAME);
-      if (Date.now() - ((statusCache.get(dir) || {}).lastPollAt || 0) >= POLL_IDLE_MS) await pollStatus(dir);
-      const status = statusOf(dir);
-      if (!file && !isMinimum(status)) {
-        removeOverlay(dir);
-        continue;
-      }
-      try {
-        const entry = file ? await loader.openSealed(file, pr, node) : NO_BASE;
-        copyState[dir] = "ok";
-        if (appMode !== "murena" || dir === app.activeStore) continue;
-        deviceInfo.set(dir, { env: entry.env, deltas: entry.deltas });
-        rememberName(dir, { env: entry.env, deltas: entry.deltas });
-        const drawn = overlays.get(dir)?.sets, sets = overlaySets(status, entry.sets, drawn);
-        if (!sets) removeOverlay(dir);
-        else if (drawn !== sets) drawOverlay(dir, sets);
-      } catch (e) {
-        if (!isNetworkError(e) && !isOlderCopy(e) && e.name !== "TruncatedSealError") copyState[dir] = "bad";
-      }
-    }
-    applyVisibility();
-  }
-  function applyVisibility() {
-    for (const [dir, o] of overlays) {
-      const show = appMode === "murena" && !hiddenDevices.has(dir);
-      if (show && !map.hasLayer(o.layer)) o.layer.addTo(map);
-      if (!show && map.hasLayer(o.layer)) map.removeLayer(o.layer);
-    }
-    syncModeLayers();
-    for (const l of [app.stepMarker, app.selCircle, replay && replay.marker]) {
-      if (!l) continue;
-      if (mainHidden() && map.hasLayer(l)) map.removeLayer(l);
-      else if (!mainHidden() && !map.hasLayer(l)) l.addTo(map);
-    }
-    syncParking();
-    renderStatusBox();
-    renderDeviceList();
-  }
-  function setDeviceVisible(dir, on) {
-    if (on) hiddenDevices.delete(dir);
-    else hiddenDevices.add(dir);
-    applyVisibility();
-  }
-  function phoneEntries() {
-    const scanOk = !!(app.davConnected && app.scanData && app.scanData.tree && app.scanData.root !== t("not_connected"));
-    const dirsOf = scanOk ? [.../* @__PURE__ */ new Set([...collectStores(app.scanData.tree), ...app.pairings.map((x) => dirOf2(x.sealedPath)).filter((d) => {
-      const n = findNode(app.scanData.tree, d);
-      return n && n.type === "dir";
-    })])] : [];
-    const folders = dirsOf.map((dir) => {
-      const n = findNode(app.scanData.tree, dir);
-      return { dir, hasCopy: !!(n && findFile(n, SEALED_NAME)) };
-    });
-    return classifyPhones({ folders, pairingDirs: app.pairings.map((x) => dirOf2(x.sealedPath)), copyState, scanOk, minimumDirs: app.pairings.map((x) => dirOf2(x.sealedPath)).filter((d) => isMinimum(statusOf(d))) });
-  }
-  var hasLivePair = () => phoneEntries().some((e) => e.paired);
-  function renderPhonesDiag() {
-    const el = $("phonesDiag");
-    if (!el) return;
-    const lines = phoneEntries().map((e) => diagnosticLine(e, nameSource(e.dir, nameSources(e.dir), deviceNames, customNames)));
-    el.textContent = lines.length ? lines.join("\n") : t("diag_none");
-  }
-  var EXTRA_TEXT = {
-    [STATE.NOT_PAIRED]: t("phone_not_paired"),
-    [STATE.COPY_MISSING]: t("phone_copy_missing"),
-    [STATE.KEY_STALE]: t("phone_key_stale"),
-    [STATE.GONE]: t("phone_gone")
-  };
-  function renderDeviceList() {
-    const sec = $("devicesSection"), host = $("deviceList");
-    if (!sec || !host) return;
-    const entries = phoneEntries();
-    sec.hidden = !entries.length;
-    renderPhonesDiag();
-    const when = (iso) => {
-      const d = new Date(iso);
-      return isNaN(d) ? "" : d.toLocaleString(dateLocale(), { hour12: false, dateStyle: "short", timeStyle: "short" });
-    };
-    const extra = entries.filter((e) => !e.paired).map((e) => {
-      const label = e.state === STATE.GONE ? phoneName(e.dir) : deviceLabel(e.dir);
-      const action = e.state === STATE.NOT_PAIRED ? `<button class="dev-pair mini" title="${escHtml(t("btn_pair_short_title"))}">${escHtml(t("btn_pair_short"))}</button>` : `<button class="dev-forget mini" title="${escHtml(t("btn_forget_short_title"))}">${escHtml(t("btn_forget_short"))}</button>`;
-      return `<li class="dev-extra" data-dir="${escHtml(e.dir)}"><span class="dev-txt"><b>${escHtml(label)}</b><small>${escHtml(EXTRA_TEXT[e.state] || "")}</small></span>${action}<button class="dev-rename" title="${escHtml(t("rename_title"))}" aria-label="${escHtml(t("rename_aria", { name: label }))}">\u270E</button></li>`;
-    }).join("");
-    host.innerHTML = entries.filter((e) => e.paired).map((e) => e.dir).sort().map((dir) => {
-      const st = deviceStyle(dir);
-      const env = deviceInfo.get(dir)?.env;
-      const hidden = hiddenDevices.has(dir);
-      const main = dir === app.activeStore;
-      const label = deviceLabel(dir);
-      const sub = [main ? t("dev_selected") : "", st.name, isMinimum(statusOf(dir)) ? t("data_mode_short") : env && env.exportedAt ? t("dev_as_of", { at: when(env.exportedAt) }) : ""].filter(Boolean).join(" \xB7 ");
-      return `<li class="dev-row${hidden ? " off" : ""}${main ? " main" : ""}" data-dir="${escHtml(dir)}">
-      <button class="dev-eye" aria-pressed="${!hidden}" title="${escHtml(t(hidden ? "dev_show_title" : "dev_hide_title"))}" aria-label="${escHtml(t(hidden ? "dev_show_aria" : "dev_hide_aria", { name: label }))}">${hidden ? "\u{1F648}" : "\u{1F441}"}</button>
-      <button class="dev-rename" title="${escHtml(t("rename_title"))}" aria-label="${escHtml(t("rename_aria", { name: label }))}">\u270E</button>
-      <button class="dev-pick" title="${escHtml(t("dev_pick_title"))}">${frogSvg(st, 30, 27)}<span class="dev-txt"><b>${escHtml(label)}</b><small>${escHtml(sub)}</small></span></button>
-    </li>`;
-    }).join("") + extra;
-  }
-  var renamingDir = null;
-  function openRename(dir) {
-    renamingDir = dir;
-    $("renameInput").value = customNames[dir] || "";
-    $("renameInput").placeholder = isUnnamed(dir, nameSources(dir), deviceNames, customNames) ? t("rename_placeholder") : phoneName(dir);
-    $("renameForm").hidden = false;
-    $("renameInput").focus();
-  }
-  function closeRename() {
-    renamingDir = null;
-    $("renameForm").hidden = true;
-  }
-  $("renameForm").onsubmit = (e) => {
-    e.preventDefault();
-    if (renamingDir) saveCustomName(renamingDir, $("renameInput").value);
-    closeRename();
-  };
-  $("renameCancel").onclick = closeRename;
-  $("renameFolderBtn").onclick = () => {
-    const s = $("deviceSelect").value || app.activeStore;
-    if (s) openRename(s);
-  };
-  $("deviceList").onclick = (e) => {
-    const li = e.target.closest(".dev-row, .dev-extra");
-    if (!li) return;
-    const dir = li.dataset.dir;
-    if (e.target.closest(".dev-forget")) forgetPhone(dir, t("forgot_unpaired"));
-    else if (e.target.closest(".dev-pair")) openPairModal();
-    else if (e.target.closest(".dev-rename")) openRename(dir);
-    else if (e.target.closest(".dev-eye")) setDeviceVisible(dir, hiddenDevices.has(dir));
-    else if (e.target.closest(".dev-pick")) selectStore(dir);
-  };
   var appMode = "murena";
   var liveTimer = null;
   function startLive() {
@@ -8464,38 +8893,11 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     $("viewStats") && ($("viewStats").onclick = () => showView("stats"));
   }
   $("refreshBtn").onclick = () => {
-    forcePoll = true;
+    app.forcePoll = true;
     refreshScan();
   };
   setupTabs();
   setupViewTabs();
-  $("deviceSelect").onchange = (e) => {
-    if (e.target.value) selectStore(e.target.value);
-  };
-  function updateDeviceButtons() {
-    const b = $("forgetDeviceBtn");
-    if (b) b.hidden = !(app.activeStore && pairingFor(app.activeStore));
-  }
-  $("liveBtn").onclick = () => {
-    if (!app.activeStore || appMode !== "murena") return;
-    app.viewPrefs = withMode(app.viewPrefs, app.activeStore, isLive(app.activeStore) ? VIEW_TRACE : VIEW_LIVE);
-    savePrefs();
-    updateLiveBtn();
-    syncParking();
-    if (isLive(app.activeStore) && viewMode !== "filtered") setViewMode("filtered");
-    app.followPosition = false;
-    camera.request("open");
-    if (lastSets) drawTraceSets(lastSets);
-    redrawOverlays();
-  };
-  $("parkMergeM").onchange = () => {
-    app.viewPrefs = withParkingMerge(app.viewPrefs, $("parkMergeM").value);
-    $("parkMergeM").value = app.viewPrefs.parkingMergeM;
-    savePrefs();
-    syncParking();
-  };
-  $("parkMergeM").value = app.viewPrefs.parkingMergeM;
-  $("exportGpxRange").onclick = () => exportRange();
   function toggleDock(cls) {
     document.body.classList.toggle(cls);
     setTimeout(() => map.invalidateSize(), 60);
@@ -8548,7 +8950,7 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     await savePairings();
     clearTrace();
     app.sealedSets = null;
-    sealedMeta = null;
+    app.sealedMeta = null;
     clearDays();
     app.activeStore = app.paired ? dirOf2(app.paired.sealedPath) : null;
     updatePairHint();
@@ -8574,7 +8976,7 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     app.davConnected = false;
     app.lastDavCreds = null;
     app.sealedSets = null;
-    sealedMeta = null;
+    app.sealedMeta = null;
     app.activeStore = null;
     clearDays();
     loader.forgetAll();
@@ -8587,398 +8989,5 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     setStatus(t("forgot_account"), "ok");
     if (!await told) setStatus(t("forgot_account") + " " + t("signin_left"), "err");
   };
-  var deviceIdOf = (dir) => dir.split("/").pop();
-  var watch = { dir: null, lease: newLease(), lastTryAt: 0, notice: "" };
-  var statusCache = /* @__PURE__ */ new Map();
-  var forcePoll = false;
-  var statusBusy = false;
-  var watchMarker = null;
-  var lastNewsMs = 0;
-  function statusSentenceOf(ev) {
-    if (!ev) return "";
-    const params = { ...ev.params };
-    if (params.laststate) params.laststate = t(params.laststate);
-    return t(ev.key, params);
-  }
-  function applyCurrentDim(ev, m = app.currentFrog) {
-    if (!m) return;
-    const notCurrent = !!(ev && ev.notCurrent);
-    const sentence = statusSentenceOf(ev);
-    const el = m.getElement && m.getElement();
-    if (el) {
-      el.classList.toggle("not-current", notCurrent);
-      let badge = el.querySelector(".frog-badge");
-      if (ev && ev.badge) {
-        const text2 = t("status_warning", { text: sentence });
-        if (!badge) {
-          badge = document.createElement("span");
-          badge.className = "frog-badge";
-          badge.setAttribute("role", "img");
-          badge.textContent = "!";
-          el.appendChild(badge);
-        }
-        badge.setAttribute("aria-label", text2);
-        badge.title = text2;
-      } else if (badge) badge.remove();
-    }
-    const pop = m.getPopup && m.getPopup();
-    if (pop) {
-      if (m._origPopup === void 0) m._origPopup = pop.getContent();
-      const base = notCurrent && typeof m._origPopup === "string" ? m._origPopup.replace(escHtml(t("current_position")), escHtml(t("status_not_current"))) : m._origPopup;
-      pop.setContent(typeof base === "string" && sentence ? `${base}<p class="popup-status ${escHtml(ev.tone)}">${escHtml(sentence)}</p>` : base);
-    }
-  }
-  function newsTimeOf(entry, file) {
-    const env = entry.env;
-    const base = Date.parse(env && env.exportedAt) || Date.parse(file.mtime) || 0;
-    const deltas = entry.deltas.map((d) => Date.parse(d.exportedAt || "")).filter(Number.isFinite);
-    return Math.max(base, ...deltas);
-  }
-  var watchPath = (dir) => dir + "/" + WATCH_FILE;
-  async function watchWrite() {
-    const dir = watch.dir, pr = pairingFor(dir);
-    if (!pr) throw new Error("not paired");
-    watch.lastTryAt = Date.now();
-    const req = buildRequest(Date.now(), watch.lease.lastIssuedAt);
-    const bytes = await sealWatchFile(KIND_REQUEST, req, pr.passphrase, deviceIdOf(dir));
-    const r = await apiFetch("/api/webdav/file?path=" + encodeURIComponent(watchPath(dir)), { method: "PUT", body: bytes });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    watch.lease = leaseWritten(watch.lease, Date.now(), req);
-  }
-  async function watchDelete(dir, keepalive = false) {
-    try {
-      await apiFetch("/api/webdav/file?path=" + encodeURIComponent(watchPath(dir)), { method: "DELETE", keepalive });
-    } catch (e) {
-    }
-  }
-  async function watchStopNow(reason) {
-    const r = leaseStop(watch.lease, reason);
-    watch.lease = r.st;
-    if (r.action === "delete") await watchDelete(watch.dir);
-  }
-  async function pollStatus(dir) {
-    const pr = pairingFor(dir);
-    const c = statusCache.get(dir) || { etag: null, status: null, lastPollAt: 0 };
-    const wasMinimum = isMinimum(c.status);
-    c.lastPollAt = Date.now();
-    statusCache.set(dir, c);
-    if (!pr) return;
-    try {
-      const r = await apiFetch("/api/webdav/file?path=" + encodeURIComponent(dir + "/" + STATUS_FILE), { cache: "no-store", headers: c.etag ? { "If-None-Match": c.etag } : {} });
-      if (r.status === 304) return;
-      if (r.status === 404) {
-        c.status = null;
-        c.etag = null;
-        return;
-      }
-      if (!r.ok) return;
-      const obj = await openWatchFile(new Uint8Array(await r.arrayBuffer()), KIND_STATUS, pr.passphrase, deviceIdOf(dir));
-      c.etag = r.headers.get("ETag") || null;
-      if (obj) {
-        c.status = pickStatus(c.status, obj);
-        rememberName(dir, { status: c.status });
-      }
-    } catch (e) {
-    } finally {
-      if (isMinimum(c.status) !== wasMinimum) {
-        renderDeviceSelect();
-        updatePairHint();
-        refreshScan({ ifIdle: true });
-      }
-    }
-  }
-  var statusOf = (dir) => (statusCache.get(dir) || {}).status || null;
-  function removeWatchMarker() {
-    if (watchMarker) {
-      map.removeLayer(watchMarker);
-      watchMarker = null;
-    }
-  }
-  var lastPtMemo = { sets: null, t: 0 };
-  function lastPointMs() {
-    if (lastPtMemo.sets !== app.sealedSets) lastPtMemo = { sets: app.sealedSets, t: app.sealedSets && app.sealedSets.filtered.length ? latestFeatureTime(app.sealedSets.filtered) : 0 };
-    return lastPtMemo.t;
-  }
-  var centredOn = null;
-  function updateWatchMarker(dir, status) {
-    const fix = dir === app.activeStore ? shownFix(status) : null;
-    const lastPt = lastPointMs();
-    if (centredOn !== dir) centredOn = null;
-    if (!fix || fix.t <= lastPt || appMode !== "murena" || mainHidden()) {
-      removeWatchMarker();
-      return;
-    }
-    if (watchMarker && watchMarker._fixT === fix.t) return;
-    removeWatchMarker();
-    const st = deviceStyle(dir);
-    const acc = fix.accM ? `, \xB1${Math.round(fix.accM)} m` : "";
-    const g = L.layerGroup();
-    const m = L.marker([fix.lat, fix.lon], { icon: frogIcon(st), keyboard: false }).addTo(g);
-    m.bindPopup(`<b>${escHtml(t(isMinimum(status) ? "current_position" : "watch_fix_title"))}</b><br>${escHtml(t("watch_fix_popup", { at: fmtClock(fix.t), acc }))}`);
-    if (fix.accM) L.circle([fix.lat, fix.lon], { radius: fix.accM, color: st.arc, opacity: 0.35, fillOpacity: 0.06 }).addTo(g);
-    g.addTo(map);
-    g._fixT = fix.t;
-    g._pin = m;
-    watchMarker = g;
-    if (isMinimum(status) && !centredOn) {
-      centredOn = dir;
-      map.setView([fix.lat, fix.lon], Math.max(map.getZoom(), 14), { animate: false });
-    } else if (app.followPosition) map.panTo([fix.lat, fix.lon]);
-  }
-  function watchLineText(view) {
-    const now = Date.now();
-    switch (view.name) {
-      case "sent":
-        return t("watch_sent", { at: fmtClock(view.sentAt, now), every: fmtSpan(5 * 6e4) }) + " " + t("watch_slow");
-      case "answered":
-        return t("watch_answered", { at: fmtClock(view.answeredAt || view.sentAt, now) }) + " " + t("watch_until", { until: fmtClock(view.until, now) });
-      case "no_answer":
-        return t("watch_no_answer", { minutes: Math.round(LEASE_MS / 6e4) });
-      case "refused":
-        return t("watch_refused");
-      case "rate_limited":
-        return t("watch_rate_limited");
-      case "expired":
-        return t("watch_expired");
-      case "stopped":
-        return t("watch_stopped");
-      default:
-        return "";
-    }
-  }
-  function renderStatusBox() {
-    const box = $("phoneStatus");
-    const dir = app.activeStore;
-    const show = appMode === "murena" && app.davConnected && !!dir && !!pairingFor(dir);
-    box.hidden = !show;
-    if (!show) {
-      removeWatchMarker();
-      return;
-    }
-    const status = statusOf(dir);
-    const seenP = filteredPtsArr.length ? currentPosition(filteredPtsArr, showAllPts).point : null;
-    const minimum = isMinimum(status), oldTrace = isOldTrace(status, lastPointMs());
-    const lastSeenMs = Math.max(seenP ? Date.parse(seenP.dts || seenP.ts) || seenP.t || 0 : 0, minimum && shownFix(status)?.t || 0);
-    const ev = evaluateStatus(status, { nowMs: Date.now(), lastNewsMs, lastSeenMs });
-    applyCurrentDim(oldTrace ? oldTraceNote(fmtTs(lastPointMs())) : ev);
-    const mine = watch.dir === dir;
-    const answer = mine ? answerFor(watch.lease, status) : null;
-    const view = mine ? leaseView(watch.lease, Date.now(), answer) : { name: "idle" };
-    $("watchLine").textContent = watch.notice || watchLineText(view);
-    const btn = $("watchBtn");
-    const on = mine && watch.lease.active;
-    btn.textContent = "\u{1F4CD} " + t(on ? "watch_button_stop" : "watch_button");
-    btn.setAttribute("aria-pressed", String(on));
-    btn.title = t("watch_button_hint");
-    updateWatchMarker(dir, ev && ev.notCurrent && !minimum ? null : status);
-    if (minimum && watchMarker) applyCurrentDim(ev, watchMarker._pin);
-  }
-  async function statusTick() {
-    if (statusBusy) return;
-    statusBusy = true;
-    try {
-      const dir = app.activeStore;
-      const usable = appMode === "murena" && app.davConnected && !!dir && !!pairingFor(dir);
-      if (watch.lease.active && (!usable || watch.dir !== dir)) await watchStopNow("stopped");
-      if (usable) {
-        const c = statusCache.get(dir) || { lastPollAt: 0 };
-        const every = watch.lease.active ? POLL_WATCHING_MS : POLL_IDLE_MS;
-        const now = Date.now();
-        if (forcePoll && now - c.lastPollAt >= 4e3 || now - c.lastPollAt >= every) {
-          forcePoll = false;
-          await pollStatus(dir);
-        }
-        if (watch.lease.active) {
-          const r = leaseTick(watch.lease, Date.now(), answerFor(watch.lease, statusOf(dir)));
-          watch.lease = r.st;
-          if (r.action === "delete") await watchDelete(watch.dir);
-          else if (r.action === "write" && Date.now() - watch.lastTryAt >= MIN_WRITE_GAP_MS) {
-            try {
-              await watchWrite();
-              watch.notice = "";
-            } catch (e) {
-              watch.notice = t("watch_write_failed");
-            }
-          }
-        }
-      }
-      renderStatusBox();
-    } finally {
-      statusBusy = false;
-    }
-  }
-  $("watchBtn").onclick = async () => {
-    const dir = app.activeStore;
-    if (watch.lease.active && watch.dir === dir) {
-      watch.notice = "";
-      await watchStopNow("stopped");
-      renderStatusBox();
-      return;
-    }
-    if (!dir || !pairingFor(dir)) return;
-    const r = leaseStart(watch.lease, Date.now());
-    if (r.tooSoon) {
-      watch.notice = t("watch_too_soon");
-      renderStatusBox();
-      return;
-    }
-    watch.notice = "";
-    watch.dir = dir;
-    watch.lease = r.st;
-    try {
-      await watchWrite();
-    } catch (e) {
-      watch.lease = { ...newLease(), lastIssuedAt: watch.lease.lastIssuedAt, lastWriteAt: watch.lease.lastWriteAt };
-      watch.notice = t("watch_write_failed");
-    }
-    const c = statusCache.get(dir);
-    if (c) c.lastPollAt = Date.now();
-    renderStatusBox();
-  };
-  setInterval(statusTick, 5e3);
-  window.addEventListener("pagehide", () => {
-    if (watch.lease.active && watch.dir) {
-      watchDelete(watch.dir, true);
-    }
-  });
-  function clearDays() {
-    daysState.dir = null;
-    daysState.reads.clear();
-    daysState.map = /* @__PURE__ */ new Map();
-    daysState.noFiles = true;
-    daysState.parking = null;
-    daysState.phonePos = null;
-    syncParking();
-    daysView?.render();
-    statsView?.render();
-  }
-  function latestPosition(features) {
-    let best = null, bestT = -Infinity, any = null, anyT = -Infinity;
-    for (const f of features || []) {
-      const c = f && f.geometry && f.geometry.coordinates;
-      if (!c || !Number.isFinite(c[0]) || !Number.isFinite(c[1])) continue;
-      const raw = f.properties && f.properties.timestamp;
-      const tt = typeof raw === "number" ? raw : Date.parse(raw || "");
-      if (!Number.isFinite(tt)) continue;
-      const p = { lat: c[1], lon: c[0], f };
-      if (tt > anyT) {
-        anyT = tt;
-        any = p;
-      }
-      if (isDefinitive(p) && tt > bestT) {
-        bestT = tt;
-        best = p;
-      }
-    }
-    const r = best || any;
-    return r ? { lat: r.lat, lon: r.lon } : null;
-  }
-  var daysInFlight = /* @__PURE__ */ new Map();
-  async function loadDays(storePath, storeNode, pr) {
-    if (daysState.dir !== storePath) {
-      daysState.reads.clear();
-      daysState.map = /* @__PURE__ */ new Map();
-      daysState.parking = null;
-      daysState.dir = storePath;
-    }
-    await shareInFlight(daysInFlight, storePath, () => busy.run(t("busy_days"), (task) => loadDaysFiles(storePath, storeNode, pr, task), { errorText: (e) => t("err_days", { error: e.message }), swallow: true }));
-    if (app.activeStore === storePath) {
-      syncParking();
-      daysView?.render();
-      statsView?.render();
-    }
-  }
-  async function loadDaysFiles(storePath, storeNode, pr, task) {
-    daysState.phonePos = latestPosition(app.sealedSets && app.sealedSets.filtered);
-    await loader.readDays(daysState, storeNode, pr, (done, total) => task.progress(t("busy_days_n", { done, total })));
-  }
-  function syncParking() {
-    if (parkingMarker) {
-      map.removeLayer(parkingMarker);
-      parkingMarker = null;
-    }
-    const here = appMode === "murena" && app.activeStore && daysState.dir === app.activeStore;
-    const rec = here && !isMinimum(statusOf(app.activeStore)) ? daysState.parking : null;
-    if (!here || mainHidden()) return;
-    const live = isLive(app.activeStore);
-    const flags = parkingFlags({ record: rec, days: live ? [] : daysState.map.values(), pts: live ? [] : filteredPtsArr });
-    if (!flags.length) return;
-    parkingMarker = L.layerGroup().addTo(map);
-    for (const g of groupFlags(flags, app.viewPrefs.parkingMergeM)) {
-      const n = g.items.length;
-      const icon = L.divIcon({ className: "parking-icon", html: '<span aria-hidden="true">P' + (n > 1 ? "<sup>" + n + "</sup>" : "") + "</span>", iconSize: [26, 26], iconAnchor: [13, 13], popupAnchor: [0, -12] });
-      const m = L.marker([g.lat, g.lon], { icon, keyboard: false, alt: t("map_parking_alt") }).addTo(parkingMarker);
-      const only = n === 1 && g.items[0].exact ? rec : null;
-      m.bindPopup(() => escHtml(only ? parkingPopup(only, daysState.phonePos, (ms) => fmtClock(ms)) : groupPopupText(g, (ms) => fmtClock(ms))));
-    }
-  }
-  function daysModel() {
-    const ok = appMode === "murena" && app.activeStore && daysState.dir === app.activeStore;
-    let latest = "", off = 0;
-    if (ok) {
-      for (const [d, v] of daysState.map) if (d > latest) {
-        latest = d;
-        off = v.tz_offset_min || 0;
-      }
-    }
-    return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, minimum: ok && isMinimum(statusOf(app.activeStore)), today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
-  }
-  function exportPoints() {
-    const feats = lastSets ? lastSets.filtered : filteredPtsArr.map((p) => p.f);
-    return drawnPoints(toPtsLocal(feats), showAllPts);
-  }
-  function downloadText(name, text2) {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([text2], { type: "application/gpx+xml" }));
-    a.download = name;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  }
-  var localOffsetMin = (ms) => -new Date(ms).getTimezoneOffset();
-  function exportDone(name, tracks, nothing) {
-    if (!tracks.length) {
-      setStatus(nothing, "err");
-      return;
-    }
-    downloadText(name, buildGpx(tracks));
-    const parts = tracks.reduce((n, t2) => n + t2.segments.length, 0);
-    setStatus(t("gpx_done", { name, tracks: tracks.length }) + (parts > tracks.length ? t("gpx_parts", { parts }) : "") + t("gpx_local"), "ok");
-  }
-  var BIG_GPX_POINTS = 2e4;
-  function exportBusy(fn) {
-    const n = lastSets ? lastSets.filtered.length : filteredPtsArr.length;
-    return busy.run(
-      t("busy_gpx"),
-      async () => {
-        if (n >= BIG_GPX_POINTS) await nextFrame();
-        fn();
-      },
-      { delayMs: n >= BIG_GPX_POINTS ? 0 : 400, errorText: (e) => t("err_gpx", { error: e.message }), swallow: true }
-    );
-  }
-  function exportDay(day) {
-    return exportBusy(() => exportDone(dayFileName(day), dayTracks(day, exportPoints()), t("gpx_none_day")));
-  }
-  function exportTrip(day, trip) {
-    return exportBusy(() => {
-      const tr = tripTrack(trip, exportPoints(), day.tz_offset_min || 0);
-      exportDone(tripFileName(trip, day.tz_offset_min || 0), tr ? [tr] : [], t("gpx_none_trip"));
-    });
-  }
-  function exportRange() {
-    return exportBusy(() => {
-      const pts = exportPoints();
-      const inside = pointsBetween(pts, rangeFrom, rangeTo);
-      const off = inside.length ? localOffsetMin(inside[0].t) : 0;
-      const tr = rangeTrack(pts, rangeFrom, rangeTo, off);
-      exportDone(tr ? rangeFileName(off, inside[0].t) : "hopmap-trace.gpx", tr ? [tr] : [], t("gpx_none_range"));
-    });
-  }
-  function showRangeOnMap(from, to) {
-    showView("map");
-    setRange(from, to);
-  }
-  daysView = createDaysView({ el: $("daysView"), model: daysModel, actions: { showRange: showRangeOnMap, exportDay, exportTrip, exportRange } });
-  statsView = createStatsView({ el: $("statsView"), model: daysModel });
   boot();
 })();

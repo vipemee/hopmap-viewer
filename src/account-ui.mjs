@@ -3,7 +3,8 @@ import { t } from './i18n/index.mjs';
 import { app } from './state.mjs';
 import { $, apiFetch, setDevTitle, setStatus } from './page.mjs';
 import { stopPairing } from './pairing-ui.mjs';
-import { refreshScan, watch, watchStopNow } from './main.js';
+import { watch, watchStopNow } from './watch-ui.mjs';
+import { refreshScan } from './main.js';
 
 /* ---------- WebDAV connection (step 1 of the pairing modal) ---------- */
 

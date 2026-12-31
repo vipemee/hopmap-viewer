@@ -1,6 +1,7 @@
 /** What several modules of the page read AND change. A variable that only one module changes stays in that module. */
 export const app = {
   sealedSets: null, // {filtered, raw} decrypted from keystore.sealed.viewer
+  sealedMeta: null, // decrypted envelope (exportedAt, device info for the title)
   /* Paired state: the viewer passphrase P (base64url) received from the phone, and the path of the
    * keystore.sealed.viewer it opens. Desktop: kept in the OS keychain; web version: memory only. */
   paired: null, // { passphrase, sealedPath } | null: the most recently paired phone
@@ -23,5 +24,7 @@ export const app = {
   selCircle: null,
   phaseLayer: null, // map layer isolating the points of the clicked phase
   activePhase: -1, // index of the isolated phase, -1 = none
+  forcePoll: false, // the Refresh button asks for a status read right now
+  lastNewsMs: 0, // when the active phone's trace was last uploaded
   currentFrog: null, // marker of the selected phone's current position (dimmed when it is not current)
 };

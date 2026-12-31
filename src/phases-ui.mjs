@@ -6,7 +6,7 @@ import { app } from './state.mjs';
 import { fmtMeters, fmtSec, $, makeActionable, fmtTs, setStatus, kv } from './page.mjs';
 import { map } from './map.mjs';
 import { viewMode, rawPtsArr, filteredPtsArr, syncActivityToggle, traceLayer, rawLayerRef, rejectedLayerRef, syncModeLayers } from './trace-view.mjs';
-import { daysState } from './main.js';
+import { daysState } from './days-ui.mjs';
 
 /* ---------- phases (right dock + Phases page) ----------
  * PHASES v1 (hopmap docs/PHASES.md): the phone decides the activities and the phases; this viewer only reads them.

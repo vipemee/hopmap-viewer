@@ -11,7 +11,8 @@ import { assignStyles } from './looks.mjs';
 import { updateEmptyState } from './trace-view.mjs';
 import { DAV_ROOT, loader, savePairings } from './phone-files.mjs';
 import { hideFolders, updateForgetBtn, forgetLogin, doDavConnect, friendlyDavError, signedIn, showFolders } from './account-ui.mjs';
-import { hasLivePair, updateDeviceButtons, renderDeviceList, collectSealed, appMode, refreshScan } from './main.js';
+import { hasLivePair, updateDeviceButtons, renderDeviceList, collectSealed } from './phones-ui.mjs';
+import { appMode, refreshScan } from './main.js';
 
 /** "Not paired" warning: without pairing, this desktop cannot locate a lost phone. */
 export function updatePairHint() {
