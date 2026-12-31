@@ -1,4 +1,36 @@
 (() => {
+  // node_modules/pond-desktop/src/once.mjs
+  function makeSerialRunner(fn) {
+    let current2 = null;
+    let again = false;
+    return function run({ ifIdle = false } = {}) {
+      if (current2) {
+        if (!ifIdle) again = true;
+        return current2;
+      }
+      current2 = (async () => {
+        try {
+          do {
+            again = false;
+            await fn();
+          } while (again);
+        } finally {
+          current2 = null;
+        }
+      })();
+      return current2;
+    };
+  }
+  function shareInFlight(map2, key, fn) {
+    const running = map2.get(key);
+    if (running) return running;
+    const p = Promise.resolve().then(fn).finally(() => {
+      if (map2.get(key) === p) map2.delete(key);
+    });
+    map2.set(key, p);
+    return p;
+  }
+
   // src/i18n/en.mjs
   var en_default = {
     "pair.err.expired": "The QR code expired before the phone answered. On the phone, open the HopMap menu \u2192 Associated device \u2192 \u201CPair a desktop app\u2026\u201D, check that it is signed in to the same Murena account, then try again.",
@@ -1851,6 +1883,776 @@
     };
   }
 
+  // src/api-fetch.mjs
+  var API_TIMEOUT_MS = 6e4;
+  var NetworkError = class extends Error {
+    constructor(message, status) {
+      super(message);
+      this.name = "NetworkError";
+      if (status != null) this.status = status;
+    }
+  };
+  function isNetworkError(e) {
+    return !!e && (e instanceof NetworkError || e.name === "NetworkError" || e instanceof TypeError && /fetch|network/i.test(e.message));
+  }
+  function makeApiFetch({ fetchImpl, token, timeoutMs = API_TIMEOUT_MS }) {
+    return async function apiFetch2(url, opts = {}) {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), timeoutMs);
+      const outer = opts.signal;
+      if (outer) {
+        if (outer.aborted) ctl.abort();
+        else outer.addEventListener("abort", () => ctl.abort(), { once: true });
+      }
+      try {
+        return await fetchImpl(url, { ...opts, signal: ctl.signal, headers: { "X-HopMap-Client": "1", "X-HopMap-Token": token, ...opts.headers || {} } });
+      } catch (e) {
+        clearTimeout(timer);
+        if (outer && outer.aborted) throw e;
+        if (ctl.signal.aborted) throw new NetworkError(t("err_timeout", { s: Math.round(timeoutMs / 1e3) }));
+        throw new NetworkError(t("err_network", { error: e && e.message ? e.message : e }));
+      }
+    };
+  }
+  async function fetchBytes(apiFetch2, p) {
+    const r = await apiFetch2("/api/webdav/file?path=" + encodeURIComponent(p));
+    if (!r.ok) throw new NetworkError(p + " \u2192 HTTP " + r.status, r.status);
+    try {
+      return new Uint8Array(await r.arrayBuffer());
+    } catch (e) {
+      throw new NetworkError(t("err_interrupted", { path: p }));
+    }
+  }
+
+  // src/trace-display.mjs
+  var COARSE_ACCURACY_M = 100;
+  var SIMPLIFY_TOLERANCE_M = 10;
+  var R = 6371e3;
+  var rad = Math.PI / 180;
+  function distM(a, b) {
+    const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
+    const h2 = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
+    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h2)));
+  }
+  function sortByTime(pts) {
+    return pts.map((p, i) => [p, i]).sort((x, y) => x[0].t - y[0].t || x[1] - y[1]).map((x) => x[0]);
+  }
+  function pointRow(p) {
+    const r = p && p.f && p.f.properties && p.f.properties.row;
+    return Number.isInteger(r) && r > 0 ? r : null;
+  }
+  function numberPoints(sortedPts) {
+    sortedPts.forEach((p, i) => {
+      p.num = pointRow(p) ?? i + 1;
+    });
+    return sortedPts;
+  }
+  var SRC_KEYS = { own_fresh: "src_own_fresh", own_continuous: "src_own_continuous", borrowed: "src_borrowed" };
+  function pointSourceText(p) {
+    const s = p && p.f && p.f.properties && p.f.properties.src;
+    if (typeof s !== "string" || !s.trim()) return "";
+    return Object.hasOwn(SRC_KEYS, s) ? t(SRC_KEYS[s]) : s.trim().slice(0, 40);
+  }
+  function pointClass(p) {
+    const props = p && p.f && p.f.properties || {};
+    const acc = props.accuracy_m;
+    const prov = typeof props.provider === "string" ? props.provider.toLowerCase() : "";
+    return {
+      coarse: typeof acc === "number" && acc > COARSE_ACCURACY_M,
+      nonGps: prov === "network" || prov === "fused"
+    };
+  }
+  function isDefinitive(p) {
+    const c = pointClass(p);
+    return !c.coarse && !c.nonGps;
+  }
+  function drawnPoints(pts, showAll) {
+    return showAll ? pts : pts.filter(isDefinitive);
+  }
+  function findGaps(pts) {
+    const gaps = [];
+    for (let i = 1; i < pts.length; i++) {
+      const r = pts[i] && pts[i].f && pts[i].f.properties && pts[i].f.properties.gap_reason;
+      if (typeof r === "string" && r !== "") gaps.push({ i, dtMs: pts[i].t - pts[i - 1].t, code: r });
+    }
+    return gaps;
+  }
+  function gapMovement(b) {
+    const m = b && b.f && b.f.properties && b.f.properties.gap_movement;
+    const s = typeof m === "string" ? m.toLowerCase() : "";
+    return s === "vehicle" || s === "walking" ? s : "";
+  }
+  function gapLabel(g, a, b, reasonText) {
+    const mv = gapMovement(b);
+    const why = reasonText ? reasonText(g.code) : "";
+    const dur = g.dtMs > 0 ? t("gap_for", { time: fmtDuration(g.dtMs) }) : "";
+    return t("gap_label", { duration: dur, movement: mv ? ", " + t("gap_move_" + mv) : "", why: why ? " (" + why + ")" : "", a: a.num, b: b.num });
+  }
+  function splitAtGaps(pts, gaps) {
+    const cuts = new Set(gaps.map((g) => g.i));
+    const runs = [];
+    let cur = [];
+    pts.forEach((p, i) => {
+      if (cuts.has(i) && cur.length) {
+        runs.push(cur);
+        cur = [];
+      }
+      cur.push(p);
+    });
+    if (cur.length) runs.push(cur);
+    return runs;
+  }
+  function fmtDuration(ms) {
+    const s = Math.round(ms / 1e3);
+    if (s < 90) return `${s} s`;
+    const m = Math.round(s / 60);
+    if (m < 60) return `${m} min`;
+    const h2 = Math.floor(m / 60), r = m % 60;
+    if (h2 < 48) return r ? `${h2} h ${r} min` : `${h2} h`;
+    return t("dur_days", { n: Math.round(h2 / 24) });
+  }
+  function currentPosition(sortedPts, showAll) {
+    for (let i = sortedPts.length - 1; i >= 0; i--) {
+      const p = sortedPts[i];
+      const c = pointClass(p);
+      if (c.coarse) continue;
+      if (!showAll && c.nonGps) continue;
+      return { point: p, index: i, newerIgnored: i < sortedPts.length - 1 ? sortedPts[sortedPts.length - 1] : null };
+    }
+    const last = sortedPts[sortedPts.length - 1] || null;
+    return { point: last, index: sortedPts.length - 1, newerIgnored: null };
+  }
+  function simplifyIndices(pts, tolM = SIMPLIFY_TOLERANCE_M) {
+    const n = pts.length;
+    if (n <= 2) return pts.map((_, i) => i);
+    const lat0 = pts[0].lat;
+    const kx = Math.cos(lat0 * rad) * R * rad, ky = R * rad;
+    const xs = new Float64Array(n), ys = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      xs[i] = pts[i].lon * kx;
+      ys[i] = pts[i].lat * ky;
+    }
+    const keep = new Uint8Array(n);
+    keep[0] = keep[n - 1] = 1;
+    const stack = [0, n - 1];
+    while (stack.length) {
+      const b = stack.pop(), a = stack.pop();
+      if (b <= a + 1) continue;
+      const dx = xs[b] - xs[a], dy = ys[b] - ys[a];
+      const len2 = dx * dx + dy * dy;
+      let maxD = -1, idx = -1;
+      for (let i = a + 1; i < b; i++) {
+        let d;
+        if (len2 === 0) d = Math.hypot(xs[i] - xs[a], ys[i] - ys[a]);
+        else {
+          let t2 = ((xs[i] - xs[a]) * dx + (ys[i] - ys[a]) * dy) / len2;
+          t2 = t2 < 0 ? 0 : t2 > 1 ? 1 : t2;
+          d = Math.hypot(xs[i] - (xs[a] + t2 * dx), ys[i] - (ys[a] + t2 * dy));
+        }
+        if (d > maxD) {
+          maxD = d;
+          idx = i;
+        }
+      }
+      if (maxD > tolM) {
+        keep[idx] = 1;
+        stack.push(a, idx, idx, b);
+      }
+    }
+    const out = [];
+    for (let i = 0; i < n; i++) if (keep[i]) out.push(i);
+    return out;
+  }
+
+  // src/activity-style.mjs
+  var FAMILIES = [
+    { slot: 0, id: "walk", base: "#009E73", light: "#008662", dark: "#08A177" },
+    { slot: 1, id: "run", base: "#D55E00", light: "#833A00", dark: "#DD7C2F" },
+    { slot: 2, id: "bike", base: "#0072B2", light: "#004C76", dark: "#7FB8D8" },
+    { slot: 3, id: "car", base: "#E69F00", light: "#A97500", dark: "#ECB73F" },
+    { slot: 4, id: "public", base: "#CC79A7", light: "#915677", dark: "#CF80AB" },
+    { slot: 5, id: "other", base: null, light: "#4E4E4E", dark: "#BFBFBF" }
+  ];
+  for (const f of FAMILIES) Object.defineProperty(f, "title", { enumerable: true, get: () => t("family_" + f.id) });
+  var canonicalMode = (mode) => mode === "car" || mode === "other_vehicle" ? "vehicle" : mode;
+  var FAMILY_OF = {
+    walk: "walk",
+    run: "run",
+    bike: "bike",
+    vehicle: "car",
+    // the family keeps its id (CSS --act-car); its title is "Vehicle"
+    train: "public",
+    bus: "public",
+    tram: "public",
+    other: "other",
+    unknown: "other"
+  };
+  var BY_ID = new Map(FAMILIES.map((f) => [f.id, f]));
+  var OTHER = BY_ID.get("other");
+  function familyOf(word) {
+    const mode = canonicalMode(word);
+    const id = typeof mode === "string" && Object.prototype.hasOwnProperty.call(FAMILY_OF, mode) ? FAMILY_OF[mode] : "other";
+    return BY_ID.get(id) || OTHER;
+  }
+  var colorOfFamily = (family, theme = "light") => theme === "dark" ? family.dark : family.light;
+  var colorOf = (mode, theme = "light") => colorOfFamily(familyOf(mode), theme);
+  function cssVars(theme = "light") {
+    return Object.fromEntries(FAMILIES.map((f) => ["--act-" + f.id, colorOfFamily(f, theme)]));
+  }
+  function applyPalette(el, theme = "light") {
+    const root = el || (typeof document !== "undefined" ? document.documentElement : null);
+    if (!root) return;
+    for (const [k, v] of Object.entries(cssVars(theme))) root.style.setProperty(k, v);
+  }
+
+  // src/days.mjs
+  var DAYS_DIR = "days";
+  var DAYS_KIND = "hopmap-days";
+  var PARKING_FILE = "parking.sealed";
+  var PARKING_KINDS = ["parking", "hopmap-parking"];
+  var noDaysLine = () => t("days_none");
+  var HIST_TOP_BIN = 150;
+  var isNum = (x) => typeof x === "number" && Number.isFinite(x);
+  var two = (n) => String(n).padStart(2, "0");
+  var DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+  function parseMonthName(name) {
+    const m = /^(\d{4}-(?:0[1-9]|1[0-2]))\.sealed$/.exec(String(name || ""));
+    return m ? m[1] : null;
+  }
+  function dayFilesFor(storeNode) {
+    if (!storeNode) return [];
+    const dir = (storeNode.children || []).find((c) => c.type === "dir" && c.name === DAYS_DIR);
+    if (!dir) return [];
+    return (dir.children || []).filter((c) => c.type === "file").map((c) => ({ node: c, month: parseMonthName(c.name) })).filter((x) => x.month).sort((a, b) => a.month < b.month ? -1 : a.month > b.month ? 1 : 0).map((x) => x.node);
+  }
+  function parkingFileFor(storeNode) {
+    if (!storeNode) return null;
+    return (storeNode.children || []).find((c) => c.type === "file" && c.name === PARKING_FILE) || null;
+  }
+  function readMonth(env) {
+    if (!env || typeof env !== "object" || env.kind !== DAYS_KIND) return null;
+    if (env.v !== 1) return null;
+    if (!Array.isArray(env.days)) return null;
+    return { month: typeof env.month === "string" ? env.month : "", seq: isNum(env.seq) ? env.seq : 0, days: env.days };
+  }
+  function keepNewer(prev, next) {
+    if (!prev) return next;
+    if (!next) return prev;
+    return next.seq >= prev.seq ? next : prev;
+  }
+  async function syncMonthReads({ files, reads, cache, passphrase, load, isFinal = () => true, onLoad = () => {
+  } }) {
+    const live = new Set(files.map((f) => f.path));
+    for (const k of [...reads.keys()]) if (!live.has(k)) {
+      reads.delete(k);
+      delete cache[k];
+    }
+    for (const f of files) {
+      const c = cache[f.path];
+      if (c && c.mtime === f.mtime && c.passphrase === passphrase) {
+        if (c.read) reads.set(f.path, keepNewer(reads.get(f.path), c.read));
+        else reads.delete(f.path);
+        continue;
+      }
+      onLoad(f);
+      try {
+        const read = await load(f);
+        cache[f.path] = { mtime: f.mtime, passphrase, read };
+        if (read) reads.set(f.path, keepNewer(reads.get(f.path), read));
+        else reads.delete(f.path);
+      } catch (e) {
+        if (isFinal(e)) {
+          cache[f.path] = { mtime: f.mtime, passphrase, read: null };
+          reads.delete(f.path);
+        } else if (c && c.read && c.passphrase === passphrase) reads.set(f.path, keepNewer(reads.get(f.path), c.read));
+      }
+    }
+  }
+  function validDay(d) {
+    return !!d && typeof d === "object" && d.v === 1 && typeof d.date === "string" && DAY_RE.test(d.date) && d.empty !== true;
+  }
+  function mergeDays(months) {
+    const out = /* @__PURE__ */ new Map();
+    for (const m of months || []) {
+      if (!m) continue;
+      for (const d of m.days || []) {
+        if (!validDay(d)) continue;
+        const prev = out.get(d.date);
+        const better = !prev || (d.rev || 0) > (prev.rev || 0) || (d.rev || 0) === (prev.rev || 0) && (d.builtAt || 0) >= (prev.builtAt || 0);
+        if (better) out.set(d.date, d);
+      }
+    }
+    return out;
+  }
+  function tzOf(day) {
+    return day && isNum(day.tz_offset_min) ? day.tz_offset_min : 0;
+  }
+  function clockTz(ms, offMin) {
+    if (!isNum(ms)) return "";
+    const d = new Date(ms + (offMin || 0) * 6e4);
+    return two(d.getUTCHours()) + ":" + two(d.getUTCMinutes());
+  }
+  function dateTz(ms, offMin) {
+    const d = new Date(ms + (offMin || 0) * 6e4);
+    return d.getUTCFullYear() + "-" + two(d.getUTCMonth() + 1) + "-" + two(d.getUTCDate());
+  }
+  var dayNum = (date) => {
+    const m = DAY_RE.exec(date);
+    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 864e5 : NaN;
+  };
+  var daysBetween = (a, b) => dayNum(b) - dayNum(a);
+  function dayStartMs(date, offMin) {
+    return dayNum(date) * 864e5 - (offMin || 0) * 6e4;
+  }
+  function dayRange(day, nextOffMin) {
+    const s = dayStartMs(day.date, tzOf(day));
+    const nextDate = new Date(dayNum(day.date) * 864e5 + 864e5).toISOString().slice(0, 10);
+    return { from: s, to: dayStartMs(nextDate, isNum(nextOffMin) ? nextOffMin : tzOf(day)) - 1 };
+  }
+  function dayName(date, today) {
+    const diff = today ? daysBetween(date, today) : NaN;
+    if (diff === 0) return t("days_today");
+    if (diff === 1) return t("days_yesterday");
+    const m = DAY_RE.exec(date);
+    if (!m) return date;
+    const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+    return `${t("date_wd_" + d.getUTCDay())} ${+m[3]} ${t("date_mo_" + (+m[2] - 1))}`;
+  }
+  function todayIn(nowMs, offMin) {
+    return dateTz(nowMs, offMin);
+  }
+  function fmtDist(m) {
+    if (!isNum(m) || m < 0) return "";
+    if (m < 1e3) return Math.round(m) + " m";
+    return num(m / 1e3 >= 100 ? Math.round(m / 1e3) : Math.round(m / 100) / 10) + " km";
+  }
+  function fmtSecs(s) {
+    if (!isNum(s) || s < 0) return "";
+    if (s < 90) return Math.round(s) + " s";
+    const m = Math.round(s / 60);
+    if (m < 60) return m + " min";
+    const h2 = Math.floor(m / 60), r = m % 60;
+    return r ? `${h2} h ${r} min` : `${h2} h`;
+  }
+  var fmtInt = int;
+  var MODE_KEYS = ["walk", "run", "bike", "vehicle", "train", "bus", "tram", "other"];
+  function modeKey(word) {
+    const m = canonicalMode(word);
+    return typeof m === "string" && MODE_KEYS.includes(m) ? m : "other";
+  }
+  function modeLabel(m) {
+    return t("mode_" + modeKey(m));
+  }
+  function effectiveMode(trip) {
+    return canonicalMode(trip && typeof trip.mode_user === "string" && trip.mode_user ? trip.mode_user : trip && trip.mode_guess);
+  }
+  function partsOf(trip) {
+    const p = trip && trip.parts;
+    return typeof p === "number" && Number.isInteger(p) && p > 1 && p < 1e3 ? p : 1;
+  }
+  var isGuessed = (trip) => !(trip && typeof trip.mode_user === "string" && trip.mode_user);
+  function tripTitle(trip) {
+    return modeLabel(effectiveMode(trip)) + (isGuessed(trip) ? t("days_guess_mark") : "");
+  }
+  function isGapOnly(trip) {
+    return !!trip && !(trip.moving_s > 0) && !(trip.distance_m > 0) && Array.isArray(trip.gaps) && trip.gaps.length >= 1;
+  }
+  var realTrips = (day) => (Array.isArray(day.trips) ? day.trips : []).filter((t2) => t2 && isNum(t2.start) && isNum(t2.end) && !isGapOnly(t2));
+  function stillDayText(day, atLeast) {
+    const stays = (Array.isArray(day.stays) ? day.stays : []).filter((x) => x && isNum(x.start) && isNum(x.end));
+    if (stays.length === 1 && !atLeast) {
+      const x = stays[0];
+      if (x.cont === true || x.end - x.start >= 20 * 36e5) return t("days_place_all_day", { place: isNum(x.place) ? t("days_place", { n: x.place }) : t("days_place_unnamed") });
+    }
+    return t(atLeast ? "days_at_least_no_trip" : "days_no_trip");
+  }
+  function dayActivities(day) {
+    const acc = /* @__PURE__ */ new Map();
+    const add = (mode, sec, m, trips) => {
+      const f = familyOf(mode);
+      const cur = acc.get(f.id) || { id: f.id, title: f.title, slot: f.slot, s: 0, m: 0, trips: 0 };
+      cur.s += sec;
+      cur.m += m;
+      cur.trips += trips;
+      acc.set(f.id, cur);
+    };
+    const bm = day && day.byMode && typeof day.byMode === "object" ? Object.entries(day.byMode) : [];
+    if (bm.length) {
+      for (const [mode, v] of bm) if (v && typeof v === "object") add(mode, isNum(v.s) ? v.s : 0, isNum(v.m) ? v.m : 0, isNum(v.trips) ? v.trips : 0);
+    } else {
+      for (const trip of realTrips(day || {})) {
+        add(effectiveMode(trip), isNum(trip.moving_s) && trip.moving_s > 0 ? trip.moving_s : (trip.end - trip.start) / 1e3, isNum(trip.distance_m) ? trip.distance_m : 0, 1);
+      }
+    }
+    return FAMILIES.map((f) => acc.get(f.id)).filter((x) => x && (x.s > 0 || x.m > 0));
+  }
+  function dayRows(daysMap, today) {
+    const rows = [];
+    for (const [date, day] of daysMap) {
+      const t2 = day.totals || {};
+      const atLeast = day.atLeast === true;
+      const steps = isNum(day.steps) && day.steps > 0 ? day.steps : null;
+      const dist = isNum(t2.distance_m) ? t2.distance_m : 0, moving = isNum(t2.moving_s) ? t2.moving_s : 0;
+      const parts = [];
+      if (dist > 0 || moving > 0) parts.push((atLeast ? t("days_at_least_sp") : "") + t("days_in_transit", { dist: fmtDist(dist), time: fmtSecs(moving) }));
+      else parts.push(stillDayText(day, atLeast));
+      if (steps != null) parts.push(t("days_steps", { n: fmtInt(steps) }));
+      rows.push({ date, name: dayName(date, today), text: parts.join(" - "), atLeast, steps, day });
+    }
+    rows.sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+    return rows;
+  }
+  function dayTimeline(day) {
+    const off = tzOf(day);
+    const rows = [];
+    const span = (a, b) => clockTz(a, off) + " - " + clockTz(b, off);
+    for (const s of Array.isArray(day.stays) ? day.stays : []) {
+      if (!s || !isNum(s.start) || !isNum(s.end)) continue;
+      const label = isNum(s.place) ? t("days_place", { n: s.place }) : t("days_place_unnamed");
+      rows.push({ kind: "stay", start: s.start, end: s.end, key: "stay:" + s.start, label, when: span(s.start, s.end), text: `${label}  ${span(s.start, s.end)}` });
+    }
+    for (const t2 of Array.isArray(day.trips) ? day.trips : []) {
+      if (!t2 || !isNum(t2.start) || !isNum(t2.end)) continue;
+      if (isGapOnly(t2)) continue;
+      const partial = Array.isArray(t2.gaps) && t2.gaps.length > 0;
+      const title = tripTitle(t2);
+      const nums = (partial ? t("days_at_least_sp") : "") + fmtSecs(isNum(t2.moving_s) && t2.moving_s > 0 ? t2.moving_s : (t2.end - t2.start) / 1e3) + " - " + fmtDist(isNum(t2.distance_m) ? t2.distance_m : 0);
+      rows.push({ kind: "trip", start: t2.start, end: t2.end, key: "trip:" + t2.start, label: title, when: span(t2.start, t2.end), detail: nums, partial, trip: t2, text: `${title}  ${nums}` });
+    }
+    rows.sort((a, b) => a.start - b.start);
+    return rows;
+  }
+  function tripCard(trip, tzMin) {
+    const partial = Array.isArray(trip.gaps) && trip.gaps.length > 0;
+    const lines = [];
+    const bits = [(partial ? t("days_at_least_sp") : "") + fmtDist(trip.distance_m || 0), fmtSecs(trip.moving_s > 0 ? trip.moving_s : (trip.end - trip.start) / 1e3)];
+    if (isNum(trip.mean_kmh) && trip.mean_kmh > 0) bits.push(t("days_avg", { v: Math.round(trip.mean_kmh) }));
+    lines.push(bits.join(" - "));
+    const sp = [];
+    if (isNum(trip.p50_kmh)) sp.push(t("stats_typical", { v: Math.round(trip.p50_kmh) }));
+    if (isNum(trip.p95_kmh)) sp.push(t("stats_fast", { v: Math.round(trip.p95_kmh) }));
+    if (isNum(trip.p5_kmh)) sp.push(t("stats_slow", { v: Math.round(trip.p5_kmh) }));
+    const user = typeof trip.mode_user === "string" && trip.mode_user ? trip.mode_user : null;
+    return {
+      title: `${tripTitle(trip)} ${clockTz(trip.start, tzMin)} - ${clockTz(trip.end, tzMin)}`,
+      numbers: lines[0],
+      speeds: sp.join(" - "),
+      steps: isNum(trip.steps) && trip.steps > 0 ? t("days_steps", { n: fmtInt(trip.steps) }) : "",
+      origin: user ? t("days_origin_chosen", { chosen: modeLabel(user), guess: modeLabel(trip.mode_guess) }) : t("days_origin_guessed", { guess: modeLabel(trip.mode_guess) }),
+      partial,
+      merged: partsOf(trip) > 1 ? t("days_merged", { n: partsOf(trip) }) : ""
+    };
+  }
+  function mergeHists(lists) {
+    const acc = /* @__PURE__ */ new Map();
+    for (const h2 of lists || []) {
+      if (!Array.isArray(h2)) continue;
+      for (const e of h2) {
+        if (!Array.isArray(e) || !isNum(e[0]) || !isNum(e[1]) || e[1] <= 0) continue;
+        const bin = Math.min(HIST_TOP_BIN, Math.max(0, Math.floor(e[0])));
+        acc.set(bin, (acc.get(bin) || 0) + e[1]);
+      }
+    }
+    return [...acc.entries()].sort((a, b) => a[0] - b[0]);
+  }
+  function percentile(hist, p) {
+    const h2 = mergeHists([hist]);
+    let w = 0;
+    for (const e of h2) w += e[1];
+    if (!(w > 0)) return null;
+    const target = p * w;
+    let cum = 0;
+    for (const [bin, s] of h2) {
+      if (cum + s >= target) return bin + (s > 0 ? (target - cum) / s : 0);
+      cum += s;
+    }
+    return h2[h2.length - 1][0] + 1;
+  }
+  var PERIODS = { week: 7, month: 30, all: Infinity };
+  function statsFor(daysMap, period, today) {
+    const length = PERIODS[period] ?? Infinity;
+    const all = [...daysMap.values()].filter((d) => !today || daysBetween(d.date, today) >= 0).sort((a, b) => a.date < b.date ? -1 : 1);
+    if (!all.length) return null;
+    const inPeriod = all.filter((d) => !today || daysBetween(d.date, today) < length);
+    if (!inPeriod.length) return null;
+    const first = all[0].date;
+    const ref = today || all[all.length - 1].date;
+    const real = daysBetween(first, ref) + 1;
+    const n = Math.max(1, Math.min(length, real));
+    const label = n === 1 ? t("days_today") : t("stats_last_days", { n });
+    const byKey = /* @__PURE__ */ new Map();
+    let gapDays = 0, guessed = 0;
+    const stepDays = [];
+    for (const d of inPeriod) {
+      if (d.atLeast === true) gapDays++;
+      if (isNum(d.steps) && d.steps > 0) stepDays.push(d.steps);
+      for (const t2 of realTrips(d)) if (isGuessed(t2)) guessed++;
+      for (const [mode, v] of Object.entries(d.byMode && typeof d.byMode === "object" ? d.byMode : {})) {
+        if (!v || typeof v !== "object") continue;
+        const key = modeKey(mode);
+        const cur = byKey.get(key) || { key, label: modeLabel(key), s: 0, m: 0, trips: 0, hists: [] };
+        cur.s += isNum(v.s) ? v.s : 0;
+        cur.m += isNum(v.m) ? v.m : 0;
+        cur.trips += isNum(v.trips) ? v.trips : 0;
+        cur.hists.push(v.hist);
+        byKey.set(key, cur);
+      }
+    }
+    const rows = [...byKey.values()].filter((r) => r.s > 0 || r.m > 0 || r.trips > 0).map((r) => {
+      const hist = mergeHists(r.hists);
+      return {
+        key: r.key,
+        label: r.label,
+        s: r.s,
+        m: r.m,
+        trips: r.trips,
+        meanKmh: r.s > 0 ? r.m / r.s * 3.6 : null,
+        typical: percentile(hist, 0.5),
+        fast: percentile(hist, 0.95),
+        slow: percentile(hist, 0.05)
+      };
+    }).sort((a, b) => b.s - a.s);
+    const totalS = rows.reduce((x, r) => x + r.s, 0);
+    rows.forEach((r) => {
+      r.share = totalS > 0 ? r.s / totalS : 0;
+    });
+    const steps = stepDays.length ? { mean: stepDays.reduce((x, y) => x + y, 0) / stepDays.length, best: Math.max(...stepDays), days: stepDays.length } : null;
+    return { label, days: inPeriod.length, atLeast: gapDays > 0, gapDays, guessed, rows, steps };
+  }
+  function statsNote(st) {
+    const out = [];
+    if (st.gapDays > 0) out.push(t(st.gapDays === 1 ? "stats_note_gap_one" : "stats_note_gap_many", { n: st.gapDays }));
+    if (st.guessed > 0) out.push(t(st.guessed === 1 ? "stats_note_guess_one" : "stats_note_guess_many", { n: st.guessed }));
+    return out.join(" ");
+  }
+  function statsRowText(r, atLeast) {
+    return (atLeast ? t("days_at_least_sp") : "") + fmtSecs(r.s) + " - " + fmtDist(r.m);
+  }
+  function statsDetail(r) {
+    const out = [t("stats_trips", { n: fmtInt(r.trips) })];
+    if (r.meanKmh != null) out.push(t("stats_mean", { v: Math.round(r.meanKmh) }));
+    const sp = [];
+    if (r.typical != null) sp.push(t("stats_typical", { v: Math.round(r.typical) }));
+    if (r.fast != null) sp.push(t("stats_fast", { v: Math.round(r.fast) }));
+    if (r.slow != null) sp.push(t("stats_slow", { v: Math.round(r.slow) }));
+    return out.join(" - ") + (sp.length ? "\n" + sp.join(" - ") : "");
+  }
+  function stepsText(steps) {
+    return steps ? t("stats_steps", { mean: fmtInt(steps.mean), best: fmtInt(steps.best) }) : "";
+  }
+  function readParking(env) {
+    if (!env || typeof env !== "object" || !PARKING_KINDS.includes(env.kind) || env.v !== 1) return null;
+    if (!isNum(env.at) || !isNum(env.lat) || !isNum(env.lon)) return null;
+    if (Math.abs(env.lat) > 90 || Math.abs(env.lon) > 180) return null;
+    return { at: env.at, lat: env.lat, lon: env.lon, accM: isNum(env.accM) ? env.accM : 0, manual: env.manual === true };
+  }
+  function parkingDistanceM(parking, pos) {
+    if (!parking || !pos || !isNum(pos.lat) || !isNum(pos.lon)) return null;
+    return distM({ lat: parking.lat, lon: parking.lon }, { lat: pos.lat, lon: pos.lon });
+  }
+  function parkingPopup(parking, pos, clock) {
+    const d = parkingDistanceM(parking, pos);
+    return d == null ? t("parking_popup_nodist", { at: clock(parking.at) }) : t("parking_popup", { at: clock(parking.at), dist: fmtDist(d) });
+  }
+
+  // src/unpair.mjs
+  var UNPAIR_MARKER = "viewer-unpaired.sealed";
+  var UNPAIR_KIND = "hopmap-viewer-unpaired";
+  function isUnpairMarker(env) {
+    if (!env || typeof env !== "object" || env.kind !== UNPAIR_KIND) return false;
+    return env.v === void 0 || Number.isInteger(env.v) && env.v >= 1;
+  }
+  async function checkUnpairMarker({ fetchBytes: fetchBytes2, open }) {
+    let bytes;
+    try {
+      bytes = await fetchBytes2();
+    } catch (e) {
+      return "retry";
+    }
+    let env;
+    try {
+      env = await open(bytes);
+    } catch (e) {
+      return isOlderCopy(e) ? "retry" : "leftover";
+    }
+    return isUnpairMarker(env) ? "unpaired" : "leftover";
+  }
+  function keysUnder(cache, dir) {
+    const keys = cache instanceof Map ? [...cache.keys()] : Object.keys(cache);
+    const prefix = dir + "/";
+    return keys.filter((k) => k === dir || k.startsWith(prefix));
+  }
+  function dropDeviceCaches(dir, ...caches) {
+    for (const c of caches) {
+      for (const k of keysUnder(c, dir)) {
+        if (c instanceof Map) c.delete(k);
+        else delete c[k];
+      }
+    }
+  }
+  function staleDeltaKeys(cache, dir, baseId, parseName) {
+    const prefix = dir + "/viewer-delta/";
+    return Object.keys(cache).filter((k) => {
+      if (!k.startsWith(prefix)) return false;
+      const id = parseName(k.slice(prefix.length));
+      return !id || baseId == null || id.baseId !== String(baseId);
+    });
+  }
+
+  // src/store-loader.mjs
+  var dirOf2 = (p) => p.slice(0, p.lastIndexOf("/"));
+  function findNode(node, p) {
+    if (node.path === p) return node;
+    for (const c of node.children || []) {
+      const r = findNode(c, p);
+      if (r) return r;
+    }
+    return null;
+  }
+  function findFile(node, name) {
+    if (node.type === "file" && node.name === name) return node;
+    for (const c of node.children || []) {
+      const r = findFile(c, name);
+      if (r) return r;
+    }
+    return null;
+  }
+  async function readListing(apiFetch2, root) {
+    const r = await apiFetch2("/api/webdav/scan?path=" + encodeURIComponent(root));
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 404) return { root, tree: { name: root, path: root, type: "dir", children: [] } };
+    if (!r.ok) throw Object.assign(new Error(body.error || "HTTP " + r.status), { code: body.code });
+    return body;
+  }
+  function createStoreLoader({ apiFetch: apiFetch2, reader }) {
+    const bases = {};
+    const deltas = {};
+    const months = {};
+    const parkings = {};
+    const markers = {};
+    const all = [bases, deltas, months, parkings, markers];
+    const opening = /* @__PURE__ */ new Map(), openingDeltas = /* @__PURE__ */ new Map();
+    const openFile = async (file, pr) => reader.open(await fetchBytes(apiFetch2, file.path), pr, file);
+    const isFinal = (e) => !isNetworkError(e) && !isOlderCopy(e);
+    async function readDeltas(files, baseId, pr, onProgress) {
+      const todo = files.filter((f) => {
+        const c = deltas[f.path];
+        return !c || c.bad && c.mtime !== f.mtime;
+      });
+      for (let i = 0; i < todo.length; i += 4) {
+        if (onProgress && todo.length > 1) onProgress(i, todo.length);
+        await Promise.all(todo.slice(i, i + 4).map((f) => shareInFlight(openingDeltas, f.path, async () => {
+          try {
+            const env = await openFile(f, pr);
+            const feats = deltaFeatures(env, baseId);
+            deltas[f.path] = feats ? { features: feats, exportedAt: env.exportedAt, deviceName: env.deviceName, seq: env.seq } : { bad: true, mtime: f.mtime };
+          } catch (e) {
+            if (isFinal(e)) deltas[f.path] = { bad: true, mtime: f.mtime };
+          }
+        })));
+      }
+      return files.map((f) => deltas[f.path]).filter((d) => d && d.features);
+    }
+    async function openSealed(file, pr, storeNode, onProgress) {
+      const { passphrase } = pr;
+      let entry = bases[file.path];
+      const stamp = file.mtime + "|" + (file.size ?? "");
+      if (entry && entry.mtime === stamp && entry.passphrase === passphrase) {
+        if (entry.error) throw entry.error;
+      } else {
+        try {
+          const env = await shareInFlight(opening, file.path + "|" + stamp + "|" + passphrase, () => openFile(file, pr));
+          entry = { mtime: stamp, passphrase, env, baseSets: traceSets(env), sets: null, deltaSig: null, deltas: [] };
+          entry.sets = entry.baseSets;
+          bases[file.path] = entry;
+          for (const k of staleDeltaKeys(deltas, dirOf2(file.path), env.baseId, parseDeltaName)) delete deltas[k];
+        } catch (e) {
+          const last = bases[file.path], good = last && last.passphrase === passphrase ? last.error ? last.good : last : null;
+          if (isOlderCopy(e)) {
+            if (good) return good;
+            throw e;
+          }
+          if (isFinal(e)) bases[file.path] = { mtime: stamp, passphrase, error: e, good };
+          throw e;
+        }
+      }
+      const baseId = entry.env.baseId;
+      const files = deltaFilesFor(storeNode, baseId);
+      if (files.length || entry.deltaSig) {
+        const sig = files.map((f) => f.path + "|" + f.mtime).join(",");
+        if (sig !== entry.deltaSig) {
+          try {
+            const read = await readDeltas(files, baseId, pr, onProgress);
+            entry.deltaSig = files.every((f) => deltas[f.path]) ? sig : "retry";
+            if (read.length !== entry.deltas.length || read.some((d, i) => d !== entry.deltas[i])) {
+              entry.deltas = read;
+              entry.sets = combineSets(entry.baseSets, read.map((d) => d.features));
+            }
+          } catch (e) {
+          }
+        }
+      }
+      return entry;
+    }
+    async function readDays(state, storeNode, pr, onMonth = () => {
+    }) {
+      const { passphrase } = pr;
+      const files = dayFilesFor(storeNode);
+      let done = 0;
+      await syncMonthReads({
+        files,
+        reads: state.reads,
+        cache: months,
+        passphrase,
+        isFinal,
+        load: async (f) => readMonth(await openFile(f, pr)),
+        onLoad: () => onMonth(++done, files.length)
+      });
+      state.noFiles = files.length === 0;
+      state.map = mergeDays([...state.reads.values()]);
+      const pf = parkingFileFor(storeNode);
+      if (!pf) {
+        state.parking = null;
+        return;
+      }
+      const c = parkings[pf.path];
+      if (c && c.mtime === pf.mtime && c.passphrase === passphrase) {
+        state.parking = c.rec;
+        return;
+      }
+      try {
+        state.parking = readParking(await openFile(pf, pr));
+        parkings[pf.path] = { mtime: pf.mtime, passphrase, rec: state.parking };
+      } catch (e) {
+        if (isOlderCopy(e)) state.parking = c && c.passphrase === passphrase ? c.rec : null;
+        else if (isFinal(e)) {
+          parkings[pf.path] = { mtime: pf.mtime, passphrase, rec: null };
+          state.parking = null;
+        }
+      }
+    }
+    async function readMarker(marker, pr) {
+      const c = markers[marker.path];
+      if (c && c.mtime === marker.mtime && c.passphrase === pr.passphrase) return c.verdict;
+      const verdict = await checkUnpairMarker({ fetchBytes: () => fetchBytes(apiFetch2, marker.path), open: (bytes) => reader.open(bytes, pr, marker) });
+      if (verdict !== "retry") markers[marker.path] = { mtime: marker.mtime, passphrase: pr.passphrase, verdict };
+      return verdict;
+    }
+    return {
+      openSealed,
+      readDays,
+      readMarker,
+      /** Forgets everything opened of a phone (CR-B4). */
+      forget: (dir) => dropDeviceCaches(dir, ...all),
+      /** Forgets its trace only. */
+      forgetTrace: (dir) => dropDeviceCaches(dir, bases, deltas),
+      /** Forgets every phone. */
+      forgetAll: () => {
+        for (const c of all) for (const k of Object.keys(c)) delete c[k];
+      }
+    };
+  }
+
   // node_modules/pond-desktop/src/bytes.mjs
   var hex = (b) => [...b].map((x) => x.toString(16).padStart(2, "0")).join("");
   function b64(b) {
@@ -2045,13 +2847,13 @@
   }
 
   // src/clock-text.mjs
-  var two = (n) => String(n).padStart(2, "0");
+  var two2 = (n) => String(n).padStart(2, "0");
   function fmtClock(ms, nowMs = Date.now()) {
     if (!Number.isFinite(ms)) return "";
     const d = new Date(ms), n = new Date(nowMs);
-    const hm = two(d.getHours()) + ":" + two(d.getMinutes());
+    const hm = two2(d.getHours()) + ":" + two2(d.getMinutes());
     const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
-    return sameDay ? hm : two(d.getDate()) + (getLocale() === "fr" ? "/" : ".") + two(d.getMonth() + 1) + " " + hm;
+    return sameDay ? hm : two2(d.getDate()) + (getLocale() === "fr" ? "/" : ".") + two2(d.getMonth() + 1) + " " + hm;
   }
   function fmtSpan(ms, { approx = false } = {}) {
     const v = Number.isFinite(ms) && ms > 0 ? ms : 0;
@@ -2061,7 +2863,7 @@
     else if (v < 90 * 6e4) out = Math.round(v / 6e4) + " min";
     else {
       const m = Math.round(v / 6e4);
-      out = Math.floor(m / 60) + " h " + two(m % 60);
+      out = Math.floor(m / 60) + " h " + two2(m % 60);
     }
     return (approx ? "~" : "") + out;
   }
@@ -2348,537 +3150,6 @@
   // src/html.mjs
   function escHtml(s) {
     return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
-  }
-
-  // src/trace-display.mjs
-  var COARSE_ACCURACY_M = 100;
-  var SIMPLIFY_TOLERANCE_M = 10;
-  var R = 6371e3;
-  var rad = Math.PI / 180;
-  function distM(a, b) {
-    const dLat = (b.lat - a.lat) * rad, dLon = (b.lon - a.lon) * rad;
-    const h2 = Math.sin(dLat / 2) ** 2 + Math.cos(a.lat * rad) * Math.cos(b.lat * rad) * Math.sin(dLon / 2) ** 2;
-    return 2 * R * Math.asin(Math.min(1, Math.sqrt(h2)));
-  }
-  function sortByTime(pts) {
-    return pts.map((p, i) => [p, i]).sort((x, y) => x[0].t - y[0].t || x[1] - y[1]).map((x) => x[0]);
-  }
-  function pointRow(p) {
-    const r = p && p.f && p.f.properties && p.f.properties.row;
-    return Number.isInteger(r) && r > 0 ? r : null;
-  }
-  function numberPoints(sortedPts) {
-    sortedPts.forEach((p, i) => {
-      p.num = pointRow(p) ?? i + 1;
-    });
-    return sortedPts;
-  }
-  var SRC_KEYS = { own_fresh: "src_own_fresh", own_continuous: "src_own_continuous", borrowed: "src_borrowed" };
-  function pointSourceText(p) {
-    const s = p && p.f && p.f.properties && p.f.properties.src;
-    if (typeof s !== "string" || !s.trim()) return "";
-    return Object.hasOwn(SRC_KEYS, s) ? t(SRC_KEYS[s]) : s.trim().slice(0, 40);
-  }
-  function pointClass(p) {
-    const props = p && p.f && p.f.properties || {};
-    const acc = props.accuracy_m;
-    const prov = typeof props.provider === "string" ? props.provider.toLowerCase() : "";
-    return {
-      coarse: typeof acc === "number" && acc > COARSE_ACCURACY_M,
-      nonGps: prov === "network" || prov === "fused"
-    };
-  }
-  function isDefinitive(p) {
-    const c = pointClass(p);
-    return !c.coarse && !c.nonGps;
-  }
-  function drawnPoints(pts, showAll) {
-    return showAll ? pts : pts.filter(isDefinitive);
-  }
-  function findGaps(pts) {
-    const gaps = [];
-    for (let i = 1; i < pts.length; i++) {
-      const r = pts[i] && pts[i].f && pts[i].f.properties && pts[i].f.properties.gap_reason;
-      if (typeof r === "string" && r !== "") gaps.push({ i, dtMs: pts[i].t - pts[i - 1].t, code: r });
-    }
-    return gaps;
-  }
-  function gapMovement(b) {
-    const m = b && b.f && b.f.properties && b.f.properties.gap_movement;
-    const s = typeof m === "string" ? m.toLowerCase() : "";
-    return s === "vehicle" || s === "walking" ? s : "";
-  }
-  function gapLabel(g, a, b, reasonText) {
-    const mv = gapMovement(b);
-    const why = reasonText ? reasonText(g.code) : "";
-    const dur = g.dtMs > 0 ? t("gap_for", { time: fmtDuration(g.dtMs) }) : "";
-    return t("gap_label", { duration: dur, movement: mv ? ", " + t("gap_move_" + mv) : "", why: why ? " (" + why + ")" : "", a: a.num, b: b.num });
-  }
-  function splitAtGaps(pts, gaps) {
-    const cuts = new Set(gaps.map((g) => g.i));
-    const runs = [];
-    let cur = [];
-    pts.forEach((p, i) => {
-      if (cuts.has(i) && cur.length) {
-        runs.push(cur);
-        cur = [];
-      }
-      cur.push(p);
-    });
-    if (cur.length) runs.push(cur);
-    return runs;
-  }
-  function fmtDuration(ms) {
-    const s = Math.round(ms / 1e3);
-    if (s < 90) return `${s} s`;
-    const m = Math.round(s / 60);
-    if (m < 60) return `${m} min`;
-    const h2 = Math.floor(m / 60), r = m % 60;
-    if (h2 < 48) return r ? `${h2} h ${r} min` : `${h2} h`;
-    return t("dur_days", { n: Math.round(h2 / 24) });
-  }
-  function currentPosition(sortedPts, showAll) {
-    for (let i = sortedPts.length - 1; i >= 0; i--) {
-      const p = sortedPts[i];
-      const c = pointClass(p);
-      if (c.coarse) continue;
-      if (!showAll && c.nonGps) continue;
-      return { point: p, index: i, newerIgnored: i < sortedPts.length - 1 ? sortedPts[sortedPts.length - 1] : null };
-    }
-    const last = sortedPts[sortedPts.length - 1] || null;
-    return { point: last, index: sortedPts.length - 1, newerIgnored: null };
-  }
-  function simplifyIndices(pts, tolM = SIMPLIFY_TOLERANCE_M) {
-    const n = pts.length;
-    if (n <= 2) return pts.map((_, i) => i);
-    const lat0 = pts[0].lat;
-    const kx = Math.cos(lat0 * rad) * R * rad, ky = R * rad;
-    const xs = new Float64Array(n), ys = new Float64Array(n);
-    for (let i = 0; i < n; i++) {
-      xs[i] = pts[i].lon * kx;
-      ys[i] = pts[i].lat * ky;
-    }
-    const keep = new Uint8Array(n);
-    keep[0] = keep[n - 1] = 1;
-    const stack = [0, n - 1];
-    while (stack.length) {
-      const b = stack.pop(), a = stack.pop();
-      if (b <= a + 1) continue;
-      const dx = xs[b] - xs[a], dy = ys[b] - ys[a];
-      const len2 = dx * dx + dy * dy;
-      let maxD = -1, idx = -1;
-      for (let i = a + 1; i < b; i++) {
-        let d;
-        if (len2 === 0) d = Math.hypot(xs[i] - xs[a], ys[i] - ys[a]);
-        else {
-          let t2 = ((xs[i] - xs[a]) * dx + (ys[i] - ys[a]) * dy) / len2;
-          t2 = t2 < 0 ? 0 : t2 > 1 ? 1 : t2;
-          d = Math.hypot(xs[i] - (xs[a] + t2 * dx), ys[i] - (ys[a] + t2 * dy));
-        }
-        if (d > maxD) {
-          maxD = d;
-          idx = i;
-        }
-      }
-      if (maxD > tolM) {
-        keep[idx] = 1;
-        stack.push(a, idx, idx, b);
-      }
-    }
-    const out = [];
-    for (let i = 0; i < n; i++) if (keep[i]) out.push(i);
-    return out;
-  }
-
-  // src/activity-style.mjs
-  var FAMILIES = [
-    { slot: 0, id: "walk", base: "#009E73", light: "#008662", dark: "#08A177" },
-    { slot: 1, id: "run", base: "#D55E00", light: "#833A00", dark: "#DD7C2F" },
-    { slot: 2, id: "bike", base: "#0072B2", light: "#004C76", dark: "#7FB8D8" },
-    { slot: 3, id: "car", base: "#E69F00", light: "#A97500", dark: "#ECB73F" },
-    { slot: 4, id: "public", base: "#CC79A7", light: "#915677", dark: "#CF80AB" },
-    { slot: 5, id: "other", base: null, light: "#4E4E4E", dark: "#BFBFBF" }
-  ];
-  for (const f of FAMILIES) Object.defineProperty(f, "title", { enumerable: true, get: () => t("family_" + f.id) });
-  var canonicalMode = (mode) => mode === "car" || mode === "other_vehicle" ? "vehicle" : mode;
-  var FAMILY_OF = {
-    walk: "walk",
-    run: "run",
-    bike: "bike",
-    vehicle: "car",
-    // the family keeps its id (CSS --act-car); its title is "Vehicle"
-    train: "public",
-    bus: "public",
-    tram: "public",
-    other: "other",
-    unknown: "other"
-  };
-  var BY_ID = new Map(FAMILIES.map((f) => [f.id, f]));
-  var OTHER = BY_ID.get("other");
-  function familyOf(word) {
-    const mode = canonicalMode(word);
-    const id = typeof mode === "string" && Object.prototype.hasOwnProperty.call(FAMILY_OF, mode) ? FAMILY_OF[mode] : "other";
-    return BY_ID.get(id) || OTHER;
-  }
-  var colorOfFamily = (family, theme = "light") => theme === "dark" ? family.dark : family.light;
-  var colorOf = (mode, theme = "light") => colorOfFamily(familyOf(mode), theme);
-  function cssVars(theme = "light") {
-    return Object.fromEntries(FAMILIES.map((f) => ["--act-" + f.id, colorOfFamily(f, theme)]));
-  }
-  function applyPalette(el, theme = "light") {
-    const root = el || (typeof document !== "undefined" ? document.documentElement : null);
-    if (!root) return;
-    for (const [k, v] of Object.entries(cssVars(theme))) root.style.setProperty(k, v);
-  }
-
-  // src/days.mjs
-  var DAYS_DIR = "days";
-  var DAYS_KIND = "hopmap-days";
-  var PARKING_FILE = "parking.sealed";
-  var PARKING_KINDS = ["parking", "hopmap-parking"];
-  var noDaysLine = () => t("days_none");
-  var HIST_TOP_BIN = 150;
-  var isNum = (x) => typeof x === "number" && Number.isFinite(x);
-  var two2 = (n) => String(n).padStart(2, "0");
-  var DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-  function parseMonthName(name) {
-    const m = /^(\d{4}-(?:0[1-9]|1[0-2]))\.sealed$/.exec(String(name || ""));
-    return m ? m[1] : null;
-  }
-  function dayFilesFor(storeNode) {
-    if (!storeNode) return [];
-    const dir = (storeNode.children || []).find((c) => c.type === "dir" && c.name === DAYS_DIR);
-    if (!dir) return [];
-    return (dir.children || []).filter((c) => c.type === "file").map((c) => ({ node: c, month: parseMonthName(c.name) })).filter((x) => x.month).sort((a, b) => a.month < b.month ? -1 : a.month > b.month ? 1 : 0).map((x) => x.node);
-  }
-  function parkingFileFor(storeNode) {
-    if (!storeNode) return null;
-    return (storeNode.children || []).find((c) => c.type === "file" && c.name === PARKING_FILE) || null;
-  }
-  function readMonth(env) {
-    if (!env || typeof env !== "object" || env.kind !== DAYS_KIND) return null;
-    if (env.v !== 1) return null;
-    if (!Array.isArray(env.days)) return null;
-    return { month: typeof env.month === "string" ? env.month : "", seq: isNum(env.seq) ? env.seq : 0, days: env.days };
-  }
-  function keepNewer(prev, next) {
-    if (!prev) return next;
-    if (!next) return prev;
-    return next.seq >= prev.seq ? next : prev;
-  }
-  async function syncMonthReads({ files, reads, cache, passphrase, load, isFinal = () => true, onLoad = () => {
-  } }) {
-    const live = new Set(files.map((f) => f.path));
-    for (const k of [...reads.keys()]) if (!live.has(k)) {
-      reads.delete(k);
-      delete cache[k];
-    }
-    for (const f of files) {
-      const c = cache[f.path];
-      if (c && c.mtime === f.mtime && c.passphrase === passphrase) {
-        if (c.read) reads.set(f.path, keepNewer(reads.get(f.path), c.read));
-        else reads.delete(f.path);
-        continue;
-      }
-      onLoad(f);
-      try {
-        const read = await load(f);
-        cache[f.path] = { mtime: f.mtime, passphrase, read };
-        if (read) reads.set(f.path, keepNewer(reads.get(f.path), read));
-        else reads.delete(f.path);
-      } catch (e) {
-        if (isFinal(e)) {
-          cache[f.path] = { mtime: f.mtime, passphrase, read: null };
-          reads.delete(f.path);
-        } else if (c && c.read && c.passphrase === passphrase) reads.set(f.path, keepNewer(reads.get(f.path), c.read));
-      }
-    }
-  }
-  function validDay(d) {
-    return !!d && typeof d === "object" && d.v === 1 && typeof d.date === "string" && DAY_RE.test(d.date) && d.empty !== true;
-  }
-  function mergeDays(months) {
-    const out = /* @__PURE__ */ new Map();
-    for (const m of months || []) {
-      if (!m) continue;
-      for (const d of m.days || []) {
-        if (!validDay(d)) continue;
-        const prev = out.get(d.date);
-        const better = !prev || (d.rev || 0) > (prev.rev || 0) || (d.rev || 0) === (prev.rev || 0) && (d.builtAt || 0) >= (prev.builtAt || 0);
-        if (better) out.set(d.date, d);
-      }
-    }
-    return out;
-  }
-  function tzOf(day) {
-    return day && isNum(day.tz_offset_min) ? day.tz_offset_min : 0;
-  }
-  function clockTz(ms, offMin) {
-    if (!isNum(ms)) return "";
-    const d = new Date(ms + (offMin || 0) * 6e4);
-    return two2(d.getUTCHours()) + ":" + two2(d.getUTCMinutes());
-  }
-  function dateTz(ms, offMin) {
-    const d = new Date(ms + (offMin || 0) * 6e4);
-    return d.getUTCFullYear() + "-" + two2(d.getUTCMonth() + 1) + "-" + two2(d.getUTCDate());
-  }
-  var dayNum = (date) => {
-    const m = DAY_RE.exec(date);
-    return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 864e5 : NaN;
-  };
-  var daysBetween = (a, b) => dayNum(b) - dayNum(a);
-  function dayStartMs(date, offMin) {
-    return dayNum(date) * 864e5 - (offMin || 0) * 6e4;
-  }
-  function dayRange(day, nextOffMin) {
-    const s = dayStartMs(day.date, tzOf(day));
-    const nextDate = new Date(dayNum(day.date) * 864e5 + 864e5).toISOString().slice(0, 10);
-    return { from: s, to: dayStartMs(nextDate, isNum(nextOffMin) ? nextOffMin : tzOf(day)) - 1 };
-  }
-  function dayName(date, today) {
-    const diff = today ? daysBetween(date, today) : NaN;
-    if (diff === 0) return t("days_today");
-    if (diff === 1) return t("days_yesterday");
-    const m = DAY_RE.exec(date);
-    if (!m) return date;
-    const d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
-    return `${t("date_wd_" + d.getUTCDay())} ${+m[3]} ${t("date_mo_" + (+m[2] - 1))}`;
-  }
-  function todayIn(nowMs, offMin) {
-    return dateTz(nowMs, offMin);
-  }
-  function fmtDist(m) {
-    if (!isNum(m) || m < 0) return "";
-    if (m < 1e3) return Math.round(m) + " m";
-    return num(m / 1e3 >= 100 ? Math.round(m / 1e3) : Math.round(m / 100) / 10) + " km";
-  }
-  function fmtSecs(s) {
-    if (!isNum(s) || s < 0) return "";
-    if (s < 90) return Math.round(s) + " s";
-    const m = Math.round(s / 60);
-    if (m < 60) return m + " min";
-    const h2 = Math.floor(m / 60), r = m % 60;
-    return r ? `${h2} h ${r} min` : `${h2} h`;
-  }
-  var fmtInt = int;
-  var MODE_KEYS = ["walk", "run", "bike", "vehicle", "train", "bus", "tram", "other"];
-  function modeKey(word) {
-    const m = canonicalMode(word);
-    return typeof m === "string" && MODE_KEYS.includes(m) ? m : "other";
-  }
-  function modeLabel(m) {
-    return t("mode_" + modeKey(m));
-  }
-  function effectiveMode(trip) {
-    return canonicalMode(trip && typeof trip.mode_user === "string" && trip.mode_user ? trip.mode_user : trip && trip.mode_guess);
-  }
-  function partsOf(trip) {
-    const p = trip && trip.parts;
-    return typeof p === "number" && Number.isInteger(p) && p > 1 && p < 1e3 ? p : 1;
-  }
-  var isGuessed = (trip) => !(trip && typeof trip.mode_user === "string" && trip.mode_user);
-  function tripTitle(trip) {
-    return modeLabel(effectiveMode(trip)) + (isGuessed(trip) ? t("days_guess_mark") : "");
-  }
-  function isGapOnly(trip) {
-    return !!trip && !(trip.moving_s > 0) && !(trip.distance_m > 0) && Array.isArray(trip.gaps) && trip.gaps.length >= 1;
-  }
-  var realTrips = (day) => (Array.isArray(day.trips) ? day.trips : []).filter((t2) => t2 && isNum(t2.start) && isNum(t2.end) && !isGapOnly(t2));
-  function stillDayText(day, atLeast) {
-    const stays = (Array.isArray(day.stays) ? day.stays : []).filter((x) => x && isNum(x.start) && isNum(x.end));
-    if (stays.length === 1 && !atLeast) {
-      const x = stays[0];
-      if (x.cont === true || x.end - x.start >= 20 * 36e5) return t("days_place_all_day", { place: isNum(x.place) ? t("days_place", { n: x.place }) : t("days_place_unnamed") });
-    }
-    return t(atLeast ? "days_at_least_no_trip" : "days_no_trip");
-  }
-  function dayActivities(day) {
-    const acc = /* @__PURE__ */ new Map();
-    const add = (mode, sec, m, trips) => {
-      const f = familyOf(mode);
-      const cur = acc.get(f.id) || { id: f.id, title: f.title, slot: f.slot, s: 0, m: 0, trips: 0 };
-      cur.s += sec;
-      cur.m += m;
-      cur.trips += trips;
-      acc.set(f.id, cur);
-    };
-    const bm = day && day.byMode && typeof day.byMode === "object" ? Object.entries(day.byMode) : [];
-    if (bm.length) {
-      for (const [mode, v] of bm) if (v && typeof v === "object") add(mode, isNum(v.s) ? v.s : 0, isNum(v.m) ? v.m : 0, isNum(v.trips) ? v.trips : 0);
-    } else {
-      for (const trip of realTrips(day || {})) {
-        add(effectiveMode(trip), isNum(trip.moving_s) && trip.moving_s > 0 ? trip.moving_s : (trip.end - trip.start) / 1e3, isNum(trip.distance_m) ? trip.distance_m : 0, 1);
-      }
-    }
-    return FAMILIES.map((f) => acc.get(f.id)).filter((x) => x && (x.s > 0 || x.m > 0));
-  }
-  function dayRows(daysMap, today) {
-    const rows = [];
-    for (const [date, day] of daysMap) {
-      const t2 = day.totals || {};
-      const atLeast = day.atLeast === true;
-      const steps = isNum(day.steps) && day.steps > 0 ? day.steps : null;
-      const dist = isNum(t2.distance_m) ? t2.distance_m : 0, moving = isNum(t2.moving_s) ? t2.moving_s : 0;
-      const parts = [];
-      if (dist > 0 || moving > 0) parts.push((atLeast ? t("days_at_least_sp") : "") + t("days_in_transit", { dist: fmtDist(dist), time: fmtSecs(moving) }));
-      else parts.push(stillDayText(day, atLeast));
-      if (steps != null) parts.push(t("days_steps", { n: fmtInt(steps) }));
-      rows.push({ date, name: dayName(date, today), text: parts.join(" - "), atLeast, steps, day });
-    }
-    rows.sort((a, b) => a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
-    return rows;
-  }
-  function dayTimeline(day) {
-    const off = tzOf(day);
-    const rows = [];
-    const span = (a, b) => clockTz(a, off) + " - " + clockTz(b, off);
-    for (const s of Array.isArray(day.stays) ? day.stays : []) {
-      if (!s || !isNum(s.start) || !isNum(s.end)) continue;
-      const label = isNum(s.place) ? t("days_place", { n: s.place }) : t("days_place_unnamed");
-      rows.push({ kind: "stay", start: s.start, end: s.end, key: "stay:" + s.start, label, when: span(s.start, s.end), text: `${label}  ${span(s.start, s.end)}` });
-    }
-    for (const t2 of Array.isArray(day.trips) ? day.trips : []) {
-      if (!t2 || !isNum(t2.start) || !isNum(t2.end)) continue;
-      if (isGapOnly(t2)) continue;
-      const partial = Array.isArray(t2.gaps) && t2.gaps.length > 0;
-      const title = tripTitle(t2);
-      const nums = (partial ? t("days_at_least_sp") : "") + fmtSecs(isNum(t2.moving_s) && t2.moving_s > 0 ? t2.moving_s : (t2.end - t2.start) / 1e3) + " - " + fmtDist(isNum(t2.distance_m) ? t2.distance_m : 0);
-      rows.push({ kind: "trip", start: t2.start, end: t2.end, key: "trip:" + t2.start, label: title, when: span(t2.start, t2.end), detail: nums, partial, trip: t2, text: `${title}  ${nums}` });
-    }
-    rows.sort((a, b) => a.start - b.start);
-    return rows;
-  }
-  function tripCard(trip, tzMin) {
-    const partial = Array.isArray(trip.gaps) && trip.gaps.length > 0;
-    const lines = [];
-    const bits = [(partial ? t("days_at_least_sp") : "") + fmtDist(trip.distance_m || 0), fmtSecs(trip.moving_s > 0 ? trip.moving_s : (trip.end - trip.start) / 1e3)];
-    if (isNum(trip.mean_kmh) && trip.mean_kmh > 0) bits.push(t("days_avg", { v: Math.round(trip.mean_kmh) }));
-    lines.push(bits.join(" - "));
-    const sp = [];
-    if (isNum(trip.p50_kmh)) sp.push(t("stats_typical", { v: Math.round(trip.p50_kmh) }));
-    if (isNum(trip.p95_kmh)) sp.push(t("stats_fast", { v: Math.round(trip.p95_kmh) }));
-    if (isNum(trip.p5_kmh)) sp.push(t("stats_slow", { v: Math.round(trip.p5_kmh) }));
-    const user = typeof trip.mode_user === "string" && trip.mode_user ? trip.mode_user : null;
-    return {
-      title: `${tripTitle(trip)} ${clockTz(trip.start, tzMin)} - ${clockTz(trip.end, tzMin)}`,
-      numbers: lines[0],
-      speeds: sp.join(" - "),
-      steps: isNum(trip.steps) && trip.steps > 0 ? t("days_steps", { n: fmtInt(trip.steps) }) : "",
-      origin: user ? t("days_origin_chosen", { chosen: modeLabel(user), guess: modeLabel(trip.mode_guess) }) : t("days_origin_guessed", { guess: modeLabel(trip.mode_guess) }),
-      partial,
-      merged: partsOf(trip) > 1 ? t("days_merged", { n: partsOf(trip) }) : ""
-    };
-  }
-  function mergeHists(lists) {
-    const acc = /* @__PURE__ */ new Map();
-    for (const h2 of lists || []) {
-      if (!Array.isArray(h2)) continue;
-      for (const e of h2) {
-        if (!Array.isArray(e) || !isNum(e[0]) || !isNum(e[1]) || e[1] <= 0) continue;
-        const bin = Math.min(HIST_TOP_BIN, Math.max(0, Math.floor(e[0])));
-        acc.set(bin, (acc.get(bin) || 0) + e[1]);
-      }
-    }
-    return [...acc.entries()].sort((a, b) => a[0] - b[0]);
-  }
-  function percentile(hist, p) {
-    const h2 = mergeHists([hist]);
-    let w = 0;
-    for (const e of h2) w += e[1];
-    if (!(w > 0)) return null;
-    const target = p * w;
-    let cum = 0;
-    for (const [bin, s] of h2) {
-      if (cum + s >= target) return bin + (s > 0 ? (target - cum) / s : 0);
-      cum += s;
-    }
-    return h2[h2.length - 1][0] + 1;
-  }
-  var PERIODS = { week: 7, month: 30, all: Infinity };
-  function statsFor(daysMap, period, today) {
-    const length = PERIODS[period] ?? Infinity;
-    const all = [...daysMap.values()].filter((d) => !today || daysBetween(d.date, today) >= 0).sort((a, b) => a.date < b.date ? -1 : 1);
-    if (!all.length) return null;
-    const inPeriod = all.filter((d) => !today || daysBetween(d.date, today) < length);
-    if (!inPeriod.length) return null;
-    const first = all[0].date;
-    const ref = today || all[all.length - 1].date;
-    const real = daysBetween(first, ref) + 1;
-    const n = Math.max(1, Math.min(length, real));
-    const label = n === 1 ? t("days_today") : t("stats_last_days", { n });
-    const byKey = /* @__PURE__ */ new Map();
-    let gapDays = 0, guessed = 0;
-    const stepDays = [];
-    for (const d of inPeriod) {
-      if (d.atLeast === true) gapDays++;
-      if (isNum(d.steps) && d.steps > 0) stepDays.push(d.steps);
-      for (const t2 of realTrips(d)) if (isGuessed(t2)) guessed++;
-      for (const [mode, v] of Object.entries(d.byMode && typeof d.byMode === "object" ? d.byMode : {})) {
-        if (!v || typeof v !== "object") continue;
-        const key = modeKey(mode);
-        const cur = byKey.get(key) || { key, label: modeLabel(key), s: 0, m: 0, trips: 0, hists: [] };
-        cur.s += isNum(v.s) ? v.s : 0;
-        cur.m += isNum(v.m) ? v.m : 0;
-        cur.trips += isNum(v.trips) ? v.trips : 0;
-        cur.hists.push(v.hist);
-        byKey.set(key, cur);
-      }
-    }
-    const rows = [...byKey.values()].filter((r) => r.s > 0 || r.m > 0 || r.trips > 0).map((r) => {
-      const hist = mergeHists(r.hists);
-      return {
-        key: r.key,
-        label: r.label,
-        s: r.s,
-        m: r.m,
-        trips: r.trips,
-        meanKmh: r.s > 0 ? r.m / r.s * 3.6 : null,
-        typical: percentile(hist, 0.5),
-        fast: percentile(hist, 0.95),
-        slow: percentile(hist, 0.05)
-      };
-    }).sort((a, b) => b.s - a.s);
-    const totalS = rows.reduce((x, r) => x + r.s, 0);
-    rows.forEach((r) => {
-      r.share = totalS > 0 ? r.s / totalS : 0;
-    });
-    const steps = stepDays.length ? { mean: stepDays.reduce((x, y) => x + y, 0) / stepDays.length, best: Math.max(...stepDays), days: stepDays.length } : null;
-    return { label, days: inPeriod.length, atLeast: gapDays > 0, gapDays, guessed, rows, steps };
-  }
-  function statsNote(st) {
-    const out = [];
-    if (st.gapDays > 0) out.push(t(st.gapDays === 1 ? "stats_note_gap_one" : "stats_note_gap_many", { n: st.gapDays }));
-    if (st.guessed > 0) out.push(t(st.guessed === 1 ? "stats_note_guess_one" : "stats_note_guess_many", { n: st.guessed }));
-    return out.join(" ");
-  }
-  function statsRowText(r, atLeast) {
-    return (atLeast ? t("days_at_least_sp") : "") + fmtSecs(r.s) + " - " + fmtDist(r.m);
-  }
-  function statsDetail(r) {
-    const out = [t("stats_trips", { n: fmtInt(r.trips) })];
-    if (r.meanKmh != null) out.push(t("stats_mean", { v: Math.round(r.meanKmh) }));
-    const sp = [];
-    if (r.typical != null) sp.push(t("stats_typical", { v: Math.round(r.typical) }));
-    if (r.fast != null) sp.push(t("stats_fast", { v: Math.round(r.fast) }));
-    if (r.slow != null) sp.push(t("stats_slow", { v: Math.round(r.slow) }));
-    return out.join(" - ") + (sp.length ? "\n" + sp.join(" - ") : "");
-  }
-  function stepsText(steps) {
-    return steps ? t("stats_steps", { mean: fmtInt(steps.mean), best: fmtInt(steps.best) }) : "";
-  }
-  function readParking(env) {
-    if (!env || typeof env !== "object" || !PARKING_KINDS.includes(env.kind) || env.v !== 1) return null;
-    if (!isNum(env.at) || !isNum(env.lat) || !isNum(env.lon)) return null;
-    if (Math.abs(env.lat) > 90 || Math.abs(env.lon) > 180) return null;
-    return { at: env.at, lat: env.lat, lon: env.lon, accM: isNum(env.accM) ? env.accM : 0, manual: env.manual === true };
-  }
-  function parkingDistanceM(parking, pos) {
-    if (!parking || !pos || !isNum(pos.lat) || !isNum(pos.lon)) return null;
-    return distM({ lat: parking.lat, lon: parking.lon }, { lat: pos.lat, lon: pos.lon });
-  }
-  function parkingPopup(parking, pos, clock) {
-    const d = parkingDistanceM(parking, pos);
-    return d == null ? t("parking_popup_nodist", { at: clock(parking.at) }) : t("parking_popup", { at: clock(parking.at), dist: fmtDist(d) });
   }
 
   // src/gpx.mjs
@@ -3544,123 +3815,6 @@
     }
     if (n <= STATIC_MAX_POINTS || map2.hasLayer(layer)) render();
     return { gaps, update: render, stats: () => ({ ...stat, n, gaps: gaps.length }) };
-  }
-
-  // src/unpair.mjs
-  var UNPAIR_MARKER = "viewer-unpaired.sealed";
-  var UNPAIR_KIND = "hopmap-viewer-unpaired";
-  function isUnpairMarker(env) {
-    if (!env || typeof env !== "object" || env.kind !== UNPAIR_KIND) return false;
-    return env.v === void 0 || Number.isInteger(env.v) && env.v >= 1;
-  }
-  async function checkUnpairMarker({ fetchBytes: fetchBytes2, open }) {
-    let bytes;
-    try {
-      bytes = await fetchBytes2();
-    } catch (e) {
-      return "retry";
-    }
-    let env;
-    try {
-      env = await open(bytes);
-    } catch (e) {
-      return isOlderCopy(e) ? "retry" : "leftover";
-    }
-    return isUnpairMarker(env) ? "unpaired" : "leftover";
-  }
-  function keysUnder(cache, dir) {
-    const keys = cache instanceof Map ? [...cache.keys()] : Object.keys(cache);
-    const prefix = dir + "/";
-    return keys.filter((k) => k === dir || k.startsWith(prefix));
-  }
-  function dropDeviceCaches(dir, ...caches) {
-    for (const c of caches) {
-      for (const k of keysUnder(c, dir)) {
-        if (c instanceof Map) c.delete(k);
-        else delete c[k];
-      }
-    }
-  }
-  function staleDeltaKeys(cache, dir, baseId, parseName) {
-    const prefix = dir + "/viewer-delta/";
-    return Object.keys(cache).filter((k) => {
-      if (!k.startsWith(prefix)) return false;
-      const id = parseName(k.slice(prefix.length));
-      return !id || baseId == null || id.baseId !== String(baseId);
-    });
-  }
-
-  // src/api-fetch.mjs
-  var API_TIMEOUT_MS = 6e4;
-  var NetworkError = class extends Error {
-    constructor(message, status) {
-      super(message);
-      this.name = "NetworkError";
-      if (status != null) this.status = status;
-    }
-  };
-  function isNetworkError(e) {
-    return !!e && (e instanceof NetworkError || e.name === "NetworkError" || e instanceof TypeError && /fetch|network/i.test(e.message));
-  }
-  function makeApiFetch({ fetchImpl, token, timeoutMs = API_TIMEOUT_MS }) {
-    return async function apiFetch2(url, opts = {}) {
-      const ctl = new AbortController();
-      const timer = setTimeout(() => ctl.abort(), timeoutMs);
-      const outer = opts.signal;
-      if (outer) {
-        if (outer.aborted) ctl.abort();
-        else outer.addEventListener("abort", () => ctl.abort(), { once: true });
-      }
-      try {
-        return await fetchImpl(url, { ...opts, signal: ctl.signal, headers: { "X-HopMap-Client": "1", "X-HopMap-Token": token, ...opts.headers || {} } });
-      } catch (e) {
-        clearTimeout(timer);
-        if (outer && outer.aborted) throw e;
-        if (ctl.signal.aborted) throw new NetworkError(t("err_timeout", { s: Math.round(timeoutMs / 1e3) }));
-        throw new NetworkError(t("err_network", { error: e && e.message ? e.message : e }));
-      }
-    };
-  }
-  async function fetchBytes(apiFetch2, p) {
-    const r = await apiFetch2("/api/webdav/file?path=" + encodeURIComponent(p));
-    if (!r.ok) throw new NetworkError(p + " \u2192 HTTP " + r.status, r.status);
-    try {
-      return new Uint8Array(await r.arrayBuffer());
-    } catch (e) {
-      throw new NetworkError(t("err_interrupted", { path: p }));
-    }
-  }
-
-  // node_modules/pond-desktop/src/once.mjs
-  function makeSerialRunner(fn) {
-    let current2 = null;
-    let again = false;
-    return function run({ ifIdle = false } = {}) {
-      if (current2) {
-        if (!ifIdle) again = true;
-        return current2;
-      }
-      current2 = (async () => {
-        try {
-          do {
-            again = false;
-            await fn();
-          } while (again);
-        } finally {
-          current2 = null;
-        }
-      })();
-      return current2;
-    };
-  }
-  function shareInFlight(map2, key, fn) {
-    const running = map2.get(key);
-    if (running) return running;
-    const p = Promise.resolve().then(fn).finally(() => {
-      if (map2.get(key) === p) map2.delete(key);
-    });
-    map2.set(key, p);
-    return p;
   }
 
   // node_modules/pond-desktop/vendor/qrcode.mjs
@@ -5726,19 +5880,15 @@
   var traceLayer = null;
   var sealedSets = null;
   var sealedMeta = null;
-  var daysCache = {};
-  var parkingCache = {};
   var daysState = { dir: null, reads: /* @__PURE__ */ new Map(), noFiles: true, map: /* @__PURE__ */ new Map(), parking: null, phonePos: null };
   var parkingMarker = null;
   var daysView = null;
   var statsView = null;
-  var sealedCache = {};
   var paired = null;
   var pairings = [];
   var sealReader = createSealReader({ onChange: (pr) => {
     if (pairings.includes(pr)) savePairings();
   } });
-  var openFile = async (file, pr) => sealReader.open(await fetchFile(file.path), pr, file);
   var copyState = {};
   var pairingFor = (storePath) => pairings.find((x) => dirOf2(x.sealedPath) === storePath) || null;
   var savePairings = makeSerialRunner(async () => {
@@ -5755,7 +5905,6 @@
   var activeStore = null;
   var davConnected = false;
   var lastDavCreds = null;
-  var dirOf2 = (p) => p.slice(0, p.lastIndexOf("/"));
   var scanFailed = "";
   var scanRunner = makeSerialRunner(() => refreshScanNow());
   function refreshScan(opts) {
@@ -5774,13 +5923,7 @@
     }
     let j;
     try {
-      j = await busy.run(t("busy_refresh"), async () => {
-        const r = await apiFetch("/api/webdav/scan?path=" + encodeURIComponent(DAV_ROOT));
-        const body = await r.json().catch(() => ({}));
-        if (r.status === 404) return { root: DAV_ROOT, tree: { name: DAV_ROOT, path: DAV_ROOT, type: "dir", children: [] } };
-        if (!r.ok) throw Object.assign(new Error(body.error || "HTTP " + r.status), { code: body.code });
-        return body;
-      });
+      j = await busy.run(t("busy_refresh"), () => readListing(apiFetch, DAV_ROOT));
     } catch (e) {
       scanFailed = e.code === "badAnswer" ? t("err_listing_damaged") : t("err_workspace", { error: e.message });
       setStatus(scanFailed, "err");
@@ -5806,7 +5949,6 @@
     if (activeStore) await showStore(activeStore);
     await refreshOverlays();
   }
-  var markerCache = {};
   async function forgetUnpairedPhones() {
     if (!scanData || !pairings.length) return false;
     for (const pr of [...pairings]) {
@@ -5814,16 +5956,7 @@
       const node = findNode(scanData.tree, dir);
       const marker = node && findFile(node, UNPAIR_MARKER);
       if (!marker) continue;
-      const c = markerCache[marker.path];
-      let verdict = c && c.mtime === marker.mtime && c.passphrase === pr.passphrase ? c.verdict : null;
-      if (!verdict) {
-        verdict = await checkUnpairMarker({
-          fetchBytes: () => fetchFile(marker.path),
-          open: (bytes) => sealReader.open(bytes, pr, marker)
-        });
-        if (verdict !== "retry") markerCache[marker.path] = { mtime: marker.mtime, passphrase: pr.passphrase, verdict };
-      }
-      if (verdict === "unpaired") {
+      if (await loader.readMarker(marker, pr) === "unpaired") {
         await forgetPhone(dir, t("unpair.autoForgotten"), { refresh: false });
         return true;
       }
@@ -5997,70 +6130,6 @@
     if (sel && [...sel.options].some((o) => o.value === p)) sel.value = p;
     showStore(p).then(refreshOverlays);
   }
-  var fetchFile = (p) => fetchBytes(apiFetch, p);
-  var deltaCache = {};
-  async function loadDeltas(files, baseId, pr, onProgress) {
-    const todo = files.filter((f) => {
-      const c = deltaCache[f.path];
-      return !c || c.bad && c.mtime !== f.mtime;
-    });
-    for (let i = 0; i < todo.length; i += 4) {
-      if (onProgress && todo.length > 1) onProgress(i, todo.length);
-      await Promise.all(todo.slice(i, i + 4).map((f) => shareInFlight(deltaInFlight, f.path, async () => {
-        try {
-          const env = await openFile(f, pr);
-          const feats = deltaFeatures(env, baseId);
-          deltaCache[f.path] = feats ? { features: feats, exportedAt: env.exportedAt, deviceName: env.deviceName, seq: env.seq } : { bad: true, mtime: f.mtime };
-        } catch (e) {
-          if (!isNetworkError(e) && !isOlderCopy(e)) deltaCache[f.path] = { bad: true, mtime: f.mtime };
-        }
-      })));
-    }
-    return files.map((f) => deltaCache[f.path]).filter((d) => d && d.features);
-  }
-  var unsealInFlight = /* @__PURE__ */ new Map();
-  var deltaInFlight = /* @__PURE__ */ new Map();
-  async function openSealed(file, pr, storeNode, onProgress) {
-    const { passphrase } = pr;
-    let entry = sealedCache[file.path];
-    const stamp = file.mtime + "|" + (file.size ?? "");
-    if (entry && entry.mtime === stamp && entry.passphrase === passphrase) {
-      if (entry.error) throw entry.error;
-    } else {
-      try {
-        const env = await shareInFlight(unsealInFlight, file.path + "|" + stamp + "|" + passphrase, () => openFile(file, pr));
-        entry = { mtime: stamp, passphrase, env, baseSets: traceSets(env), sets: null, deltaSig: null, deltas: [] };
-        entry.sets = entry.baseSets;
-        sealedCache[file.path] = entry;
-        for (const k of staleDeltaKeys(deltaCache, dirOf2(file.path), env.baseId, parseDeltaName)) delete deltaCache[k];
-      } catch (e) {
-        const last = sealedCache[file.path], good = last && last.passphrase === passphrase ? last.error ? last.good : last : null;
-        if (isOlderCopy(e)) {
-          if (good) return good;
-          throw e;
-        }
-        if (!isNetworkError(e)) sealedCache[file.path] = { mtime: stamp, passphrase, error: e, good };
-        throw e;
-      }
-    }
-    const baseId = entry.env.baseId;
-    const files = deltaFilesFor(storeNode, baseId);
-    if (files.length || entry.deltaSig) {
-      const sig = files.map((f) => f.path + "|" + f.mtime).join(",");
-      if (sig !== entry.deltaSig) {
-        try {
-          const deltas = await loadDeltas(files, baseId, pr, onProgress);
-          entry.deltaSig = files.every((f) => deltaCache[f.path]) ? sig : "retry";
-          if (deltas.length !== entry.deltas.length || deltas.some((d, i) => d !== entry.deltas[i])) {
-            entry.deltas = deltas;
-            entry.sets = combineSets(entry.baseSets, deltas.map((d) => d.features));
-          }
-        } catch (e) {
-        }
-      }
-    }
-    return entry;
-  }
   function snapshotText(entry, file, hasStatus = false, storeNode = null) {
     const env = entry.env;
     const at = env && env.exportedAt ? fmtTs(env.exportedAt) : fmtTs(file.mtime);
@@ -6109,7 +6178,7 @@
         gone = false;
       }
       if (gone) {
-        dropDeviceCaches(storePath, sealedCache, deltaCache, daysCache, parkingCache, statusCache, markerCache);
+        forgetFiles(storePath);
         delete copyState[storePath];
         if (activeStore === storePath) {
           clearTrace();
@@ -6129,8 +6198,8 @@
     let entry;
     try {
       if (!statusCache.has(storePath)) await pollStatus(storePath);
-      if (!file) dropDeviceCaches(storePath, sealedCache, deltaCache);
-      entry = !file ? NO_BASE : await busy.run(t("busy_opening"), (task) => openSealed(file, pr, storeNode, (done, total) => task.progress(t("busy_opening_n", { done, total }))));
+      if (!file) loader.forgetTrace(storePath);
+      entry = !file ? NO_BASE : await busy.run(t("busy_opening"), (task) => loader.openSealed(file, pr, storeNode, (done, total) => task.progress(t("busy_opening_n", { done, total }))));
       copyState[storePath] = "ok";
     } catch (e) {
       if (!isNetworkError(e) && !isOlderCopy(e) && e.name !== "TruncatedSealError") {
@@ -6212,7 +6281,7 @@
         continue;
       }
       try {
-        const entry = file ? await openSealed(file, pr, node) : NO_BASE;
+        const entry = file ? await loader.openSealed(file, pr, node) : NO_BASE;
         copyState[dir] = "ok";
         if (appMode !== "murena" || dir === activeStore) continue;
         deviceInfo.set(dir, { env: entry.env, deltas: entry.deltas });
@@ -6351,14 +6420,6 @@
     for (const [dir, o] of overlays) if (!hiddenDevices.has(dir)) add(o.pts);
     if (b.isValid()) map.fitBounds(b.pad(0.2));
   };
-  function findNode(node, p) {
-    if (node.path === p) return node;
-    for (const c of node.children || []) {
-      const r = findNode(c, p);
-      if (r) return r;
-    }
-    return null;
-  }
   var noRawOnPhone = false;
   var rawLayerRef = null;
   var rejectedLayerRef = null;
@@ -6717,6 +6778,11 @@
   }
   var API_TOKEN = window.hopmapApiToken || (/(?:^#|&)k=([0-9a-f]{16,})/.exec(location.hash || "") || [])[1] || "";
   var apiFetch = makeApiFetch({ fetchImpl: (u, o) => fetch(u, o), token: API_TOKEN });
+  var loader = createStoreLoader({ apiFetch, reader: sealReader });
+  function forgetFiles(dir) {
+    loader.forget(dir);
+    dropDeviceCaches(dir, statusCache);
+  }
   function fmtTs(ts) {
     const d = new Date(ts);
     if (isNaN(d)) return t("invalid_time");
@@ -7230,14 +7296,6 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     updateEmptyState();
     const navPts = currentStepPts();
     if (navPts.length) stepTo(navPts.length - 1);
-  }
-  function findFile(node, name) {
-    if (node.type === "file" && node.name === name) return node;
-    for (const c of node.children || []) {
-      const r = findFile(c, name);
-      if (r) return r;
-    }
-    return null;
   }
   async function importGeojsonText(name, j) {
     const all = j && j.type === "FeatureCollection" && Array.isArray(j.features) ? j.features : j && j.type === "Feature" ? [j] : [];
@@ -8254,7 +8312,7 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
       pr.tried.set(f.path, f.mtime);
       const found = { passphrase: pr.passphrase, sealedPath: f.path };
       try {
-        await busy.run(t("busy_opening"), () => openSealed(f, found));
+        await busy.run(t("busy_opening"), () => loader.openSealed(f, found));
       } catch (e) {
         if (isNetworkError(e)) pr.tried.delete(f.path);
         continue;
@@ -8434,7 +8492,7 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     hiddenDevices.delete(dir);
     deviceInfo.delete(dir);
     if (paired && dirOf2(paired.sealedPath) === dir) paired = pairings[pairings.length - 1] || null;
-    dropDeviceCaches(dir, sealedCache, deltaCache, daysCache, parkingCache, statusCache, markerCache);
+    forgetFiles(dir);
     await savePairings();
     clearTrace();
     sealedSets = null;
@@ -8467,7 +8525,7 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     sealedMeta = null;
     activeStore = null;
     clearDays();
-    for (const c of [sealedCache, deltaCache, daysCache, parkingCache, markerCache]) for (const k of Object.keys(c)) delete c[k];
+    loader.forgetAll();
     statusCache.clear();
     removeWatchMarker();
     if (appMode === "murena") clearTrace();
@@ -8780,42 +8838,8 @@ ${blocks(gjShown.rPts, "gj-point raw-pt", "data-ridx")}]`;
     }
   }
   async function loadDaysFiles(storePath, storeNode, pr, task) {
-    const { passphrase } = pr;
-    {
-      daysState.phonePos = latestPosition(sealedSets && sealedSets.filtered);
-      const files = dayFilesFor(storeNode);
-      let fileNo = 0;
-      await syncMonthReads({
-        files,
-        reads: daysState.reads,
-        cache: daysCache,
-        passphrase,
-        load: async (f) => readMonth(await openFile(f, pr)),
-        isFinal: (e) => !isNetworkError(e) && !isOlderCopy(e),
-        onLoad: () => task.progress(t("busy_days_n", { done: ++fileNo, total: files.length }))
-      });
-      daysState.noFiles = files.length === 0;
-      daysState.map = mergeDays([...daysState.reads.values()]);
-      const pf = parkingFileFor(storeNode);
-      if (!pf) daysState.parking = null;
-      else {
-        const c = parkingCache[pf.path];
-        if (c && c.mtime === pf.mtime && c.passphrase === passphrase) daysState.parking = c.rec;
-        else {
-          try {
-            const rec = readParking(await openFile(pf, pr));
-            parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec };
-            daysState.parking = rec;
-          } catch (e) {
-            if (isOlderCopy(e)) daysState.parking = c && c.passphrase === passphrase ? c.rec : null;
-            else if (!isNetworkError(e)) {
-              parkingCache[pf.path] = { mtime: pf.mtime, passphrase, rec: null };
-              daysState.parking = null;
-            }
-          }
-        }
-      }
-    }
+    daysState.phonePos = latestPosition(sealedSets && sealedSets.filtered);
+    await loader.readDays(daysState, storeNode, pr, (done, total) => task.progress(t("busy_days_n", { done, total })));
   }
   function syncParking() {
     if (parkingMarker) {
