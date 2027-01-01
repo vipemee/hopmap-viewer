@@ -40,10 +40,18 @@ What the viewer protects, against whom, and where the limits are.
   `connect-src 'self'`; no framing, no forms.
 - **Electron**: sandboxed renderer, `will-navigate` and `window.open` go to the system browser,
   IPC handlers check the sender, permissions denied (`pond-desktop/shell`), imports only through the native picker or the
-  recorded history.
+  recorded history. A page that anything else would open gets no permission, no window and no way out of the app either.
+- **Built program**: its Electron fuses are set (`electronFuses` in package.json, checked by `npm run test:built`): it does not run as Node
+  (`ELECTRON_RUN_AS_NODE`), ignores `NODE_OPTIONS` and `--inspect`, loads `app.asar` only, and on Windows refuses to start when that file
+  was changed. This stops the easy ways to use the signed-in program for something else; it is no defence against malware that runs as the user.
 - **Storage**: `P` and the WebDAV login live in the OS keychain on the desktop app (`safeStorage`).
   On Linux without a keyring (`basic_text` backend) they are kept in memory only. The web version
   never persists them.
+- **Older or swapped copies** (seal version 2, `docs/SEAL-V2.md`): a file opens only under its own name and in the folder
+  of its phone. The viewer remembers the highest generation it opened for each file and refuses an older one, and
+  version 1 after version 2: the last good content stays, with a message. A refused unpair marker never forgets a phone.
+  This memory is a part of the saved pairing: same encrypted file as `P`, removed with it (by hand or when the phone
+  unpairs). The web version keeps it for the session only.
 - **No telemetry**: nothing is sent anywhere on its own; no Google services.
 
 ## Known limits
@@ -54,10 +62,20 @@ What the viewer protects, against whom, and where the limits are.
   against that.
 - **Trace in memory and DOM**: decrypted points are held in the renderer and shown in the page.
   "Download GeoJSON" writes plaintext to disk on purpose.
-- **Metadata**: the server learns when the phone re-seals and how large the trace is.
+- **Metadata**: the server learns when the phone re-seals and how large the trace is (the generation in version 2 is
+  readable: it is about the time of the upload, which the server knows).
+- **What the generations do not show**: a server that serves nothing new, or hides files; the age on screen is the only
+  sign. A version 1 file (written before the phone knew that this viewer reads version 2) carries neither its name nor a
+  generation. After "Forget", or in a new session of the web version, the first copy opened is trusted.
 - **Old copies**: Nextcloud versions/trash may keep earlier `keystore.sealed.viewer` files; an old copy
   stays decryptable with the key it was sealed for. Unpairing on the phone does not erase them.
 - **Stale copy**: the viewer shows the phone's last sealed snapshot, not a live feed; the status line
   warns when it is more than 6 hours old.
+- **Sign-in through the browser** (desktop app, Nextcloud Login Flow v2, `electron/sign-in.cjs`): the user signs in on the server's own
+  page in the system's browser; HTTPS only. The app password that comes back stays in the main process and the keychain, never in the page,
+  and is written to no log. It is taken back on the server when the user cancels, disconnects, forgets the account or signs in otherwise. Without
+  a network it cannot be: the account is forgotten here and the user is told to delete the password in the account's settings. After a cancel, a
+  late answer is waited for 5 minutes; if the program is closed before, a password agreed to later is unused but stays on the account.
+  A password typed by hand is the user's own: never revoked by the viewer.
 - **WebDAV password**: an app password gives full access to the Murena account's files. The viewer's proxy only
   uses it for `HopMap/` (see Path confinement), but the password itself is not scoped: use a dedicated one.

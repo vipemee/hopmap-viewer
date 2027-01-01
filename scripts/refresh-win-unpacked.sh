@@ -11,8 +11,9 @@ EXE="$D/HopMap Viewer.exe"
 npm run build
 taskkill //IM "HopMap Viewer.exe" //F >/dev/null 2>&1 || true
 
-# (Re)copy the Electron runtime when it is missing or its version changed.
-if [ ! -f "$EXE" ] || ! cmp -s node_modules/electron/dist/version "$D/version"; then
+# (Re)copy the Electron runtime when it is missing or its version changed, or when it is the one of electron-builder
+# (an app.asar is next to it): its fuses allow app.asar only, and would refuse resources/app/ below.
+if [ ! -f "$EXE" ] || [ -f "$D/resources/app.asar" ] || ! cmp -s node_modules/electron/dist/version "$D/version"; then
   mkdir -p "$D"
   cp -r node_modules/electron/dist/. "$D/"
   mv -f "$D/electron.exe" "$EXE"

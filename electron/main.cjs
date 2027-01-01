@@ -19,9 +19,12 @@
 const { app, BrowserWindow, ipcMain, safeStorage, dialog, shell, Menu } = require('electron');
 const fs = require('fs');
 const path = require('path');
-const { startServer } = require('../server.js');
+const { startServer, signIn, signOut } = require('../server.js');
+const { createAccount } = require('./sign-in.cjs');
 const crypto = require('crypto');
 const { hasKeychain, secretFile } = require('pond-desktop/secrets');
+const { isLoopback } = require('pond-desktop/dav');
+const login = require('pond-desktop/login');
 const { onlyOne, openInBrowser, pageCalls, secureWindow, trusted } = require('pond-desktop/shell');
 
 const { pathToFileURL } = require('url');
@@ -74,7 +77,7 @@ ipcMain.on('hopmap-api-token', (event) => {
 
 /* ---------- OS-secret storage of the pairing key ----------
  * safeStorage encrypts with the OS keychain (DPAPI / Keychain / libsecret).
- * Holds {v:2, passphrase, sealedPath} from pairing v2. The ciphertext lives in
+ * Holds { v: 3, pairings: [{ passphrase, sealedPath, style }] }, or the older { v: 2, passphrase, sealedPath }. The ciphertext lives in
  * userData/account.sealed. If the OS provides no secret service (isEncryptionAvailable
  * false, e.g. headless Linux), the app falls back to memory-only. */
 
@@ -109,13 +112,24 @@ handle('hopmap-secret-get', () => account.get());
 handle('hopmap-secret-set', (value) => account.set(value));
 handle('hopmap-secret-clear', () => account.clear());
 
-/* Same OS-keychain storage for the WebDAV credentials (server/login/password as JSON),
- * so the desktop app reconnects to the remote workspace without re-asking. */
+/* The Murena account, in the same storage (userData/webdav.sealed), so that the desktop app reconnects without asking
+ * again. A sign-in through the browser is done here: its password never goes to the page (electron/sign-in.cjs). */
 
-const webdav = keptSecret('webdav.sealed');
-handle('hopmap-webdav-get', () => webdav.get());
-handle('hopmap-webdav-set', (value) => webdav.set(value));
-handle('hopmap-webdav-clear', () => webdav.clear());
+const murena = createAccount({
+  kept: keptSecret('webdav.sealed'), connect: signIn, disconnect: signOut, lib: login,
+  userAgent: `HopMap Viewer ${app.getVersion()}`, // the name of the app password in the account's settings
+  open: (address) => openInBrowser(shell, address, { plain: isLoopback(new URL(address).hostname) }),
+});
+handle('hopmap-webdav-get', () => murena.get());
+handle('hopmap-webdav-set', (value) => murena.set(value));
+handle('hopmap-webdav-clear', () => murena.forget());
+handle('hopmap-signin-start', async (server) => {
+  const answer = await murena.start(server);
+  if (!answer.cancelled) showWindow(); // the user is in the browser
+  return answer;
+});
+handle('hopmap-signin-cancel', () => murena.cancel());
+handle('hopmap-signin-reconnect', () => murena.reconnect());
 
 /* ---------- import history ----------
  * Plain JSON in userData (paths are not secret). Entries are written ONLY by
@@ -168,13 +182,25 @@ handle('hopmap-import-read', (p) => {
   } catch (e) { return null; }
 });
 
-// One instance only: a second launch just focuses the existing window.
-const gotLock = onlyOne(app, () => {
-  if (mainWindow) {
-    if (mainWindow.isMinimized()) mainWindow.restore();
-    mainWindow.focus();
-  }
+/* Every page of the program, also one that a later change or a library would open: no <webview>, no window of its
+ * own, nowhere else than the app, no permission. The window below gets its own answers on top (pond-desktop/shell). */
+app.on('web-contents-created', (_, contents) => {
+  const stay = (event, url) => { if (!isAppUrl(url)) event.preventDefault(); };
+  contents.on('will-attach-webview', (event) => event.preventDefault());
+  contents.on('will-navigate', stay);
+  contents.on('will-redirect', stay);
+  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  contents.session.setPermissionRequestHandler((_wc, _what, answer) => answer(false));
+  contents.session.setPermissionCheckHandler(() => false);
 });
+
+// One instance only: a second launch just focuses the existing window.
+function showWindow() {
+  if (!mainWindow) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+}
+const gotLock = onlyOne(app, showWindow);
 if (!gotLock) app.quit();
 
 /* Per-launch secret of the local API: given to the server and to our own window only (IPC below), never
@@ -212,7 +238,8 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
   if (server) server.close();
-  app.quit();
+  murena.cancel();
+  murena.leave().finally(() => app.quit());
 });
 
 app.on('activate', () => {

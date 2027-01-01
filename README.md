@@ -72,7 +72,9 @@ The web version keeps everything in memory: reloading the page means pairing aga
 ## Usage
 
 1. Click **🔗 Pair this desktop with my phone**.
-2. Sign in with your Murena e-mail and an **app password** (Murena → Settings → Security).
+2. Sign in to Murena **with the browser**: your browser opens Murena's own page, and the viewer gets an app password of
+   its own, named "HopMap Viewer" in your account's settings. Or type your Murena e-mail and an **app password** that you
+   made yourself (Murena → Settings → Security); this is the only way in the web version.
 3. A QR code appears. On the phone, open the HopMap menu → **Associated device** → **Pair a desktop app…**
    (in French: **Appareil associé** → **Associer une visionneuse de bureau…**), scan the code with this
    scanner (not the camera app), then confirm with **Pair**. Pairing needs Android 13 or newer.
@@ -136,6 +138,9 @@ key   = PBKDF2-HMAC-SHA256(passphrase, salt, 600,000 iterations, 32 bytes)
         passphrase = base64url(P) without padding (43 characters)
 plain = JSON { v: 2, kind: "hopmap-trace", exportedAt: "…", filtered: [Feature…], raw: [Feature…] }
 ```
+
+This is version 1. Version 2 (magic `FNDMKEY2`) uses HKDF, binds the file to its name and phone, and carries a
+generation, so that an older copy is refused: see [docs/SEAL-V2.md](docs/SEAL-V2.md). The viewer reads both.
 
 Files written by the old FindMe app (`kind: "findme-trace"`) are still accepted. The Android side is
 `mls/SealedKey.kt` and `sync/SoloSync.kt` in the HopMap repository.

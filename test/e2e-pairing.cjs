@@ -24,6 +24,8 @@ const AUDIT = require('./contrast-audit.cjs');
 
 // The assertions below read the English texts, whatever the language of the computer (French: last step).
 app.commandLine.appendSwitch('lang', 'en-US');
+// A window behind another one runs its timers once a second: the test would take much longer.
+for (const s of ['disable-background-timer-throttling', 'disable-renderer-backgrounding', 'disable-backgrounding-occluded-windows']) app.commandLine.appendSwitch(s);
 
 // CI on Linux (see .github/workflows/ci.yml): no SUID sandbox, and a real keyring backend for safeStorage.
 if (process.platform === 'linux' && process.env.CI) {

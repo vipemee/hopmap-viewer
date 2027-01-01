@@ -25,10 +25,11 @@ export const STATE = {
  * @param {string[]} o.pairingDirs                     folders of the saved pairings
  * @param {Object<string,string>} [o.copyState]        dir -> 'ok' | 'bad' (the key opened / failed to open the copy)
  * @param {boolean} [o.scanOk]                         the scan succeeded (false: offline, nothing can be called "gone")
+ * @param {string[]} [o.minimumDirs]                   phones that send no viewer copy (V-M1): a missing one is normal
  * @returns {{dir:string, state:string, pairing:boolean, copyListed:boolean|null, copyReadable:boolean|null, paired:boolean}[]}
  *   folders first (in the order given), then the gone pairings
  */
-export function classifyPhones({ folders = [], pairingDirs = [], copyState = {}, scanOk = true } = {}) {
+export function classifyPhones({ folders = [], pairingDirs = [], copyState = {}, scanOk = true, minimumDirs = [] } = {}) {
   const pairs = new Set(pairingDirs);
   const seen = new Set();
   const out = [];
@@ -39,7 +40,7 @@ export function classifyPhones({ folders = [], pairingDirs = [], copyState = {},
     const cs = copyState[f.dir];
     const copyReadable = f.hasCopy ? (cs === 'ok' ? true : cs === 'bad' ? false : null) : false;
     let state = STATE.NOT_PAIRED;
-    if (pairing) state = !f.hasCopy ? STATE.COPY_MISSING : cs === 'bad' ? STATE.KEY_STALE : STATE.PAIRED;
+    if (pairing) state = !f.hasCopy ? (minimumDirs.includes(f.dir) ? STATE.PAIRED : STATE.COPY_MISSING) : cs === 'bad' ? STATE.KEY_STALE : STATE.PAIRED;
     out.push({ dir: f.dir, state, pairing, copyListed: !!f.hasCopy, copyReadable, paired: state === STATE.PAIRED });
   }
   for (const d of pairingDirs) {

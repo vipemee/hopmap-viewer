@@ -20,6 +20,8 @@ jobs:
       - run: npm run test:unit
       - name: Runtime dependencies have no known advisory
         run: npm audit --omit=dev
+      - name: The Electron that is shipped has no known advisory (a newer patch release is a warning)
+        run: npm run check:electron
 
   e2e:
     # Windows: safeStorage (DPAPI) is available there; a headless Linux runner has no keyring.
@@ -32,6 +34,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run test:e2e
+      - name: The built program, with its fuses
+        run: npm run test:built
 
   e2e-linux:
     # Experimental Linux smoke test: virtual display + a throwaway gnome-keyring so safeStorage has a
@@ -49,4 +53,8 @@ jobs:
       - run: npm run build
       - name: e2e under xvfb with an unlocked keyring
         run: |
-          dbus-run-session -- bash -c 'echo "" | gnome-keyring-daemon --unlock --components=secrets >/dev/null; xvfb-run -a npx electron --no-sandbox --password-store=gnome-libsecret test/e2e-pairing.cjs'
+          dbus-run-session -- bash -c 'echo "" | gnome-keyring-daemon --unlock --components=secrets >/dev/null; xvfb-run -a node test/run-e2e.mjs --no-sandbox --password-store=gnome-libsecret'
+      - name: The built program, with its fuses
+        run: |
+          npx electron-builder --dir --publish never
+          dbus-run-session -- bash -c 'echo "" | gnome-keyring-daemon --unlock --components=secrets >/dev/null; xvfb-run -a node test/built.mjs --no-sandbox --password-store=gnome-libsecret'

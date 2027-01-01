@@ -2,11 +2,26 @@
 
 Per-release novelties, by category. Newest first.
 
-## Not released yet (vs 0.1.0-beta9)
+## 0.1.0-beta10 (vs 0.1.0-beta9)
+
+### New features
+
+- Sign in to Murena with your browser: the first step of the pairing opens Murena's own page, you agree there, and the viewer gets an app password of its own. No more app password to make and copy. "Forget saved account" and Disconnect also delete that password on Murena; when Murena cannot be reached, the viewer says so. Typing an app password is still possible, and an account saved by an earlier version keeps working
+
+### Fixes
+
+- When Murena's list of files comes back damaged or cut off, a message says so and everything stays as it was. Before, phones could show as "No longer on the server" until the next refresh; the same when one phone's folder was deleted at the moment of the refresh
+- Texts of a trace or of an imported file are always shown as text. Before, a specially made file could put links or fake buttons in the small label of a point on the map (scripts were blocked already)
+- Pairing started again right after Cancel could show a QR code although the viewer had just signed out
 
 ### Improvements
 
-- Internal: the code that the viewer shares with LilyPad Bridge (WebDAV client, window, key storage, pairing, QR code) now comes from one library, pond-desktop. Nothing changes in use: the pairing, the Murena sign-in and the recent imports of an earlier version are kept
+- A big trace opens without freezing the window: about 25,000 points took 16 seconds, now less than one (measured on a made-up trace). The GeoJSON text is written only when its section is opened
+- The program is harder to misuse by other software on the computer: it only starts its own, unchanged files, and no longer obeys the developer switches of Electron. Electron (with its Chromium) is 45.8.3, and each change is now checked against known security problems of Electron
+- The viewer reads the new seal of the phone's files (version 2, `docs/SEAL-V2.md`), next to the present one. It opens faster, each file is bound to its name and its phone, and an older copy sent back by the server is refused: the last good content stays on screen and a line says so, also after a restart. A refused "unpaired" file never makes the viewer forget a phone. The phone starts writing version 2 once this viewer has asked it for its position at least once; there is nothing to set. Older viewers cannot read version 2
+- A phone set to share only its last position (a coming choice in the app) is shown as such: "This phone shares only its last position.", its position on the map, no history, day summaries or parking, and no error about them. The pairing stays. A trace left on the server from before is shown with its date, never as the current position
+- Internal: the source of the page is split into modules of one subject each, and the reading of the phones' files has its own tests
+- Internal: the code that the viewer shares with LilyPad Notes Desktop (WebDAV client, window, key storage, pairing, QR code) now comes from one library, pond-desktop. Nothing changes in use: the pairing, the Murena sign-in and the recent imports of an earlier version are kept
 
 ## 0.1.0-beta9 (vs 0.1.0-beta8)
 
