@@ -6,7 +6,7 @@ import { colorOf } from './activity-style.mjs';
 import { app } from './state.mjs';
 import { drawTraceSets } from './trace-view.mjs';
 import { redrawOverlays, renderDeviceList } from './phones-ui.mjs';
-import { appMode } from './main.js';
+import { appMode } from './views.mjs';
 
 /* ---------- hop design: lily pads, dashed arcs, frog marker (hopmap/HOPMAP-ICON-CONCEPT.html) ---------- */
 

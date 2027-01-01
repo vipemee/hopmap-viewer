@@ -18,7 +18,7 @@ import { filteredPtsArr, lastSets, toPtsLocal, showAllPts, rangeFrom, rangeTo, s
 import { loader } from './phone-files.mjs';
 import { savePrefs, mainHidden, isLive } from './phones-ui.mjs';
 import { statusOf } from './watch-ui.mjs';
-import { appMode, showView } from './main.js';
+import { appMode, showView } from './views.mjs';
 
 /* V-D1 / V-D3: day summaries (days/<yyyy-mm>.sealed) and the parking record (parking.sealed) of the selected phone. */
 export const daysState = { dir: null, reads: new Map(), noFiles: true, map: new Map(), parking: null, phonePos: null };

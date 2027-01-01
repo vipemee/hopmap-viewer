@@ -5,7 +5,7 @@ import { $, fmtTs, kv, setDevTitle, setStatus } from './page.mjs';
 import { camera } from './map.mjs';
 import { drawTraceSets, clearTrace } from './trace-view.mjs';
 import { renderPhases } from './phases-ui.mjs';
-import { showView, appMode } from './main.js';
+import { showView, appMode } from './views.mjs';
 
 /* ---------- backup analysis & comparison ---------- */
 

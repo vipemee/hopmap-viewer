@@ -6,7 +6,7 @@ import { setStatus, $, setDevTitle, busy } from './page.mjs';
 import { camera } from './map.mjs';
 import { drawFeatures, drawTraceSetsBusy } from './trace-view.mjs';
 import { backups, backupTitle, refreshBackupSelectors, renderAnalysis, renderCompare } from './backup-report.mjs';
-import { appMode } from './main.js';
+import { appMode } from './views.mjs';
 
 /* ---------- import plaintext GeoJSON ---------- */
 

@@ -4,7 +4,7 @@ import { app } from './state.mjs';
 import { $, apiFetch, setDevTitle, setStatus } from './page.mjs';
 import { stopPairing } from './pairing-ui.mjs';
 import { watch, watchStopNow } from './watch-ui.mjs';
-import { refreshScan } from './main.js';
+import { refreshScan } from './refresh.mjs';
 
 /* ---------- WebDAV connection (step 1 of the pairing modal) ---------- */
 

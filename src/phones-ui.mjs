@@ -23,7 +23,8 @@ import { SEALED_NAME, loader, copyState, pairingFor } from './phone-files.mjs';
 import { openPairModal } from './pairing-ui.mjs';
 import { statusCache, pollStatus, statusOf, renderStatusBox } from './watch-ui.mjs';
 import { clearDays, syncParking } from './days-ui.mjs';
-import { appMode, showStore, forgetPhone } from './main.js';
+import { showStore, forgetPhone } from './refresh.mjs';
+import { appMode } from './views.mjs';
 
 export function renderTree(node) {
   const el = $('tree');

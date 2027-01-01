@@ -18,7 +18,8 @@ import { filteredPtsArr, showAllPts } from './trace-view.mjs';
 import { pairingFor } from './phone-files.mjs';
 import { updatePairHint } from './pairing-ui.mjs';
 import { rememberName, renderDeviceSelect, mainHidden } from './phones-ui.mjs';
-import { refreshScan, appMode } from './main.js';
+import { refreshScan } from './refresh.mjs';
+import { appMode } from './views.mjs';
 
 /* ---------- V-F7: watch request, status.sealed polling, fresh position ----------
  * Contracts: hopmap docs/WATCH-REQUEST.md (the request) and STATUS-REPORT.md (the answer). Solo mode only: the

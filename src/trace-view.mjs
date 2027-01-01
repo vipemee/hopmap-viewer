@@ -24,7 +24,7 @@ import { showFolders } from './account-ui.mjs';
 import { mainHidden, overlays, hiddenDevices, redrawOverlays, isLive, savePrefs, updateLiveBtn } from './phones-ui.mjs';
 import { removeWatchMarker } from './watch-ui.mjs';
 import { syncParking } from './days-ui.mjs';
-import { appMode } from './main.js';
+import { appMode } from './views.mjs';
 
 export let traceLayer = null;   // polyline + markers
 
