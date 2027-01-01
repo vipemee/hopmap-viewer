@@ -2,7 +2,7 @@
 
 Per-release novelties, by category. Newest first.
 
-## Not released yet (vs 0.1.0-beta9)
+## 0.1.0-beta10 (vs 0.1.0-beta9)
 
 ### New features
 
@@ -21,7 +21,7 @@ Per-release novelties, by category. Newest first.
 - The viewer reads the new seal of the phone's files (version 2, `docs/SEAL-V2.md`), next to the present one. It opens faster, each file is bound to its name and its phone, and an older copy sent back by the server is refused: the last good content stays on screen and a line says so, also after a restart. A refused "unpaired" file never makes the viewer forget a phone. The phone starts writing version 2 once this viewer has asked it for its position at least once; there is nothing to set. Older viewers cannot read version 2
 - A phone set to share only its last position (a coming choice in the app) is shown as such: "This phone shares only its last position.", its position on the map, no history, day summaries or parking, and no error about them. The pairing stays. A trace left on the server from before is shown with its date, never as the current position
 - Internal: the source of the page is split into modules of one subject each, and the reading of the phones' files has its own tests
-- Internal: the code that the viewer shares with LilyPad Bridge (WebDAV client, window, key storage, pairing, QR code) now comes from one library, pond-desktop. Nothing changes in use: the pairing, the Murena sign-in and the recent imports of an earlier version are kept
+- Internal: the code that the viewer shares with LilyPad Notes Desktop (WebDAV client, window, key storage, pairing, QR code) now comes from one library, pond-desktop. Nothing changes in use: the pairing, the Murena sign-in and the recent imports of an earlier version are kept
 
 ## 0.1.0-beta9 (vs 0.1.0-beta8)
 
