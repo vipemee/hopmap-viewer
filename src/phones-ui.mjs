@@ -9,9 +9,9 @@ import { t, num, dateLocale } from './i18n/index.mjs';
 import { isNetworkError } from './api-fetch.mjs';
 import { remember, setCustomName, displayName, nameSource, isUnnamed } from './device-name.mjs';
 import { STATE, classifyPhones, diagnosticLine } from './phones.mjs';
-import { parsePrefs, modeOf, VIEW_LIVE, withMode, VIEW_TRACE } from './view-prefs.mjs';
+import { modeOf, VIEW_LIVE, withMode, VIEW_TRACE } from './view-prefs.mjs';
 import { app } from './state.mjs';
-import { $, makeActionable, fmtTs, setDevTitle } from './page.mjs';
+import { $, makeActionable, fmtTs, setDevTitle, savePrefs } from './page.mjs';
 import { map, camera } from './map.mjs';
 import { notePayloadLook, redrawLooks, deviceStyle, frogIcon, frogSvg } from './looks.mjs';
 import { replay } from './replay.mjs';
@@ -81,8 +81,6 @@ function treeNode(node, depth) {
 export function deviceTitle(storePath) {
   return phoneName(storePath);
 }
-try { app.viewPrefs = parsePrefs(localStorage.getItem('hopmap.viewPrefs')); } catch (e) { /* no storage: defaults */ }
-export function savePrefs() { try { localStorage.setItem('hopmap.viewPrefs', JSON.stringify(app.viewPrefs)); } catch (e) { /* kept in memory */ } }
 /** True when the phone in folder dir is shown as its last position only. Imports and plain files have no phone: always the trace. */
 export const isLive = (dir) => appMode === 'murena' && !!dir && modeOf(app.viewPrefs, dir) === VIEW_LIVE;
 export function updateLiveBtn() {

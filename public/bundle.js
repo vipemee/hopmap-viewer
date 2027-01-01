@@ -656,6 +656,7 @@
     "signin_err_address": "This server address cannot be used: it must start with https://.",
     "signin_err_browser": "Your browser could not be opened. You can type an app password instead.",
     "signin_err_late": "Nothing came from the browser within 20 minutes. Try again.",
+    "signin_err_local": "The sign-in could not be finished on this computer, so nothing of it was kept. Try again.",
     "signin_err_server": "This server did not answer as expected to a sign-in through the browser. Try again, or type an app password.",
     "signin_refused": "Murena no longer accepts the password of HopMap Viewer (perhaps taken back in your account\u2019s settings). Sign in again.",
     "signin_left": "The server could not be told. You can delete the app password \u201CHopMap Viewer\u201D in Murena \u2192 Settings \u2192 Security.",
@@ -1347,6 +1348,7 @@
     "signin_err_address": "Cette adresse de serveur est inutilisable : elle doit commencer par https://.",
     "signin_err_browser": "Votre navigateur n\u2019a pas pu \xEAtre ouvert. Vous pouvez saisir un mot de passe d\u2019application.",
     "signin_err_late": "Rien n\u2019est venu du navigateur en 20 minutes. R\xE9essayez.",
+    "signin_err_local": "La connexion n\u2019a pas pu \xEAtre termin\xE9e sur cet ordinateur : rien n\u2019en a \xE9t\xE9 conserv\xE9. R\xE9essayez.",
     "signin_err_server": "Ce serveur n\u2019a pas r\xE9pondu comme pr\xE9vu \xE0 une connexion par le navigateur. R\xE9essayez, ou saisissez un mot de passe d\u2019application.",
     "signin_refused": "Murena n\u2019accepte plus le mot de passe de HopMap Viewer (peut-\xEAtre retir\xE9 dans les r\xE9glages de votre compte). Connectez-vous \xE0 nouveau.",
     "signin_left": "Le serveur n\u2019a pas pu \xEAtre pr\xE9venu. Vous pouvez supprimer le mot de passe d\u2019application \xAB HopMap Viewer \xBB dans Murena \u2192 R\xE9glages \u2192 S\xE9curit\xE9.",
@@ -3166,6 +3168,16 @@
   applyStatic();
   var $ = (id) => document.getElementById(id);
   applyPalette(document.documentElement, "light");
+  try {
+    app.viewPrefs = parsePrefs(localStorage.getItem("hopmap.viewPrefs"));
+  } catch (e) {
+  }
+  function savePrefs() {
+    try {
+      localStorage.setItem("hopmap.viewPrefs", JSON.stringify(app.viewPrefs));
+    } catch (e) {
+    }
+  }
   function makeActionable(el) {
     el.tabIndex = 0;
     el.setAttribute("role", "button");
@@ -6559,16 +6571,6 @@
   function deviceTitle(storePath) {
     return phoneName(storePath);
   }
-  try {
-    app.viewPrefs = parsePrefs(localStorage.getItem("hopmap.viewPrefs"));
-  } catch (e) {
-  }
-  function savePrefs() {
-    try {
-      localStorage.setItem("hopmap.viewPrefs", JSON.stringify(app.viewPrefs));
-    } catch (e) {
-    }
-  }
   var isLive = (dir) => appMode === "murena" && !!dir && modeOf(app.viewPrefs, dir) === VIEW_LIVE;
   function updateLiveBtn() {
     const b = $("liveBtn");
@@ -7263,7 +7265,7 @@
     const r = await window.electronSignIn.start(server).catch(() => ({ error: "server" }));
     if (seq !== signInSeq || r.cancelled || $("pairModal").hidden) return;
     if (r.error) {
-      const why = { offline: "signin_err_offline", address: "signin_err_address", noBrowser: "signin_err_browser", late: "signin_err_late" }[r.error];
+      const why = { offline: "signin_err_offline", address: "signin_err_address", noBrowser: "signin_err_browser", late: "signin_err_late", local: "signin_err_local" }[r.error];
       renderConnectStep({ server, error: r.error === "account" ? t("connect_failed", { error: friendlyDavError(r.status, r.detail) }) : t(why || "signin_err_server") });
       return;
     }

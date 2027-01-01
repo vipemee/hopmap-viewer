@@ -133,7 +133,7 @@ async function signInWithBrowser(server) {
   const r = await window.electronSignIn.start(server).catch(() => ({ error: 'server' }));
   if (seq !== signInSeq || r.cancelled || $('pairModal').hidden) return; // the user went on otherwise: the main process gives the password back
   if (r.error) {
-    const why = { offline: 'signin_err_offline', address: 'signin_err_address', noBrowser: 'signin_err_browser', late: 'signin_err_late' }[r.error];
+    const why = { offline: 'signin_err_offline', address: 'signin_err_address', noBrowser: 'signin_err_browser', late: 'signin_err_late', local: 'signin_err_local' }[r.error];
     renderConnectStep({ server, error: r.error === 'account' ? t('connect_failed', { error: friendlyDavError(r.status, r.detail) }) : t(why || 'signin_err_server') });
     return;
   }

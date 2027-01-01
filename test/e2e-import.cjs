@@ -7,7 +7,7 @@
 'use strict';
 
 const fs = require('fs');
-const { inData, js, waitFor, openApp, main, ok } = require('./e2e-app.cjs');
+const { inData, js, waitFor, sleep, openApp, main, ok } = require('./e2e-app.cjs');
 
 const X = '<i class=pwn>x</i>'; // short: some values are cut at 40 characters
 const T0 = Date.UTC(2026, 11, 7, 10);
@@ -84,4 +84,10 @@ main('hostile import', async () => {
     if (!seen.some((text) => text.includes('class=pwn'))) throw new Error('the tooltips were not looked at: ' + JSON.stringify(seen));
     ok(p.split(/[\\/]/).pop() + ': shown as text everywhere (' + seen.length + ' map texts looked at)');
   }
+
+  // The display settings kept on this computer are there again after a start.
+  await js(`{ const d = document.getElementById('parkMergeM'); d.value = '75'; d.onchange(); setTimeout(() => location.reload(), 50); }`);
+  await sleep(500);
+  await waitFor(`document.readyState === 'complete' && document.querySelectorAll('.hist-item').length && document.getElementById('parkMergeM').value === '75'`, 'the parking distance kept', 15000);
+  ok('display settings kept after a start');
 });

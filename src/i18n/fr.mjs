@@ -567,6 +567,7 @@ export default {
   'signin_err_address': 'Cette adresse de serveur est inutilisable : elle doit commencer par https://.',
   'signin_err_browser': 'Votre navigateur n’a pas pu être ouvert. Vous pouvez saisir un mot de passe d’application.',
   'signin_err_late': 'Rien n’est venu du navigateur en 20 minutes. Réessayez.',
+  'signin_err_local': 'La connexion n’a pas pu être terminée sur cet ordinateur : rien n’en a été conservé. Réessayez.',
   'signin_err_server': 'Ce serveur n’a pas répondu comme prévu à une connexion par le navigateur. Réessayez, ou saisissez un mot de passe d’application.',
   'signin_refused': 'Murena n’accepte plus le mot de passe de HopMap Viewer (peut-être retiré dans les réglages de votre compte). Connectez-vous à nouveau.',
   'signin_left': 'Le serveur n’a pas pu être prévenu. Vous pouvez supprimer le mot de passe d’application « HopMap Viewer » dans Murena → Réglages → Sécurité.',

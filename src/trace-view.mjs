@@ -10,7 +10,7 @@ import { nextFrame } from './busy.mjs';
 import { cameraAction } from './camera.mjs';
 import { gapReasonWords } from './moment.mjs';
 import { app } from './state.mjs';
-import { $, fmtTs, setStatus, busy } from './page.mjs';
+import { $, fmtTs, setStatus, busy, savePrefs } from './page.mjs';
 import { map, camera, updateFollowBtn } from './map.mjs';
 import { ACTIVITY_COLORS, DEVICE_STYLES, frogIcon, notePayloadLook, redrawLooks, deviceStyle } from './looks.mjs';
 import { stopReplay, startReplay } from './replay.mjs';
@@ -21,7 +21,7 @@ import {
 import { momentReset, updateMomentControl } from './moment-ui.mjs';
 import { traceHasPhases, actMeta, clearPhase, renderPhases } from './phases-ui.mjs';
 import { showFolders } from './account-ui.mjs';
-import { mainHidden, overlays, hiddenDevices, redrawOverlays, isLive, savePrefs, updateLiveBtn } from './phones-ui.mjs';
+import { mainHidden, overlays, hiddenDevices, redrawOverlays, isLive, updateLiveBtn } from './phones-ui.mjs';
 import { removeWatchMarker } from './watch-ui.mjs';
 import { syncParking } from './days-ui.mjs';
 import { appMode } from './views.mjs';

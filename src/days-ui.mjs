@@ -12,18 +12,18 @@ import { parkingFlags, groupFlags, groupPopupText } from './parking-flags.mjs';
 import { withParkingMerge } from './view-prefs.mjs';
 import { nextFrame } from './busy.mjs';
 import { app } from './state.mjs';
-import { $, busy, setStatus } from './page.mjs';
+import { $, busy, setStatus, savePrefs } from './page.mjs';
 import { map } from './map.mjs';
 import { filteredPtsArr, lastSets, toPtsLocal, showAllPts, rangeFrom, rangeTo, setRange } from './trace-view.mjs';
 import { loader } from './phone-files.mjs';
-import { savePrefs, mainHidden, isLive } from './phones-ui.mjs';
+import { mainHidden, isLive } from './phones-ui.mjs';
 import { statusOf } from './watch-ui.mjs';
 import { appMode, showView } from './views.mjs';
 
 /* V-D1 / V-D3: day summaries (days/<yyyy-mm>.sealed) and the parking record (parking.sealed) of the selected phone. */
 export const daysState = { dir: null, reads: new Map(), noFiles: true, map: new Map(), parking: null, phonePos: null };
 let parkingMarker = null;
-export let daysView = null, statsView = null; // created at the end of the file (setupTabs runs before)
+export let daysView = null, statsView = null; // created at the end of the file
 $('parkMergeM').onchange = () => {
   app.viewPrefs = withParkingMerge(app.viewPrefs, $('parkMergeM').value);
   $('parkMergeM').value = app.viewPrefs.parkingMergeM;

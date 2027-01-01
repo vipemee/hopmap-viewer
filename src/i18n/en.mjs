@@ -570,6 +570,7 @@ export default {
   'signin_err_address': 'This server address cannot be used: it must start with https://.',
   'signin_err_browser': 'Your browser could not be opened. You can type an app password instead.',
   'signin_err_late': 'Nothing came from the browser within 20 minutes. Try again.',
+  'signin_err_local': 'The sign-in could not be finished on this computer, so nothing of it was kept. Try again.',
   'signin_err_server': 'This server did not answer as expected to a sign-in through the browser. Try again, or type an app password.',
   'signin_refused': 'Murena no longer accepts the password of HopMap Viewer (perhaps taken back in your account’s settings). Sign in again.',
   'signin_left': 'The server could not be told. You can delete the app password “HopMap Viewer” in Murena → Settings → Security.',

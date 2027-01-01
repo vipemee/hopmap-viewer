@@ -4,12 +4,18 @@ import { useLanguages, applyStatic, t, dateLocale, num } from './i18n/index.mjs'
 import { makeApiFetch } from './api-fetch.mjs';
 import { createBusy } from './busy.mjs';
 import { applyPalette } from './activity-style.mjs';
+import { parsePrefs } from './view-prefs.mjs';
+import { app } from './state.mjs';
 
 document.documentElement.lang = useLanguages(typeof navigator !== 'undefined' ? navigator.languages : []);
 applyStatic(); // the static HTML, before anything below rewrites a part of it
 
 export const $ = (id) => document.getElementById(id);
 applyPalette(document.documentElement, 'light'); // V-U0: the activity colours of the light pages (Days, Stats, calendar)
+
+// The view of each phone and the parking distance, kept on this computer. Read here: other modules use them while they load.
+try { app.viewPrefs = parsePrefs(localStorage.getItem('hopmap.viewPrefs')); } catch (e) { /* no storage: defaults */ }
+export function savePrefs() { try { localStorage.setItem('hopmap.viewPrefs', JSON.stringify(app.viewPrefs)); } catch (e) { /* kept in memory */ } }
 
 /** Makes a clickable non-button element reachable by keyboard (Tab, Enter / Space) and announced as a button. */
 export function makeActionable(el) {

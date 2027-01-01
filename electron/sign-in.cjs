@@ -57,6 +57,17 @@ function createAccount({ kept, connect, disconnect, open, userAgent, lib, lateMs
     else mine.stop.abort();
   }
 
+  /** A sign-in that failed on this computer after the password came: the password goes back, and nothing of it stays. The
+   *  earlier account, if there was one, is in use again; when it is no longer the one kept, it is for this session only. */
+  async function undo(got, before) {
+    disconnect();
+    takeBack(got);
+    const stored = async () => { try { return parse((await kept.get()).value); } catch (e) { return null; } };
+    if ((await stored())?.password === got.password) await kept.clear().catch(() => {});
+    own = before;
+    unsaved = !!before && (await stored())?.password !== before.password;
+  }
+
   /** Signs in through the browser: { login, server }, { cancelled: true } or { error }. */
   function start(server) {
     cancel();
@@ -75,15 +86,22 @@ function createAccount({ kept, connect, disconnect, open, userAgent, lib, lateMs
       if (!got) return mine.done({ error: 'late' });
       // The user may cancel at any moment: whoever sees it first gives the password back.
       if (mine.cancelled) return void takeBack(got);
-      const { status, body } = await connect(got);
-      if (mine.cancelled || status !== 200) {
-        if (status === 200) disconnect();
-        takeBack(got);
-        return mine.done({ error: 'account', status, detail: body.error });
+      let before = null;
+      try {
+        before = await current();
+        const { status, body } = await connect(got);
+        if (mine.cancelled || status !== 200) {
+          if (status === 200) disconnect();
+          takeBack(got);
+          return mine.done({ error: 'account', status, detail: body.error });
+        }
+        const saved = await kept.set(JSON.stringify({ ...got, browser: true }));
+        own = { ...got, browser: true };
+        unsaved = !saved;
+      } catch (e) {
+        await undo(got, before);
+        return mine.done({ error: 'local' });
       }
-      const before = await current();
-      own = { ...got, browser: true };
-      unsaved = !(await kept.set(JSON.stringify(own)));
       if (before && before.password !== got.password) takeBack(before);
       if (mine.cancelled) { disconnect(); await forget(); return; }
       mine.done({ login: got.login, server: got.server });

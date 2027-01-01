@@ -11,7 +11,7 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
   attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
 }).addTo(map);
 
-// ← → step through the trace points (see the keydown handler below), so Leaflet's
+// ← → step through the trace points (the keydown handler of point-ui.mjs), so Leaflet's
 // own keyboard panning must not fight it: it would animate the map away from the point.
 map.keyboard.disable();
 

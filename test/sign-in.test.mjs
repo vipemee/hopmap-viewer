@@ -12,18 +12,18 @@ async function until(what, told) {
   throw new Error('not in time: ' + told);
 }
 
-/** The account on a cloud of its own; [keychain] false: nothing can be kept. */
-async function world({ keychain = true, lib = {}, open } = {}) {
+/** The account on a cloud of its own; [keychain] false: nothing can be kept; [fail]: what throws. */
+async function world({ keychain = true, lib = {}, open, fail = {} } = {}) {
   const cloud = await fakeCloud();
   const w = { cloud, file: null, opened: [], revoked: [], signedIn: false };
   const kept = {
     get: async () => (keychain ? { available: true, value: w.file } : { available: false, value: null }),
-    set: async (v) => { if (keychain) w.file = v; return keychain; },
+    set: async (v) => { fail.set?.(v, w); if (keychain) w.file = v; return keychain; },
     clear: async () => { w.file = null; return true; },
   };
   w.account = signInModule.createAccount({
     kept, userAgent: 'HopMap Viewer test', everyMs: 10, lateMs: 300,
-    connect: async (creds) => { const r = await server.signIn(creds); w.signedIn = r.status === 200; return r; },
+    connect: async (creds) => { fail.connect?.(); const r = await server.signIn(creds); w.signedIn = r.status === 200; return r; },
     disconnect: () => { w.signedIn = false; server.signOut(); },
     open: open ?? (async (address) => { w.opened.push(address); return true; }),
     lib: { ...login, revoke: async (a, o) => { w.revoked.push(a.password); return login.revoke(a, o); }, ...lib },
@@ -135,6 +135,34 @@ test('what goes wrong has a word for the user, without an address in it', async 
   assert.deepEqual(await w.account.start('http://127.0.0.1:9'), { error: 'offline' });
   assert.deepEqual(await w.account.start(w.cloud.url + '/other'), { error: 'server' });
   assert.equal((await w.account.reconnect()).status, 401, 'nothing kept');
+});
+
+test('an error on this computer after the browser agreed: the password is taken back, nothing of it stays', async (ctx) => {
+  const earlier = { server: 'http://127.0.0.1:9', login: 'bob', password: 'of an earlier sign-in', browser: true };
+  const broken = () => { throw new Error('disk full'); };
+  for (const [what, fail] of [
+    ['connect', { connect: broken }],
+    ['set, nothing written', { set: broken }],
+    ['set, written all the same', { set: (v, w) => { w.file = v; broken(); } }],
+  ]) {
+    for (const before of [null, earlier]) {
+      const w = await world({ fail });
+      ctx.after(() => w.cloud.close());
+      w.file = before && JSON.stringify(before);
+      const why = what + (before ? ', with' : ', without') + ' an earlier account';
+      assert.deepEqual(await w.agree(), { error: 'local' }, why);
+      await until(() => w.cloud.revoked, 'the password taken back: ' + why);
+      assert.deepEqual(w.revoked, [w.cloud.account.password], why);
+      assert.equal(w.signedIn, false, why);
+      assert.ok(!String(w.file).includes(w.cloud.account.password), why);
+      // The earlier account is the one in use again.
+      const { value } = await w.account.get();
+      assert.equal(value && JSON.parse(value).login, before && 'bob', why);
+      const lost = before && !w.file; // it was written over: for this session only, then given back
+      await w.account.leave();
+      assert.deepEqual(w.revoked.slice(1), lost ? [earlier.password] : [], why);
+    }
+  }
 });
 
 test('the account does not open the files: said, and the password is taken back', async (ctx) => {
