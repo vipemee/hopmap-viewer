@@ -236,7 +236,7 @@ export default {
   'group_ago': 'position from {ago} ago',
   'group_days_ago': 'position from {n} days ago',
   'group_dated': 'position dated {at}',
-  'group_late': 'Your phone last sent the group at {at}. Newer positions may be missing because of your phone, not of the members.',
+  'group_late': 'Your phone last sent the group at {at}. Newer positions may be missing because of your phone, not the members.',
   'group_empty': 'No member shares a position now.',
   'group_pick_title': 'Centre the map on this member',
   'group_older': 'The server returned an older copy of the group: it was refused. What was already on screen stays until the phone sends a new copy.',
