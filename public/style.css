@@ -392,6 +392,9 @@ body.right-collapsed .edge-tab.right { display: block; }
 .popup-status { margin: 6px 0 0; padding-top: 5px; border-top: 1px solid #d6dcd8; }
 .popup-status.warn, .popup-status.overdue { color: #8a4b00; font-weight: 600; }
 
+/* Leaflet's grey is too light for AA */
+.leaflet-container a.leaflet-popup-close-button { color: #595959; }
+
 /* VG2: the members of the group. On the map a white disc and a name, which the owner's phones do not have. */
 .group-icon { text-align: center; }
 .group-disc { display: flex; align-items: center; justify-content: center; width: 38px; height: 38px; box-sizing: border-box; background: #fff; border: 2.5px solid; border-radius: 50%; box-shadow: 0 1px 4px rgba(16,40,26,.45); }
@@ -403,7 +406,7 @@ body.right-collapsed .edge-tab.right { display: block; }
 .group-section { margin: 0 0 12px; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
 .group-section h2 { margin: 0 0 4px; font-size: 14px; color: var(--ink); }
 .group-section h3 { margin: 4px 0 6px; font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
-.group-list { max-height: 250px; overflow-y: auto; padding: 2px; }
+.group-list { max-height: 300px; overflow-y: auto; padding: 2px; }
 .group-row { display: flex; gap: 6px; align-items: stretch; }
 .group-row button { background: #fff; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font: inherit; cursor: pointer; }
 .group-row button:hover { border-color: var(--g-400); }

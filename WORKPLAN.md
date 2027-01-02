@@ -9,12 +9,12 @@ Legend: `[ ]` open · `[~]` partly done · `[x]` done · **(user)** needs the ow
 
 ## VG2. The group on the viewer, reading side (owner request 2027-01-01, branch viewer-group)
 Contract: hopmap `docs/VIEWER-GROUP.md` (SPEC v1, draft, hopmap PR #16), sections 1 and 3. Owner decision: current positions of the members only, no history. No phone writes `group.sealed` yet: everything is tested with generated files.
-- [ ] VG2-1 `src/group.mjs` (no DOM): reads the file (unknown fields, `v` above 1, another `kind`, members without key / t / lat / lon), names made safe, several phones of one group merged (newest `t`), age texts, the line after 30 minutes.
-- [ ] VG2-2 Store loader: `group.sealed` opened through `sealReader`, version 2 only for this name; last good content kept on an older or unreadable copy; forgotten with the phone. Path policy unchanged.
-- [ ] VG2-3 `src/group-ui.mjs`: a marker per member (look of the file, on a white disc with the name below, so that it is never taken for one of the owner's phones), popup, badge and dimming; "Group" section in the right panel. The eye is kept in memory only.
-- [ ] VG2-4 Forget this phone, unpair marker, Forget saved account, Disconnect: dropped at once. Nothing on disk, nothing in GPX or GeoJSON.
-- [ ] VG2-5 English and French, unit tests, `test/e2e-group.cjs`, screenshots looked at in both languages.
-- [ ] VG2-6 README, threat model, What's new, owner tests.
+- [x] VG2-1 `src/group.mjs` (no DOM): reads the file (unknown fields, `v` above 1, another `kind`, members without key / t / lat / lon), names made safe, several phones of one group merged (newest `t`), age texts, the line after 30 minutes.
+- [x] VG2-2 Store loader: `group.sealed` opened through `sealReader`, version 2 only for this name; last good content kept on an older or unreadable copy; forgotten with the phone. Path policy unchanged.
+- [x] VG2-3 `src/group-ui.mjs`: a marker per member (look of the file, on a white disc with the name below, so that it is never taken for one of the owner's phones), popup, badge and dimming; "Group" section in the right panel. The eye is kept in memory only.
+- [x] VG2-4 Forget this phone, unpair marker, Forget saved account, Disconnect: dropped at once. Nothing on disk, nothing in GPX or GeoJSON.
+- [x] VG2-5 English and French, unit tests, `test/e2e-group.cjs`, screenshots looked at in both languages.
+- [x] VG2-6 README, threat model, What's new, owner tests.
 
 ## Work for beta10 (owner request 2026-12-31, branch viewer-beta10)
 In this order, one or more commits each. The details of each point are under its own id below (CR-*, PD-*).

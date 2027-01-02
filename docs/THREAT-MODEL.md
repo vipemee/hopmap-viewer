@@ -5,6 +5,8 @@ What the viewer protects, against whom, and where the limits are.
 ## Assets
 
 - The phone's location trace (plaintext only inside the viewer's renderer, in memory).
+- The last position, name and status of each member of the phone's group, when the phone sends them (`group.sealed`): other
+  people's data, in the renderer's memory only.
 - The pairing key `P` (32 random bytes, base64url) that opens `keystore.sealed.viewer`.
 - The Murena WebDAV login (e-mail + app password).
 
@@ -12,7 +14,7 @@ What the viewer protects, against whom, and where the limits are.
 
 | Party | Sees | Does not see |
 |---|---|---|
-| Murena / Nextcloud server | Ciphertext (`pos/`, `hist/`, `keystore.sealed.viewer`), file names, sizes, mtimes, your IP | Any position, `P` |
+| Murena / Nextcloud server | Ciphertext (`pos/`, `hist/`, `keystore.sealed.viewer`, `group.sealed`), file names, sizes, mtimes, your IP | Any position, `P` |
 | Network observer | TLS to Murena; tile requests to `tile.openstreetmap.org` (tile coordinates, so roughly the area you look at) | Trace content |
 | OpenStreetMap | Which map tiles you load | Your trace points |
 | Local viewer server (`server.js`, 127.0.0.1) | WebDAV login (memory only) and ciphertext it proxies | `P`, plaintext: decryption happens in the renderer |
@@ -52,6 +54,11 @@ What the viewer protects, against whom, and where the limits are.
   version 1 after version 2: the last good content stays, with a message. A refused unpair marker never forgets a phone.
   This memory is a part of the saved pairing: same encrypted file as `P`, removed with it (by hand or when the phone
   unpairs). The web version keeps it for the session only.
+- **The group** (hopmap `docs/VIEWER-GROUP.md`): the viewer is not a member of the group, holds no group key and never asks for
+  anything in the group's folder. The paired phone writes the current positions that its own map shows into `group.sealed`, sealed
+  for this viewer. Only seal version 2 is accepted for this name, so an older copy is refused from the second file on. Nothing about
+  members is written to disk (no cache, no name, not even which eye is closed; only the generation number of the file is kept with `P`)
+  or exported. Forget this phone, an unpair marker, Forget saved account and Disconnect drop it from memory at once. Names are shown as text.
 - **No telemetry**: nothing is sent anywhere on its own; no Google services.
 
 ## Known limits
@@ -69,6 +76,13 @@ What the viewer protects, against whom, and where the limits are.
   generation. After "Forget", or in a new session of the web version, the first copy opened is trusted.
 - **Old copies**: Nextcloud versions/trash may keep earlier `keystore.sealed.viewer` files; an old copy
   stays decryptable with the key it was sealed for. Unpairing on the phone does not erase them.
+- **A second screen for the members' positions**: with the group switched on in the phone, this computer shows where the members
+  were last, to anyone who can use the viewer with the owner's session. They are not asked: they already share with this person. The
+  member who stops sharing disappears when the phone has written its next file; until then the last position stays, with its age. A
+  server that hides the new file, or a phone that is off, delays this.
+- **Older versions of the group file**: Nextcloud may keep earlier versions of `group.sealed`. Someone who has both the server and the
+  passphrase `P` could read past positions of the members from them, although the viewer itself shows no history. Unpairing changes `P`
+  for the future; it does not erase these versions, and they stay readable with the old `P`.
 - **Stale copy**: the viewer shows the phone's last sealed snapshot, not a live feed; the status line
   warns when it is more than 6 hours old.
 - **Sign-in through the browser** (desktop app, Nextcloud Login Flow v2, `electron/sign-in.cjs`): the user signs in on the server's own
