@@ -33,7 +33,7 @@ let statusBusy = false;
 let watchMarker = null;          // the fresh position of a watch answer
 
 /** The status sentence of an evaluation, in words (the `laststate` key is resolved here). */
-function statusSentenceOf(ev) {
+export function statusSentenceOf(ev) {
   if (!ev) return '';
   const params = { ...ev.params };
   if (params.laststate) params.laststate = t(params.laststate);
@@ -47,31 +47,34 @@ function statusSentenceOf(ev) {
  */
 function applyCurrentDim(ev, m = app.currentFrog) {
   if (!m) return;
+  dimMarker(ev, m);
   const notCurrent = !!(ev && ev.notCurrent);
   const sentence = statusSentenceOf(ev);
-  const el = m.getElement && m.getElement();
-  if (el) {
-    el.classList.toggle('not-current', notCurrent);
-    let badge = el.querySelector('.frog-badge');
-    if (ev && ev.badge) {
-      const text = t('status_warning', { text: sentence });
-      if (!badge) {
-        badge = document.createElement('span');
-        badge.className = 'frog-badge';
-        badge.setAttribute('role', 'img');
-        badge.textContent = '!';
-        el.appendChild(badge);
-      }
-      badge.setAttribute('aria-label', text);
-      badge.title = text;
-    } else if (badge) badge.remove();
-  }
   const pop = m.getPopup && m.getPopup();
   if (pop) {
     if (m._origPopup === undefined) m._origPopup = pop.getContent();
     const base = notCurrent && typeof m._origPopup === 'string' ? m._origPopup.replace(escHtml(t('current_position')), escHtml(t('status_not_current'))) : m._origPopup;
     pop.setContent(typeof base === 'string' && sentence ? `${base}<p class="popup-status ${escHtml(ev.tone)}">${escHtml(sentence)}</p>` : base);
   }
+}
+
+/** The dimming and the badge of a marker, also of a member of the group. */
+export function dimMarker(ev, m) {
+  const el = m.getElement && m.getElement();
+  if (!el) return;
+  el.classList.toggle('not-current', !!(ev && ev.notCurrent));
+  let badge = el.querySelector('.frog-badge');
+  if (!ev || !ev.badge) { if (badge) badge.remove(); return; }
+  const text = t('status_warning', { text: statusSentenceOf(ev) });
+  if (!badge) {
+    badge = document.createElement('span');
+    badge.className = 'frog-badge';
+    badge.setAttribute('role', 'img');
+    badge.textContent = '!';
+    el.appendChild(badge);
+  }
+  badge.setAttribute('aria-label', text);
+  badge.title = text;
 }
 
 export function newsTimeOf(entry, file) {

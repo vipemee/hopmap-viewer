@@ -21,6 +21,7 @@ import {
 } from './phones-ui.mjs';
 import { pollStatus, statusOf, renderStatusBox, statusCache, newsTimeOf, watch, watchStopNow, removeWatchMarker } from './watch-ui.mjs';
 import { clearDays, loadDays } from './days-ui.mjs';
+import { refreshGroups, forgetGroups } from './group-ui.mjs';
 import { appMode } from './views.mjs';
 
 /* ---------- scan ---------- */
@@ -68,6 +69,7 @@ async function refreshScanNow() {
   if (!app.activeStore || (cur && cur.state === STATE.GONE)) app.activeStore = live.length ? live[live.length - 1] : (app.paired.sealedPath ? dirOf(app.paired.sealedPath) : null);
   if (app.activeStore) await showStore(app.activeStore);
   await refreshOverlays();
+  await refreshGroups();
 }
 
 /* ---------- unpair marker (hopmap UPLOAD-LAYOUT 5.1, owner decision 3A; src/unpair.mjs) ---------- */
@@ -189,6 +191,7 @@ async function forgetPhoneNow(dir, doneMessage, { refresh = true } = {}) {
   // CR-B4 / UPLOAD-LAYOUT 5.1 rule 1: every decrypted or cached thing of this phone goes (base, every delta of
   // any baseId, days, parking, status, marker verdicts), so nothing is reused after a re-pair.
   forgetFiles(dir);
+  forgetGroups(dir);
   await savePairings(); // the generations of its files go with it: they are a part of the pairing
   clearTrace(); app.sealedSets = null; app.sealedMeta = null; clearDays();
   app.activeStore = app.paired ? dirOf(app.paired.sealedPath) : null;
@@ -206,6 +209,7 @@ $('forgetSecretBtn').onclick = async () => {
   if (watch.lease.active) await watchStopNow('stopped'); // CR-B5: while still logged in, or the phone keeps the lease
   app.paired = null;
   app.pairings = [];
+  forgetGroups();
   await savePairings(); // nothing left to keep: the file goes
   const told = forgetLogin(); // its answer may take a while without a network: everything here goes at once
   await apiFetch('/api/webdav/logout').catch(() => {});

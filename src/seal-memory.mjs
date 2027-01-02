@@ -7,9 +7,12 @@
  */
 import { openSeal } from './decrypt.js';
 import { parseDeltaName, DELTA_DIR } from './trace-merge.mjs';
+import { GROUP_FILE } from './group.mjs';
 import { t } from './i18n/index.mjs';
 
 const BASE_NAME = 'keystore.sealed.viewer';
+/** Never written in version 1 (hopmap docs/VIEWER-GROUP.md): such a file has neither its name nor its generation, so it is refused. */
+const V2_ONLY = new Set([GROUP_FILE]);
 
 /** The file opens with the key of this pairing, but it is older than one already opened (or version 1 after version 2). */
 export class OlderCopyError extends Error {
@@ -33,7 +36,7 @@ export function cleanSeen(x) {
 export function admit(pairing, name, { version, gen, env }) {
   const known = pairing.seen && Object.hasOwn(pairing.seen, name) ? BigInt(pairing.seen[name]) : null;
   if (version < 2) {
-    if (known !== null) throw new OlderCopyError();
+    if (known !== null || V2_ONLY.has(name)) throw new OlderCopyError();
     return false;
   }
   if (known !== null && gen < known) throw new OlderCopyError();
@@ -67,7 +70,7 @@ export function createSealReader({ onChange = () => {} } = {}) {
       try {
         if (admit(pairing, name, opened)) onChange(pairing);
       } catch (e) {
-        refused.set(file.path, { stamp: stampOf(file), pairing });
+        if (name !== GROUP_FILE) refused.set(file.path, { stamp: stampOf(file), pairing }); // the Group section says it itself
         throw e;
       }
       refused.delete(file.path);

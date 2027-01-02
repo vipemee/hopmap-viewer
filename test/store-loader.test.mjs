@@ -257,3 +257,71 @@ test('the listing: no folder yet is an empty one; a damaged answer is an error w
   assert.equal(findNode(tree, 'HopMap/other'), null);
   assert.equal(dirOf('a/b/c'), 'a/b');
 });
+
+/* ---------- VG2: group.sealed (hopmap docs/VIEWER-GROUP.md) ---------- */
+const GROUP = 'group.sealed';
+const group = (...names) => ({ v: 1, kind: 'hopmap-group', exportedAt: 1, group: { key: '5f0c2a9b7d3e4168' }, members: names.map((name, i) => ({ key: '000000000000000' + i, name, t: 1, lat: 10, lon: 10 })) });
+const readGroup = async (w) => { const r = await w.loader.readGroup(w.node(), w.pairing); return r && { names: r.group && r.group.members.map((m) => m.name), note: r.note }; };
+
+test('group: downloaded once per version, gone when the phone removes it', async () => {
+  const w = world();
+  assert.equal(await readGroup(w), null);
+  w.put('days/' + GROUP, group('Elsewhere'));
+  assert.equal(await readGroup(w), null, 'only in the folder of the phone itself');
+  w.put(GROUP, group('Sam', 'Lou'));
+  assert.deepEqual(await readGroup(w), { names: ['Sam', 'Lou'], note: '' });
+  await readGroup(w);
+  assert.deepEqual(w.took(), [GROUP]);
+  w.put(GROUP, group('Sam'));
+  assert.deepEqual(await readGroup(w), { names: ['Sam'], note: '' }, 'a member who left');
+  w.files.delete(DIR + '/' + GROUP);
+  assert.equal(await readGroup(w), null);
+  assert.equal(await w.loader.readGroup(null, w.pairing), null, 'no folder');
+});
+
+test('group: version 1, an older copy, a broken file: the last good content stays, with a note', async () => {
+  const w = world();
+  w.put(GROUP, group('Forged'), { v1: true });
+  assert.deepEqual(await readGroup(w), { names: null, note: 'older' }, 'version 1 is refused from the first file on');
+  w.put(GROUP, group('Sam'), { at: 5000 });
+  assert.deepEqual(await readGroup(w), { names: ['Sam'], note: '' });
+  assert.equal(w.pairing.seen[GROUP], '5000');
+  w.put(GROUP, group('Past'), { at: 4999 });
+  assert.deepEqual(await readGroup(w), { names: ['Sam'], note: 'older' });
+  assert.deepEqual(await readGroup(w), { names: ['Sam'], note: 'older' }, 'and again at the next refresh');
+  w.put(GROUP, group('Forged'), { v1: true });
+  assert.deepEqual(await readGroup(w), { names: ['Sam'], note: 'older' });
+  w.put(GROUP, group('Stranger'), { passphrase: 'another' });
+  assert.deepEqual(await readGroup(w), { names: ['Sam'], note: 'unreadable' });
+  w.took();
+  assert.deepEqual(await readGroup(w), { names: ['Sam'], note: 'unreadable' });
+  assert.deepEqual(w.took(), [], 'not tried again until it changes');
+  w.put(GROUP, { ...group('Later'), v: 2 }, { at: 6000 });
+  assert.deepEqual(await readGroup(w), { names: null, note: '' }, 'a later format is ignored');
+  w.put(GROUP, group('Sam', 'Kim'), { at: 7000 });
+  assert.deepEqual(await readGroup(w), { names: ['Sam', 'Kim'], note: '' });
+});
+
+test('group: no network keeps the last content, forgetting drops it, also while it is read', async () => {
+  const w = world();
+  w.put(GROUP, group('Sam'));
+  w.fail.set(DIR + '/' + GROUP, 'offline');
+  assert.equal(await readGroup(w), null);
+  w.fail.clear();
+  await readGroup(w);
+  w.put(GROUP, group('Lou'));
+  w.fail.set(DIR + '/' + GROUP, { status: 502 });
+  assert.deepEqual(await readGroup(w), { names: ['Sam'], note: '' });
+  for (const forget of [() => w.loader.forget(DIR), () => w.loader.forgetAll(), () => w.loader.forgetGroups(DIR), () => w.loader.forgetGroups()]) {
+    forget();
+    assert.equal(await readGroup(w), null, 'nothing left in memory');
+    w.fail.clear();
+    assert.deepEqual((await readGroup(w)).names, ['Lou']);
+    w.put(GROUP, group('Lou'));
+    const now = readGroup(w);
+    forget();
+    assert.equal(await now, null, 'a reading that ends after Forget brings nothing back');
+    w.fail.set(DIR + '/' + GROUP, 'offline');
+    assert.equal(await readGroup(w), null);
+  }
+});

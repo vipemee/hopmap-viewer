@@ -10,6 +10,7 @@ import { lastImported } from './import-ui.mjs';
 import { clearOverlays, updateLiveBtn, deviceTitle } from './phones-ui.mjs';
 import { syncParking, daysView, statsView } from './days-ui.mjs';
 import { refreshScan } from './refresh.mjs';
+import { renderGroups } from './group-ui.mjs';
 
 /* ---------- sidebar toggle: Murena live vs Import backup ---------- */
 
@@ -36,6 +37,7 @@ export function setupTabs() {
     clearTrace();
     clearOverlays();
     appMode = mode;
+    renderGroups(); // an import shows nobody else
     updateLiveBtn();
     syncParking(); daysView?.render(); statsView?.render();
     ti.classList.toggle('on', mode === 'import');

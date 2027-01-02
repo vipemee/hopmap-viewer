@@ -1,6 +1,6 @@
 /**
  * Reads what the phones left on the server: the folder listing, then for each paired phone its sealed copy with the deltas,
- * the day summaries, the parking position and the unpair marker. Everything opened is kept, so a refresh opens only what is
+ * the day summaries, the parking position, the group and the unpair marker. Everything opened is kept, so a refresh opens only what is
  * new. No DOM (test/store-loader.test.mjs).
  *
  * What a cache may hold:
@@ -17,6 +17,7 @@ import { isOlderCopy } from './seal-memory.mjs';
 import { fetchBytes, isNetworkError } from './api-fetch.mjs';
 import { deltaFilesFor, deltaFeatures, combineSets, parseDeltaName } from './trace-merge.mjs';
 import { dayFilesFor, parkingFileFor, readMonth, syncMonthReads, mergeDays, readParking } from './days.mjs';
+import { readGroupFile, GROUP_FILE } from './group.mjs';
 import { checkUnpairMarker, dropDeviceCaches, staleDeltaKeys } from './unpair.mjs';
 
 export const dirOf = (p) => p.slice(0, p.lastIndexOf('/'));
@@ -60,7 +61,9 @@ export function createStoreLoader({ apiFetch, reader }) {
   const months = {};   // day summaries of a month -> { mtime, passphrase, read } (read null: unusable, e.g. v above 1)
   const parkings = {}; // parking.sealed -> { mtime, passphrase, rec }
   const markers = {};  // viewer-unpaired.sealed -> { mtime, passphrase, verdict: 'unpaired' | 'leftover' }
-  const all = [bases, deltas, months, parkings, markers];
+  const groups = {};   // group.sealed -> { mtime, passphrase, group, note }: group = the last good content or null (see readGroup)
+  const reading = {};  // group.sealed being read -> a mark of that reading, gone when the phone was forgotten meanwhile
+  const all = [bases, deltas, months, parkings, markers, groups, reading];
   const opening = new Map(), openingDeltas = new Map(); // what runs now, shared by a second caller
 
   const openFile = async (file, pr) => reader.open(await fetchBytes(apiFetch, file.path), pr, file);
@@ -160,8 +163,36 @@ export function createStoreLoader({ apiFetch, reader }) {
     return verdict;
   }
 
+  /**
+   * The group a phone sends (hopmap docs/VIEWER-GROUP.md): { group, note } or null when it sends none.
+   * group: readGroupFile, null for a file that this viewer does not know. note: 'older' or 'unreadable' when the file now on
+   * the server was refused or does not open: group is then the last good content, if there is one.
+   */
+  async function readGroup(storeNode, pr) {
+    const { passphrase } = pr, path = dirOf(pr.sealedPath) + '/' + GROUP_FILE;
+    const file = storeNode && (storeNode.children || []).find((c) => c.path === path && c.type === 'file');
+    if (!file) { delete groups[path]; return null; }
+    const last = groups[path] && groups[path].passphrase === passphrase ? groups[path] : null;
+    const mtime = file.mtime + '|' + (file.size ?? '');
+    if (last && last.mtime === mtime) return last;
+    const mark = reading[path] = {};
+    let entry, keep = true;
+    try {
+      entry = { mtime, passphrase, group: readGroupFile(await openFile(file, pr)), note: '' };
+    } catch (e) {
+      keep = isFinal(e);
+      entry = isNetworkError(e) ? last : { mtime, passphrase, group: last && last.group, note: isOlderCopy(e) ? 'older' : 'unreadable' };
+    }
+    if (reading[path] !== mark) return null; // forgotten meanwhile: nothing comes back
+    delete reading[path];
+    if (keep) groups[path] = entry;
+    return entry;
+  }
+
   return {
-    openSealed, readDays, readMarker,
+    openSealed, readDays, readMarker, readGroup,
+    /** Forgets the groups only: of this phone, or of all. */
+    forgetGroups: (dir) => { for (const c of [groups, reading]) { if (dir) dropDeviceCaches(dir, c); else for (const k of Object.keys(c)) delete c[k]; } },
     /** Forgets everything opened of a phone (CR-B4). */
     forget: (dir) => dropDeviceCaches(dir, ...all),
     /** Forgets its trace only. */
