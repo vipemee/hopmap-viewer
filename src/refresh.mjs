@@ -21,6 +21,7 @@ import {
 } from './phones-ui.mjs';
 import { pollStatus, statusOf, renderStatusBox, statusCache, newsTimeOf, watch, watchStopNow, removeWatchMarker } from './watch-ui.mjs';
 import { clearDays, loadDays } from './days-ui.mjs';
+import { refreshGroups, forgetGroups, sendsGroup } from './group-ui.mjs';
 import { appMode } from './views.mjs';
 
 /* ---------- scan ---------- */
@@ -66,6 +67,7 @@ async function refreshScanNow() {
   const live = phoneEntries().filter((e) => e.paired).map((e) => e.dir);
   const cur = phoneEntries().find((e) => e.dir === app.activeStore);
   if (!app.activeStore || (cur && cur.state === STATE.GONE)) app.activeStore = live.length ? live[live.length - 1] : (app.paired.sealedPath ? dirOf(app.paired.sealedPath) : null);
+  await refreshGroups();
   if (app.activeStore) await showStore(app.activeStore);
   await refreshOverlays();
 }
@@ -164,7 +166,7 @@ export async function showStore(storePath) {
   rememberName(storePath, { env: entry.env, deltas: entry.deltas });
   if (changed || !traceLayer) await drawTraceSetsBusy(app.sealedSets); // redraw also after a mode switch cleared the map
   setDevTitle('🐸 ' + deviceTitle(storePath));
-  const line = isMinimum(statusOf(storePath)) ? minimumLine(statusOf(storePath), app.sealedSets, fmtTs) : t('trace_status', { n: app.sealedSets.filtered.length, raw: app.sealedSets.noRaw ? t('trace_raw_on_phone') : t('trace_raw_count', { n: app.sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) });
+  const line = isMinimum(statusOf(storePath)) ? minimumLine(statusOf(storePath), app.sealedSets, fmtTs, sendsGroup(storePath)) : t('trace_status', { n: app.sealedSets.filtered.length, raw: app.sealedSets.noRaw ? t('trace_raw_on_phone') : t('trace_raw_count', { n: app.sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) });
   const older = sealReader.olderNote(pr, storeNode);
   setStatus(line + older, older ? 'err' : 'ok');
   renderStatusBox();
@@ -189,6 +191,7 @@ async function forgetPhoneNow(dir, doneMessage, { refresh = true } = {}) {
   // CR-B4 / UPLOAD-LAYOUT 5.1 rule 1: every decrypted or cached thing of this phone goes (base, every delta of
   // any baseId, days, parking, status, marker verdicts), so nothing is reused after a re-pair.
   forgetFiles(dir);
+  forgetGroups(dir);
   await savePairings(); // the generations of its files go with it: they are a part of the pairing
   clearTrace(); app.sealedSets = null; app.sealedMeta = null; clearDays();
   app.activeStore = app.paired ? dirOf(app.paired.sealedPath) : null;
@@ -206,6 +209,7 @@ $('forgetSecretBtn').onclick = async () => {
   if (watch.lease.active) await watchStopNow('stopped'); // CR-B5: while still logged in, or the phone keeps the lease
   app.paired = null;
   app.pairings = [];
+  forgetGroups();
   await savePairings(); // nothing left to keep: the file goes
   const told = forgetLogin(); // its answer may take a while without a network: everything here goes at once
   await apiFetch('/api/webdav/logout').catch(() => {});

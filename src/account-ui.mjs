@@ -5,6 +5,7 @@ import { $, apiFetch, setDevTitle, setStatus } from './page.mjs';
 import { stopPairing } from './pairing-ui.mjs';
 import { watch, watchStopNow } from './watch-ui.mjs';
 import { refreshScan } from './refresh.mjs';
+import { forgetGroups } from './group-ui.mjs';
 
 /* ---------- WebDAV connection (step 1 of the pairing modal) ---------- */
 
@@ -83,9 +84,10 @@ export function updateForgetBtn() {
  * again shows the trace without re-pairing. "Forget saved account" removes both. */
 $('davDisconnectBtn').onclick = async () => {
   stopPairing();
+  app.davConnected = false; // a refresh that runs now brings nothing back
+  forgetGroups();
   if (watch.lease.active) await watchStopNow('stopped'); // CR-B5: while still logged in, or the phone keeps the lease
   await apiFetch('/api/webdav/logout').catch(() => {});
-  app.davConnected = false;
   app.lastDavCreds = null;
   const told = forgetLogin();
   $('davDisconnectBtn').hidden = true;

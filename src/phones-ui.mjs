@@ -24,6 +24,7 @@ import { openPairModal } from './pairing-ui.mjs';
 import { statusCache, pollStatus, statusOf, renderStatusBox } from './watch-ui.mjs';
 import { clearDays, syncParking } from './days-ui.mjs';
 import { showStore, forgetPhone } from './refresh.mjs';
+import { sendsGroup } from './group-ui.mjs';
 import { appMode } from './views.mjs';
 
 export function renderTree(node) {
@@ -315,7 +316,7 @@ export function renderDeviceList() {
     const hidden = hiddenDevices.has(dir);
     const main = dir === app.activeStore;
     const label = deviceLabel(dir);
-    const sub = [main ? t('dev_selected') : '', st.name, isMinimum(statusOf(dir)) ? t('data_mode_short') : env && env.exportedAt ? t('dev_as_of', { at: when(env.exportedAt) }) : ''].filter(Boolean).join(' · ');
+    const sub = [main ? t('dev_selected') : '', st.name, isMinimum(statusOf(dir)) ? t(sendsGroup(dir) ? 'data_mode_short_group' : 'data_mode_short') : env && env.exportedAt ? t('dev_as_of', { at: when(env.exportedAt) }) : ''].filter(Boolean).join(' · ');
     return `<li class="dev-row${hidden ? ' off' : ''}${main ? ' main' : ''}" data-dir="${escHtml(dir)}">
       <button class="dev-eye" aria-pressed="${!hidden}" title="${escHtml(t(hidden ? 'dev_show_title' : 'dev_hide_title'))}" aria-label="${escHtml(t(hidden ? 'dev_show_aria' : 'dev_hide_aria', { name: label }))}">${hidden ? '🙈' : '👁'}</button>
       <button class="dev-rename" title="${escHtml(t('rename_title'))}" aria-label="${escHtml(t('rename_aria', { name: label }))}">✎</button>

@@ -103,6 +103,13 @@ map. The eye shows or hides a phone; clicking a phone selects it for details, â†
 
 ![Two phones on the map, each with its own animal](docs/screenshots/two-phones.png)
 
+**The group.** The phone can send the viewer the group shown on its map, when you switch that on in the app (the app does not
+offer it yet). Each member then appears on the map at their **last position**, on a white disc with the name below, and in the
+**Group** section of the right panel: the eye hides a member until the program is closed, a click centres the map. The popup tells how old
+the position is. There is no history of other people, and nothing about them is saved on the computer or put in an export. It does mean
+that this computer becomes a **second screen that shows the members' positions**: what they share with you on your phone is then also
+visible to whoever uses the viewer with your account. The viewer is not a member of the group: it reads one more file sealed for it by your phone.
+
 **Phases and activities come from the phone.** The app decides what you were doing (walk, run, bike,
 vehicle, rest, parking) and where a phase starts and ends; the viewer only reads it (hopmap `docs/PHASES.md`). The
 **Phases** tab lists the phases the phone sent, with its activity, confidence and "refined" mark; the distance and

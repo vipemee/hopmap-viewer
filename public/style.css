@@ -392,6 +392,35 @@ body.right-collapsed .edge-tab.right { display: block; }
 .popup-status { margin: 6px 0 0; padding-top: 5px; border-top: 1px solid #d6dcd8; }
 .popup-status.warn, .popup-status.overdue { color: #8a4b00; font-weight: 600; }
 
+/* Leaflet's grey is too light for AA */
+.leaflet-container a.leaflet-popup-close-button { color: #595959; }
+
+/* VG2: the members of the group. On the map a white disc and a name, which the owner's phones do not have. */
+.group-icon { text-align: center; }
+.group-disc { display: flex; align-items: center; justify-content: center; width: 38px; height: 38px; box-sizing: border-box; background: #fff; border: 2.5px solid; border-radius: 50%; box-shadow: 0 1px 4px rgba(16,40,26,.45); }
+.frog-icon .group-disc svg { filter: none; }
+.frog-icon.not-current .group-disc svg { filter: grayscale(.8); }
+.frog-icon.not-current .group-disc { border-style: dashed; }
+.group-name { position: absolute; top: 40px; left: 50%; transform: translateX(-50%); max-width: 130px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 1px 7px; border-radius: 8px;
+  background: #fff; color: var(--ink); font: 600 12px/1.4 system-ui, sans-serif; box-shadow: 0 1px 3px rgba(16,40,26,.4); }
+.group-section { margin: 0 0 12px; padding: 0 0 10px; border-bottom: 1px solid var(--line); }
+.group-section h2 { margin: 0 0 4px; font-size: 14px; color: var(--ink); }
+.group-section h3 { margin: 4px 0 6px; font-size: 13px; color: var(--ink); overflow-wrap: anywhere; }
+.group-list { max-height: 300px; overflow-y: auto; padding: 2px; }
+.group-row { display: flex; gap: 6px; align-items: stretch; }
+.group-row button { background: #fff; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); font: inherit; cursor: pointer; }
+.group-row button:hover { border-color: var(--g-400); }
+.group-eye { width: 38px; flex: none; padding: 0; font-size: 16px; }
+.group-row .group-eye[aria-pressed="true"] { background: var(--g-100); }
+.group-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; text-align: left; padding: 5px 8px; }
+.group-pick svg { flex: none; }
+.group-row .dev-txt { flex: 1; }
+.group-row .dev-txt small { color: var(--muted); }
+.group-row.off .group-pick { border-style: dashed; }
+.group-row.off .group-pick svg { opacity: .4; }
+.group-warn { flex: none; width: 18px; height: 18px; border-radius: 50%; background: #f2a30f; color: #1b1300; font: 700 12px/18px system-ui, sans-serif; text-align: center; }
+.group-note { margin: 0 0 6px; font-size: 12px; line-height: 1.45; color: var(--amber-text); }
+
 /* Days and Stats pages (V-D1, V-D4): one line per row, detail on click */
 .days-title { margin: 0 0 10px; font-size: 18px; display: flex; align-items: baseline; gap: 12px; }
 .days-period { font-size: 12px; font-weight: 400; }

@@ -315,6 +315,18 @@
     "ui_save": "Save",
     "ui_cancel": "Cancel",
     "ui_rename_hint": "Leave empty to use the name the phone sends.",
+    "ui_group": "Group",
+    "ui_group_hint": "The last position of each member, as on your phone's map. This computer is one more screen that shows them; it saves none of them.",
+    "group_member": "Member",
+    "group_member_of": "Member of {group}",
+    "group_ago": "position from {ago} ago",
+    "group_days_ago": "position from {n} days ago",
+    "group_dated": "position dated {at}",
+    "group_late": "Your phone has sent nothing about the group since {at}: it may be off or without network. The members may have newer positions.",
+    "group_empty": "No other member shares a position now.",
+    "group_pick_title": "Centre the map on this member",
+    "group_older": "The server returned an older copy of the group: it was refused. What was already on screen stays until the phone sends a new copy.",
+    "group_unreadable": "The group sent by your phone cannot be opened. What was already on screen stays until the phone sends a new copy.",
     "ui_phones": "Phones",
     "ui_phones_hint": "The eye shows or hides a phone on the map. Click a phone to select it: its details, \u2190 \u2192 stepping and the phases the phone supplied appear on the right.",
     "ui_folders": "Folders",
@@ -403,10 +415,12 @@
     "err_key_stale": `The saved key no longer opens this phone's trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (\u{1F517}). Not retrying until the file changes.`,
     "older_copy": "The server returned an older copy of this phone's data: it was refused. What was already on screen stays until the phone sends a new copy.",
     "data_mode_minimum": "This phone shares only its last position.",
+    "data_mode_minimum_group": "This phone shares only its last position and those of its group.",
     "data_mode_position": "Position of {at}.",
     "data_mode_no_position": "No position received yet.",
     "data_mode_old_trace": "The trace on the map is an older one, up to {at}: it does not show where the phone is now.",
     "data_mode_short": "last position only",
+    "data_mode_short_group": "last position and group",
     "trace_status": "Trace {n} pt(s) / {raw} \u2014 {snapshot}",
     "trace_raw_on_phone": "raw stays on the phone",
     "trace_raw_count": "raw {n} pt(s)",
@@ -1007,6 +1021,18 @@
     "ui_save": "Enregistrer",
     "ui_cancel": "Annuler",
     "ui_rename_hint": "Laissez vide pour utiliser le nom envoy\xE9 par le t\xE9l\xE9phone.",
+    "ui_group": "Groupe",
+    "ui_group_hint": "La derni\xE8re position de chaque membre, comme sur la carte de votre t\xE9l\xE9phone. Cet ordinateur est un \xE9cran de plus qui les montre ; il n'en enregistre aucune.",
+    "group_member": "Membre",
+    "group_member_of": "Membre de {group}",
+    "group_ago": "position d'il y a {ago}",
+    "group_days_ago": "position d'il y a {n} jours",
+    "group_dated": "position horodat\xE9e {at}",
+    "group_late": "Votre t\xE9l\xE9phone n'a rien envoy\xE9 sur le groupe depuis {at} : il est peut-\xEAtre \xE9teint ou sans r\xE9seau. Les membres ont peut-\xEAtre des positions plus r\xE9centes.",
+    "group_empty": "Aucun autre membre ne partage sa position en ce moment.",
+    "group_pick_title": "Centrer la carte sur ce membre",
+    "group_older": "Le serveur a renvoy\xE9 une copie plus ancienne du groupe : elle a \xE9t\xE9 refus\xE9e. Ce qui \xE9tait d\xE9j\xE0 affich\xE9 reste jusqu'\xE0 ce que le t\xE9l\xE9phone envoie une nouvelle copie.",
+    "group_unreadable": "Le groupe envoy\xE9 par votre t\xE9l\xE9phone ne s'ouvre pas. Ce qui \xE9tait d\xE9j\xE0 affich\xE9 reste jusqu'\xE0 ce que le t\xE9l\xE9phone envoie une nouvelle copie.",
     "ui_phones": "T\xE9l\xE9phones",
     "ui_phones_hint": "L'\u0153il affiche ou masque un t\xE9l\xE9phone sur la carte. Cliquez sur un t\xE9l\xE9phone pour le s\xE9lectionner : ses d\xE9tails, le parcours \u2190 \u2192 et les phases fournies par le t\xE9l\xE9phone apparaissent \xE0 droite.",
     "ui_folders": "Dossiers",
@@ -1095,10 +1121,12 @@
     "err_key_stale": "La cl\xE9 enregistr\xE9e n'ouvre plus la trace de ce t\xE9l\xE9phone (il a probablement \xE9t\xE9 associ\xE9 \xE0 un autre ordinateur). Utilisez Avanc\xE9 > \xAB Oublier ce t\xE9l\xE9phone \xBB, puis associez-le de nouveau (\u{1F517}). Pas de nouvel essai tant que le fichier ne change pas.",
     "older_copy": "Le serveur a renvoy\xE9 une copie plus ancienne des donn\xE9es de ce t\xE9l\xE9phone : elle a \xE9t\xE9 refus\xE9e. Ce qui \xE9tait d\xE9j\xE0 affich\xE9 reste \xE0 l'\xE9cran jusqu'\xE0 ce que le t\xE9l\xE9phone envoie une nouvelle copie.",
     "data_mode_minimum": "Ce t\xE9l\xE9phone ne partage que sa derni\xE8re position.",
+    "data_mode_minimum_group": "Ce t\xE9l\xE9phone ne partage que sa derni\xE8re position et celles de son groupe.",
     "data_mode_position": "Position du {at}.",
     "data_mode_no_position": "Aucune position re\xE7ue pour l'instant.",
     "data_mode_old_trace": "La trace sur la carte est plus ancienne, jusqu'au {at} : elle ne montre pas o\xF9 est le t\xE9l\xE9phone maintenant.",
     "data_mode_short": "derni\xE8re position seulement",
+    "data_mode_short_group": "derni\xE8re position et groupe",
     "trace_status": "Trace {n} pt(s) / {raw} \u2014 {snapshot}",
     "trace_raw_on_phone": "la trace brute reste sur le t\xE9l\xE9phone",
     "trace_raw_count": "brute {n} pt(s)",
@@ -1867,8 +1895,265 @@
     return t("stale_warning", { h: h2 });
   }
 
+  // src/clock-text.mjs
+  var two = (n) => String(n).padStart(2, "0");
+  function fmtClock(ms, nowMs = Date.now()) {
+    if (!Number.isFinite(ms)) return "";
+    const d = new Date(ms), n = new Date(nowMs);
+    const hm = two(d.getHours()) + ":" + two(d.getMinutes());
+    const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
+    return sameDay ? hm : two(d.getDate()) + (getLocale() === "fr" ? "/" : ".") + two(d.getMonth() + 1) + " " + hm;
+  }
+  function fmtSpan(ms, { approx = false } = {}) {
+    const v = Number.isFinite(ms) && ms > 0 ? ms : 0;
+    const s = Math.round(v / 1e3);
+    let out;
+    if (s < 90) out = s + " s";
+    else if (v < 90 * 6e4) out = Math.round(v / 6e4) + " min";
+    else {
+      const m = Math.round(v / 6e4);
+      out = Math.floor(m / 60) + " h " + two(m % 60);
+    }
+    return (approx ? "~" : "") + out;
+  }
+
+  // src/status-report.mjs
+  var SKEW_MS = 6e4;
+  var DEFAULT_MOVING_DECLARED_MS = 3e5;
+  var slackFor = (declaredMs) => Math.max(12e4, 0.75 * declaredMs);
+  var CALM = /* @__PURE__ */ new Set(["none", "still", "night_quiet"]);
+  var PROBLEM_KEY = {
+    location_off: "status_location_off",
+    permission_missing: "status_permission_missing",
+    recording_disabled: "status_recording_disabled",
+    battery_saver: "status_battery_saver",
+    no_gps_fix: "status_no_gps_fix",
+    no_network: "status_no_network",
+    upload_failing: "status_upload_failing"
+  };
+  var UPLOAD_DETAIL_KEY = { corrupt: "status_upload_failing_corrupt", refused: "status_upload_failing_refused" };
+  var NOT_CURRENT_REASONS = /* @__PURE__ */ new Set(["location_off", "permission_missing", "recording_disabled", "last_gasp", "upload_failing", "no_gps_fix"]);
+  var GASPS = /* @__PURE__ */ new Set(["battery_low", "shutdown", "location_off", "permission_revoked"]);
+  var STATE_KEY = { still: "status_state_still", walking: "status_state_walking", vehicle: "status_state_vehicle" };
+  var isUnknownState = (state) => typeof state === "string" && !Object.hasOwn(STATE_KEY, state);
+  var SOURCE_KEY = { gps: "status_src_gps", network: "src_network", fused: "src_fused" };
+  var sourceLabel = (src) => typeof src === "string" && Object.hasOwn(SOURCE_KEY, src) ? t(SOURCE_KEY[src]) : null;
+  var num2 = (x) => Number.isFinite(x) ? x : null;
+  var CHECK_SRC_KEY = { gps: "status_src_gps", coarse: "status_src_approx" };
+  function lastCheckOf(status) {
+    if (!status) return null;
+    const raw = status.lastCheckTs ?? status.last_check_ts;
+    const ms = typeof raw === "string" ? Date.parse(raw) : raw;
+    if (!Number.isFinite(ms)) return null;
+    const s = status.lastCheckSrc ?? status.last_check_src;
+    const src = typeof s === "string" && ["gps", "coarse", "none"].includes(s.toLowerCase()) ? s.toLowerCase() : null;
+    return { ms, src };
+  }
+  function detailText(status, chk, lastSeenMs, at) {
+    const parts = [];
+    if (chk) {
+      if (num2(lastSeenMs)) parts.push(t("status_detail_seen", { at: at(lastSeenMs) }));
+      const key = chk.src && CHECK_SRC_KEY[chk.src];
+      parts.push(t(key ? "status_detail_check_src" : "status_detail_check", { at: at(chk.ms), source: key ? t(key) : "" }));
+    } else {
+      parts.push(t("status_detail_sent", { at: at(status.at) }));
+      const source = sourceLabel(status.lastFixSrc);
+      if (source) parts.push(t("status_detail_fix_src", { source }));
+    }
+    return parts.join(", ");
+  }
+  function evaluateStatus(status, { nowMs, lastNewsMs, lastSeenMs } = {}) {
+    const news = num2(lastNewsMs) || 0;
+    const at = (ms) => fmtClock(ms, nowMs);
+    const usable = status && status.v === 1 && num2(status.at) !== null;
+    if (!usable) {
+      if (!news) return null;
+      return { key: "status_unknown_old_phone", params: { at: at(news) }, tone: "info", kind: "old_phone", notCurrent: false, badge: false };
+    }
+    const statusNewer = status.at >= news;
+    const state = typeof status.state === "string" ? status.state : null;
+    const staleGasp = status.reason === "last_gasp" && num2(status.lastFixAt) !== null && status.lastFixAt > (num2(status.reasonSince) ?? status.at);
+    if (statusNewer && !staleGasp && typeof status.reason === "string" && !CALM.has(status.reason)) {
+      const since = at(num2(status.reasonSince) ?? status.at);
+      if (status.reason === "last_gasp" && GASPS.has(status.gasp)) {
+        const pct = status.battery ? num2(status.battery.pct) : null;
+        const key = status.gasp === "battery_low" ? pct !== null ? "status_last_gasp_battery_low" : "status_last_gasp_battery_low_nopct" : "status_last_gasp_" + status.gasp;
+        return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : "" }, tone: "warn", kind: "reported", notCurrent: true, badge: true };
+      }
+      if (PROBLEM_KEY[status.reason]) {
+        let key = PROBLEM_KEY[status.reason];
+        if (status.reason === "upload_failing" && typeof status.detail === "string" && Object.hasOwn(UPLOAD_DETAIL_KEY, status.detail)) key = UPLOAD_DETAIL_KEY[status.detail];
+        return { key, params: { since, at: at(status.at) }, tone: "warn", kind: "reported", notCurrent: NOT_CURRENT_REASONS.has(status.reason), badge: true };
+      }
+    }
+    const lastNews = Math.max(news, status.at);
+    let declared = num2(status.declaredMs);
+    let nextBy = num2(status.nextNewsBy);
+    if (!statusNewer) {
+      if (state === "still" || declared === null) declared = DEFAULT_MOVING_DECLARED_MS;
+      nextBy = news + declared + slackFor(declared);
+    } else if (nextBy === null && declared !== null) {
+      nextBy = status.at + declared + slackFor(declared);
+    }
+    if (nextBy === null) {
+      return { key: "status_unknown_old_phone", params: { at: at(lastNews) }, tone: "info", kind: "old_phone", notCurrent: false, badge: false };
+    }
+    if (nowMs > nextBy + SKEW_MS) {
+      const every = fmtSpan(declared ?? DEFAULT_MOVING_DECLARED_MS, { approx: true });
+      if (statusNewer && state === "still") {
+        return { key: "status_probably_still", params: { since: at(num2(status.stillSince) ?? num2(status.reasonSince) ?? status.at), at: at(lastCheckOf(status)?.ms ?? lastNews) }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
+      }
+      const lastState = statusNewer && state !== null ? Object.hasOwn(STATE_KEY, state) ? STATE_KEY[state] : "status_state_unknown" : "status_state_moving";
+      return { key: "status_overdue", params: { at: at(lastNews), every, laststate: lastState }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
+    }
+    if (statusNewer && state === "still") {
+      const night = status.reason === "night_quiet" || status.mode === "night";
+      const since = at(num2(status.stillSince) ?? num2(status.reasonSince) ?? status.at);
+      const chk = lastCheckOf(status);
+      return {
+        key: night ? "status_night_quiet" : "status_here_still",
+        params: { since, detail: detailText(status, chk, lastSeenMs, at) },
+        tone: "ok",
+        kind: "quiet",
+        notCurrent: false,
+        badge: false,
+        check: chk
+      };
+    }
+    if (statusNewer && isUnknownState(state)) {
+      return { key: "status_state_unknown_now", params: { at: at(status.at) }, tone: "info", kind: "unknown", notCurrent: true, badge: false };
+    }
+    return { key: "status_moving", params: { ago: fmtSpan(nowMs - lastNews) }, tone: "ok", kind: "moving", notCurrent: false, badge: false };
+  }
+
+  // src/style-assign.mjs
+  var STYLE_COUNT = 8;
+  function wishOf(props, count = STYLE_COUNT) {
+    const v = props && typeof props === "object" ? props.hopmap_style : void 0;
+    return typeof v === "number" && Number.isInteger(v) && v >= 0 && v < count ? v : null;
+  }
+  function joinedOf(props) {
+    const v = props && typeof props === "object" ? props.hopmap_joined : void 0;
+    return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
+  }
+  var inRange = (x, count) => Number.isInteger(x) && x >= 0 && x < count ? x : null;
+  function resolveStyles(entries, count = STYLE_COUNT) {
+    const order = [...entries].sort((a, b) => {
+      const ja = a.joined ?? Infinity, jb = b.joined ?? Infinity;
+      if (ja !== jb) return ja < jb ? -1 : 1;
+      return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
+    });
+    const result = /* @__PURE__ */ new Map();
+    const taken = /* @__PURE__ */ new Set();
+    for (const e of order) {
+      const w = inRange(e.wish, count);
+      if (w !== null && !taken.has(w)) {
+        result.set(e.key, w);
+        taken.add(w);
+      }
+    }
+    for (const e of order) {
+      if (result.has(e.key)) continue;
+      const keep = inRange(e.stored, count);
+      if (keep !== null && !taken.has(keep)) {
+        result.set(e.key, keep);
+        taken.add(keep);
+      }
+    }
+    for (const e of order) {
+      if (result.has(e.key)) continue;
+      let idx = -1;
+      for (let i = 0; i < count; i++) if (!taken.has(i)) {
+        idx = i;
+        break;
+      }
+      if (idx < 0) idx = result.size % count;
+      result.set(e.key, idx);
+      taken.add(idx);
+    }
+    return result;
+  }
+
+  // src/group.mjs
+  var GROUP_FILE = "group.sealed";
+  var GROUP_LATE_MS = 45 * 6e4;
+  var DAY_MS = 24 * 36e5;
+  var NAME_MAX = 40;
+  var STATUS_NUMBERS = ["at", "stillSince", "lastFixAt", "lastCheckTs", "declaredMs", "nextNewsBy", "reasonSince"];
+  var STATUS_WORDS = ["state", "lastCheckSrc", "reason", "gasp"];
+  var isObject = (x) => !!x && typeof x === "object" && !Array.isArray(x);
+  var isKey = (x) => typeof x === "string" && /^[0-9a-f]{16}$/.test(x);
+  var within = (x, limit) => Number.isFinite(x) && Math.abs(x) <= limit;
+  function cleanName(x) {
+    if (typeof x !== "string") return null;
+    const s = x.replace(/[\p{Cc}\u061c\u200e\u200f\u2028-\u202e\u2066-\u2069]/gu, " ").replace(/\s+/g, " ").trim();
+    return [...s].slice(0, NAME_MAX).join("").trim() || null;
+  }
+  function readStatus(x) {
+    if (!isObject(x) || !Number.isFinite(x.at)) return null;
+    if (x.v !== void 0 && !(Number.isFinite(x.v) && x.v <= 1)) return null;
+    const status = { v: 1 };
+    for (const k of STATUS_NUMBERS) if (Number.isFinite(x[k])) status[k] = x[k];
+    for (const k of STATUS_WORDS) if (typeof x[k] === "string") status[k] = x[k];
+    return status;
+  }
+  function readMember(x) {
+    if (!isObject(x) || !isKey(x.key) || !Number.isFinite(x.t) || x.t <= 0 || !within(x.lat, 90) || !within(x.lon, 180)) return null;
+    return {
+      key: x.key,
+      name: cleanName(x.name),
+      style: Number.isInteger(x.style) && x.style >= 0 && x.style < STYLE_COUNT ? x.style : 0,
+      t: x.t,
+      lat: x.lat,
+      lon: x.lon,
+      accM: Number.isFinite(x.accM) && x.accM > 0 ? x.accM : null,
+      status: readStatus(x.status)
+    };
+  }
+  function readGroupFile(env) {
+    if (!isObject(env) || env.v !== 1 || env.kind !== "hopmap-group" || !isObject(env.group) || !isKey(env.group.key)) return null;
+    return {
+      exportedAt: Number.isFinite(env.exportedAt) ? env.exportedAt : null,
+      key: env.group.key,
+      name: cleanName(env.group.name),
+      self: (Array.isArray(env.group.self) ? env.group.self : []).filter(isKey).slice(0, 2),
+      // the sender, as other phones list it
+      members: (Array.isArray(env.members) ? env.members : []).map(readMember).filter(Boolean)
+    };
+  }
+  function mergeGroups(contents) {
+    const groups = /* @__PURE__ */ new Map();
+    for (const c of [...contents].sort((a, b) => (b.exportedAt ?? 0) - (a.exportedAt ?? 0))) groups.set(c.key, [...groups.get(c.key) ?? [], c]);
+    const byName = (a, b) => (a.name ?? "\uFFFF").localeCompare(b.name ?? "\uFFFF") || (a.key < b.key ? -1 : 1);
+    return [...groups].map(([key, files]) => {
+      const own = new Set(files.flatMap((c) => c.self));
+      const listed = new Set(files[0].members.map((m) => m.key).filter((k) => !own.has(k)));
+      const members = [...listed].map((k) => {
+        const all = files.flatMap((c) => c.members.filter((m) => m.key === k));
+        const newest = all.reduce((a, b) => b.t > a.t ? b : a);
+        return { ...newest, id: key + "-" + k, name: newest.name ?? all.find((m) => m.name)?.name ?? null };
+      });
+      return { key, name: files.find((c) => c.name)?.name ?? null, exportedAt: files[0].exportedAt, members: members.sort(byName) };
+    }).sort(byName);
+  }
+  var memberName = (m) => m.name ?? t("group_member");
+  function ageText(ms, nowMs) {
+    const age = nowMs - ms;
+    if (age < -SKEW_MS) return t("group_dated", { at: fmtClock(ms, nowMs) });
+    if (age >= 2 * DAY_MS) return t("group_days_ago", { n: Math.floor(age / DAY_MS) });
+    return t("group_ago", { ago: fmtSpan(age) });
+  }
+  function memberStatus(m, nowMs) {
+    const ev = m.status && evaluateStatus(m.status, { nowMs, lastNewsMs: m.t, lastSeenMs: m.t });
+    return ev && ev.kind !== "old_phone" ? ev : null;
+  }
+  function groupLateText(g, nowMs) {
+    return g.exportedAt !== null && nowMs - g.exportedAt > GROUP_LATE_MS ? t("group_late", { at: fmtClock(g.exportedAt, nowMs) }) : "";
+  }
+
   // src/seal-memory.mjs
   var BASE_NAME = "keystore.sealed.viewer";
+  var V2_ONLY = /* @__PURE__ */ new Set([GROUP_FILE]);
   var OlderCopyError = class extends Error {
     constructor() {
       super(t("older_copy"));
@@ -1886,7 +2171,7 @@
   function admit(pairing2, name, { version, gen, env }) {
     const known = pairing2.seen && Object.hasOwn(pairing2.seen, name) ? BigInt(pairing2.seen[name]) : null;
     if (version < 2) {
-      if (known !== null) throw new OlderCopyError();
+      if (known !== null || V2_ONLY.has(name)) throw new OlderCopyError();
       return false;
     }
     if (known !== null && gen < known) throw new OlderCopyError();
@@ -1917,7 +2202,7 @@
         try {
           if (admit(pairing2, name, opened)) onChange(pairing2);
         } catch (e) {
-          refused.set(file.path, { stamp: stampOf(file), pairing: pairing2 });
+          if (name !== GROUP_FILE) refused.set(file.path, { stamp: stampOf(file), pairing: pairing2 });
           throw e;
         }
         refused.delete(file.path);
@@ -2164,7 +2449,7 @@
   var noDaysLine = () => t("days_none");
   var HIST_TOP_BIN = 150;
   var isNum = (x) => typeof x === "number" && Number.isFinite(x);
-  var two = (n) => String(n).padStart(2, "0");
+  var two2 = (n) => String(n).padStart(2, "0");
   var DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
   function parseMonthName(name) {
     const m = /^(\d{4}-(?:0[1-9]|1[0-2]))\.sealed$/.exec(String(name || ""));
@@ -2241,11 +2526,11 @@
   function clockTz(ms, offMin) {
     if (!isNum(ms)) return "";
     const d = new Date(ms + (offMin || 0) * 6e4);
-    return two(d.getUTCHours()) + ":" + two(d.getUTCMinutes());
+    return two2(d.getUTCHours()) + ":" + two2(d.getUTCMinutes());
   }
   function dateTz(ms, offMin) {
     const d = new Date(ms + (offMin || 0) * 6e4);
-    return d.getUTCFullYear() + "-" + two(d.getUTCMonth() + 1) + "-" + two(d.getUTCDate());
+    return d.getUTCFullYear() + "-" + two2(d.getUTCMonth() + 1) + "-" + two2(d.getUTCDate());
   }
   var dayNum = (date) => {
     const m = DAY_RE.exec(date);
@@ -2580,8 +2865,10 @@
     const deltas = {};
     const months = {};
     const parkings = {};
-    const markers = {};
-    const all = [bases, deltas, months, parkings, markers];
+    const markers2 = {};
+    const groups = {};
+    const reading = {};
+    const all = [bases, deltas, months, parkings, markers2, groups, reading];
     const opening = /* @__PURE__ */ new Map(), openingDeltas = /* @__PURE__ */ new Map();
     const openFile = async (file, pr) => reader.open(await fetchBytes(apiFetch2, file.path), pr, file);
     const isFinal = (e) => !isNetworkError(e) && !isOlderCopy(e);
@@ -2683,16 +2970,47 @@
       }
     }
     async function readMarker(marker, pr) {
-      const c = markers[marker.path];
+      const c = markers2[marker.path];
       if (c && c.mtime === marker.mtime && c.passphrase === pr.passphrase) return c.verdict;
       const verdict = await checkUnpairMarker({ fetchBytes: () => fetchBytes(apiFetch2, marker.path), open: (bytes) => reader.open(bytes, pr, marker) });
-      if (verdict !== "retry") markers[marker.path] = { mtime: marker.mtime, passphrase: pr.passphrase, verdict };
+      if (verdict !== "retry") markers2[marker.path] = { mtime: marker.mtime, passphrase: pr.passphrase, verdict };
       return verdict;
+    }
+    async function readGroup(storeNode, pr) {
+      const { passphrase } = pr, path = dirOf2(pr.sealedPath) + "/" + GROUP_FILE;
+      const file = storeNode && (storeNode.children || []).find((c) => c.path === path && c.type === "file");
+      if (!file) {
+        delete groups[path];
+        return null;
+      }
+      const last = groups[path] && groups[path].passphrase === passphrase ? groups[path] : null;
+      const mtime = file.mtime + "|" + (file.size ?? "");
+      if (last && last.mtime === mtime) return last;
+      const mark = reading[path] = {};
+      let entry, keep = true;
+      try {
+        entry = { mtime, passphrase, group: readGroupFile(await openFile(file, pr)), note: "" };
+      } catch (e) {
+        keep = isFinal(e);
+        entry = isNetworkError(e) ? last : { mtime, passphrase, group: last && last.group, note: isOlderCopy(e) ? "older" : "unreadable" };
+      }
+      if (reading[path] !== mark) return null;
+      delete reading[path];
+      if (keep) groups[path] = entry;
+      return entry;
     }
     return {
       openSealed,
       readDays,
       readMarker,
+      readGroup,
+      /** Forgets the groups only: of this phone, or of all. */
+      forgetGroups: (dir) => {
+        for (const c of [groups, reading]) {
+          if (dir) dropDeviceCaches(dir, c);
+          else for (const k of Object.keys(c)) delete c[k];
+        }
+      },
       /** Forgets everything opened of a phone (CR-B4). */
       forget: (dir) => dropDeviceCaches(dir, ...all),
       /** Forgets its trace only. */
@@ -2702,54 +3020,6 @@
         for (const c of all) for (const k of Object.keys(c)) delete c[k];
       }
     };
-  }
-
-  // src/style-assign.mjs
-  var STYLE_COUNT = 8;
-  function wishOf(props, count = STYLE_COUNT) {
-    const v = props && typeof props === "object" ? props.hopmap_style : void 0;
-    return typeof v === "number" && Number.isInteger(v) && v >= 0 && v < count ? v : null;
-  }
-  function joinedOf(props) {
-    const v = props && typeof props === "object" ? props.hopmap_joined : void 0;
-    return typeof v === "number" && Number.isFinite(v) && v > 0 ? v : null;
-  }
-  var inRange = (x, count) => Number.isInteger(x) && x >= 0 && x < count ? x : null;
-  function resolveStyles(entries, count = STYLE_COUNT) {
-    const order = [...entries].sort((a, b) => {
-      const ja = a.joined ?? Infinity, jb = b.joined ?? Infinity;
-      if (ja !== jb) return ja < jb ? -1 : 1;
-      return a.key < b.key ? -1 : a.key > b.key ? 1 : 0;
-    });
-    const result = /* @__PURE__ */ new Map();
-    const taken = /* @__PURE__ */ new Set();
-    for (const e of order) {
-      const w = inRange(e.wish, count);
-      if (w !== null && !taken.has(w)) {
-        result.set(e.key, w);
-        taken.add(w);
-      }
-    }
-    for (const e of order) {
-      if (result.has(e.key)) continue;
-      const keep = inRange(e.stored, count);
-      if (keep !== null && !taken.has(keep)) {
-        result.set(e.key, keep);
-        taken.add(keep);
-      }
-    }
-    for (const e of order) {
-      if (result.has(e.key)) continue;
-      let idx = -1;
-      for (let i = 0; i < count; i++) if (!taken.has(i)) {
-        idx = i;
-        break;
-      }
-      if (idx < 0) idx = result.size % count;
-      result.set(e.key, idx);
-      taken.add(idx);
-    }
-    return result;
   }
 
   // src/last-fix.mjs
@@ -3085,11 +3355,11 @@
   function findInIndex(idx, requested, gapMs = STAY_MIN_MS) {
     return findMoment(idx.times, requested, gapMs, (i) => idx.gapReason[i] !== "", (i) => idx.until[i]);
   }
-  var two2 = (n) => String(n).padStart(2, "0");
+  var two3 = (n) => String(n).padStart(2, "0");
   var localOffsetAt = (ms) => -new Date(ms).getTimezoneOffset();
   function toInputValue(ms, offsetAt = localOffsetAt) {
     const d = new Date(ms + offsetAt(ms) * 6e4);
-    return d.getUTCFullYear() + "-" + two2(d.getUTCMonth() + 1) + "-" + two2(d.getUTCDate()) + "T" + two2(d.getUTCHours()) + ":" + two2(d.getUTCMinutes());
+    return d.getUTCFullYear() + "-" + two3(d.getUTCMonth() + 1) + "-" + two3(d.getUTCDate()) + "T" + two3(d.getUTCHours()) + ":" + two3(d.getUTCMinutes());
   }
   var INPUT_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
   function fromInputValue(text2, offsetAt = localOffsetAt) {
@@ -3498,9 +3768,10 @@
     const last = Math.max(fix ? fix.t : 0, Number.isFinite(status.lastFixAt) ? status.lastFixAt : 0);
     return !(last > 0 && lastPointMs2 >= last);
   }
-  function minimumLine(status, sets, fmt) {
+  var minimumText = (withGroup2) => t(withGroup2 ? "data_mode_minimum_group" : "data_mode_minimum");
+  function minimumLine(status, sets, fmt, withGroup2 = false) {
     const last = latestFeatureTime(sets.filtered);
-    const parts = [t("data_mode_minimum")];
+    const parts = [minimumText(withGroup2)];
     const fix = saneFix(status);
     if (fix && fix.t > last) parts.push(t("data_mode_position", { at: fmt(fix.t) }));
     if (isOldTrace(status, last)) parts.push(t("data_mode_old_trace", { at: fmt(last) }));
@@ -3516,28 +3787,6 @@
     if (prev && prev.fixAt === fix.t) return prev;
     const point = { type: "Feature", geometry: { type: "Point", coordinates: [fix.lon, fix.lat] }, properties: { timestamp: new Date(fix.t).toISOString(), ...fix.accM !== null && { accuracy_m: fix.accM } } };
     return { filtered: [point], raw: [], noRaw: true, fixAt: fix.t };
-  }
-
-  // src/clock-text.mjs
-  var two3 = (n) => String(n).padStart(2, "0");
-  function fmtClock(ms, nowMs = Date.now()) {
-    if (!Number.isFinite(ms)) return "";
-    const d = new Date(ms), n = new Date(nowMs);
-    const hm = two3(d.getHours()) + ":" + two3(d.getMinutes());
-    const sameDay = d.getFullYear() === n.getFullYear() && d.getMonth() === n.getMonth() && d.getDate() === n.getDate();
-    return sameDay ? hm : two3(d.getDate()) + (getLocale() === "fr" ? "/" : ".") + two3(d.getMonth() + 1) + " " + hm;
-  }
-  function fmtSpan(ms, { approx = false } = {}) {
-    const v = Number.isFinite(ms) && ms > 0 ? ms : 0;
-    const s = Math.round(v / 1e3);
-    let out;
-    if (s < 90) out = s + " s";
-    else if (v < 90 * 6e4) out = Math.round(v / 6e4) + " min";
-    else {
-      const m = Math.round(v / 6e4);
-      out = Math.floor(m / 60) + " h " + two3(m % 60);
-    }
-    return (approx ? "~" : "") + out;
   }
 
   // src/gpx.mjs
@@ -3758,7 +4007,7 @@
         return box;
       }
       if (m.minimum) {
-        box.append(plainLine(t("data_mode_minimum")));
+        box.append(plainLine(minimumText(m.group)));
         return box;
       }
       box.append(plainLine(noDaysLine()));
@@ -4009,7 +4258,7 @@
         return;
       }
       if (m.noFiles) {
-        el.append(h("div", { class: "card" }, plainLine(m.minimum ? t("data_mode_minimum") : noDaysLine())));
+        el.append(h("div", { class: "card" }, plainLine(m.minimum ? minimumText(m.group) : noDaysLine())));
         return;
       }
       const sel = h("div", { class: "stats-sel", role: "group", "aria-label": t("stats_period_aria") });
@@ -4215,115 +4464,6 @@
   };
   var x255192 = inWords(x25519);
   var openResponse2 = inWords(openResponse);
-
-  // src/status-report.mjs
-  var SKEW_MS = 6e4;
-  var DEFAULT_MOVING_DECLARED_MS = 3e5;
-  var slackFor = (declaredMs) => Math.max(12e4, 0.75 * declaredMs);
-  var CALM = /* @__PURE__ */ new Set(["none", "still", "night_quiet"]);
-  var PROBLEM_KEY = {
-    location_off: "status_location_off",
-    permission_missing: "status_permission_missing",
-    recording_disabled: "status_recording_disabled",
-    battery_saver: "status_battery_saver",
-    no_gps_fix: "status_no_gps_fix",
-    no_network: "status_no_network",
-    upload_failing: "status_upload_failing"
-  };
-  var UPLOAD_DETAIL_KEY = { corrupt: "status_upload_failing_corrupt", refused: "status_upload_failing_refused" };
-  var NOT_CURRENT_REASONS = /* @__PURE__ */ new Set(["location_off", "permission_missing", "recording_disabled", "last_gasp", "upload_failing", "no_gps_fix"]);
-  var GASPS = /* @__PURE__ */ new Set(["battery_low", "shutdown", "location_off", "permission_revoked"]);
-  var STATE_KEY = { still: "status_state_still", walking: "status_state_walking", vehicle: "status_state_vehicle" };
-  var isUnknownState = (state) => typeof state === "string" && !Object.hasOwn(STATE_KEY, state);
-  var SOURCE_KEY = { gps: "status_src_gps", network: "src_network", fused: "src_fused" };
-  var sourceLabel = (src) => typeof src === "string" && Object.hasOwn(SOURCE_KEY, src) ? t(SOURCE_KEY[src]) : null;
-  var num2 = (x) => Number.isFinite(x) ? x : null;
-  var CHECK_SRC_KEY = { gps: "status_src_gps", coarse: "status_src_approx" };
-  function lastCheckOf(status) {
-    if (!status) return null;
-    const raw = status.lastCheckTs ?? status.last_check_ts;
-    const ms = typeof raw === "string" ? Date.parse(raw) : raw;
-    if (!Number.isFinite(ms)) return null;
-    const s = status.lastCheckSrc ?? status.last_check_src;
-    const src = typeof s === "string" && ["gps", "coarse", "none"].includes(s.toLowerCase()) ? s.toLowerCase() : null;
-    return { ms, src };
-  }
-  function detailText(status, chk, lastSeenMs, at) {
-    const parts = [];
-    if (chk) {
-      if (num2(lastSeenMs)) parts.push(t("status_detail_seen", { at: at(lastSeenMs) }));
-      const key = chk.src && CHECK_SRC_KEY[chk.src];
-      parts.push(t(key ? "status_detail_check_src" : "status_detail_check", { at: at(chk.ms), source: key ? t(key) : "" }));
-    } else {
-      parts.push(t("status_detail_sent", { at: at(status.at) }));
-      const source = sourceLabel(status.lastFixSrc);
-      if (source) parts.push(t("status_detail_fix_src", { source }));
-    }
-    return parts.join(", ");
-  }
-  function evaluateStatus(status, { nowMs, lastNewsMs, lastSeenMs } = {}) {
-    const news = num2(lastNewsMs) || 0;
-    const at = (ms) => fmtClock(ms, nowMs);
-    const usable = status && status.v === 1 && num2(status.at) !== null;
-    if (!usable) {
-      if (!news) return null;
-      return { key: "status_unknown_old_phone", params: { at: at(news) }, tone: "info", kind: "old_phone", notCurrent: false, badge: false };
-    }
-    const statusNewer = status.at >= news;
-    const state = typeof status.state === "string" ? status.state : null;
-    const staleGasp = status.reason === "last_gasp" && num2(status.lastFixAt) !== null && status.lastFixAt > (num2(status.reasonSince) ?? status.at);
-    if (statusNewer && !staleGasp && typeof status.reason === "string" && !CALM.has(status.reason)) {
-      const since = at(num2(status.reasonSince) ?? status.at);
-      if (status.reason === "last_gasp" && GASPS.has(status.gasp)) {
-        const pct = status.battery ? num2(status.battery.pct) : null;
-        const key = status.gasp === "battery_low" ? pct !== null ? "status_last_gasp_battery_low" : "status_last_gasp_battery_low_nopct" : "status_last_gasp_" + status.gasp;
-        return { key, params: { at: at(status.at), pct: pct !== null ? Math.round(pct) : "" }, tone: "warn", kind: "reported", notCurrent: true, badge: true };
-      }
-      if (PROBLEM_KEY[status.reason]) {
-        let key = PROBLEM_KEY[status.reason];
-        if (status.reason === "upload_failing" && typeof status.detail === "string" && Object.hasOwn(UPLOAD_DETAIL_KEY, status.detail)) key = UPLOAD_DETAIL_KEY[status.detail];
-        return { key, params: { since, at: at(status.at) }, tone: "warn", kind: "reported", notCurrent: NOT_CURRENT_REASONS.has(status.reason), badge: true };
-      }
-    }
-    const lastNews = Math.max(news, status.at);
-    let declared = num2(status.declaredMs);
-    let nextBy = num2(status.nextNewsBy);
-    if (!statusNewer) {
-      if (state === "still" || declared === null) declared = DEFAULT_MOVING_DECLARED_MS;
-      nextBy = news + declared + slackFor(declared);
-    } else if (nextBy === null && declared !== null) {
-      nextBy = status.at + declared + slackFor(declared);
-    }
-    if (nextBy === null) {
-      return { key: "status_unknown_old_phone", params: { at: at(lastNews) }, tone: "info", kind: "old_phone", notCurrent: false, badge: false };
-    }
-    if (nowMs > nextBy + SKEW_MS) {
-      const every = fmtSpan(declared ?? DEFAULT_MOVING_DECLARED_MS, { approx: true });
-      if (statusNewer && state === "still") {
-        return { key: "status_probably_still", params: { since: at(num2(status.stillSince) ?? num2(status.reasonSince) ?? status.at), at: at(lastCheckOf(status)?.ms ?? lastNews) }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
-      }
-      const lastState = statusNewer && state !== null ? Object.hasOwn(STATE_KEY, state) ? STATE_KEY[state] : "status_state_unknown" : "status_state_moving";
-      return { key: "status_overdue", params: { at: at(lastNews), every, laststate: lastState }, tone: "overdue", kind: "overdue", notCurrent: true, badge: true };
-    }
-    if (statusNewer && state === "still") {
-      const night = status.reason === "night_quiet" || status.mode === "night";
-      const since = at(num2(status.stillSince) ?? num2(status.reasonSince) ?? status.at);
-      const chk = lastCheckOf(status);
-      return {
-        key: night ? "status_night_quiet" : "status_here_still",
-        params: { since, detail: detailText(status, chk, lastSeenMs, at) },
-        tone: "ok",
-        kind: "quiet",
-        notCurrent: false,
-        badge: false,
-        check: chk
-      };
-    }
-    if (statusNewer && isUnknownState(state)) {
-      return { key: "status_state_unknown_now", params: { at: at(status.at) }, tone: "info", kind: "unknown", notCurrent: true, badge: false };
-    }
-    return { key: "status_moving", params: { ago: fmtSpan(nowMs - lastNews) }, tone: "ok", kind: "moving", notCurrent: false, badge: false };
-  }
 
   // node_modules/pond-desktop/vendor/qrcode.mjs
   var qrcode = function(typeNumber, errorCorrectionLevel) {
@@ -6446,6 +6586,7 @@
       clearTrace();
       clearOverlays();
       appMode = mode;
+      renderGroups();
       updateLiveBtn();
       syncParking();
       daysView?.render();
@@ -6522,6 +6663,133 @@
   $("leftTab").onclick = () => toggleDock("left-collapsed");
   $("rightCollapse").onclick = () => toggleDock("right-collapsed");
   $("rightTab").onclick = () => toggleDock("right-collapsed");
+
+  // src/group-ui.mjs
+  var sent = /* @__PURE__ */ new Map();
+  var hidden = /* @__PURE__ */ new Set();
+  var markers = /* @__PURE__ */ new Map();
+  var shownList = "";
+  var sendsGroup = (dir) => !!sent.get(dir)?.group;
+  async function refreshGroups() {
+    if (!app.scanData || !app.davConnected) return;
+    for (const pr of [...app.pairings]) {
+      const dir = dirOf2(pr.sealedPath);
+      const got = await loader.readGroup(findNode(app.scanData.tree, dir), pr);
+      if (!app.davConnected || !app.pairings.includes(pr)) continue;
+      if (got) sent.set(dir, got);
+      else sent.delete(dir);
+    }
+    renderGroups();
+  }
+  function forgetGroups(dir = null) {
+    loader.forgetGroups(dir);
+    if (dir) sent.delete(dir);
+    else sent.clear();
+    renderGroups();
+  }
+  function memberIcon(m) {
+    const style = DEVICE_STYLES[m.style];
+    return L.divIcon({
+      className: "frog-icon group-icon",
+      html: `<span class="group-disc" style="border-color:${style.stroke}">${frogSvg(style, 27, 24)}</span><span class="group-name">${escHtml(memberName(m))}</span>`,
+      iconSize: [38, 38],
+      iconAnchor: [19, 19],
+      popupAnchor: [0, -18]
+    });
+  }
+  function popupHtml(g, m, ev, now) {
+    const acc = m.accM ? `, \xB1${Math.round(m.accM)} m` : "";
+    const late = groupLateText(g, now);
+    return `<b>${escHtml(memberName(m))}</b><br>${escHtml(g.name ? t("group_member_of", { group: g.name }) : t("group_member"))}<br>${escHtml(ageText(m.t, now) + acc)}` + (ev ? `<p class="popup-status ${escHtml(ev.tone)}">${escHtml(statusSentenceOf(ev))}</p>` : "") + (late ? `<p class="popup-status">${escHtml(late)}</p>` : "");
+  }
+  function drawMember(g, m, ev, now) {
+    const look = m.style + "|" + memberName(m);
+    let mk = markers.get(m.id);
+    if (!mk) {
+      mk = L.marker([m.lat, m.lon], { icon: memberIcon(m), keyboard: false }).bindPopup("").addTo(map);
+      markers.set(m.id, mk);
+    } else {
+      if (!mk.getLatLng().equals([m.lat, m.lon])) mk.setLatLng([m.lat, m.lon]);
+      if (mk._look !== look) mk.setIcon(memberIcon(m));
+    }
+    mk._look = look;
+    const html = popupHtml(g, m, ev, now);
+    if (mk._html !== html) {
+      mk._html = html;
+      mk.setPopupContent(html);
+    }
+    dimMarker(ev, mk);
+  }
+  function rowHtml(m, ev, now) {
+    const off = hidden.has(m.id), name = memberName(m);
+    const warning = ev && ev.badge ? t("status_warning", { text: statusSentenceOf(ev) }) : "";
+    return `<li class="group-row${off ? " off" : ""}" data-id="${escHtml(m.id)}">
+    <button class="group-eye" aria-pressed="${!off}" title="${escHtml(t(off ? "dev_show_title" : "dev_hide_title"))}" aria-label="${escHtml(t(off ? "dev_show_aria" : "dev_hide_aria", { name }))}">${off ? "\u{1F648}" : "\u{1F441}"}</button>
+    <button class="group-pick" title="${escHtml(t("group_pick_title"))}">${frogSvg(DEVICE_STYLES[m.style], 30, 27)}<span class="dev-txt"><b>${escHtml(name)}</b><small>${escHtml(ageText(m.t, now))}</small></span>${warning ? `<span class="group-warn" role="img" aria-label="${escHtml(warning)}" title="${escHtml(warning)}">!</span>` : ""}</button>
+  </li>`;
+  }
+  var noteText = { older: () => t("group_older"), unreadable: () => t("group_unreadable") };
+  function renderGroups() {
+    const now = Date.now();
+    const on = appMode === "murena";
+    const groups = mergeGroups([...sent.values()].map((s) => s.group).filter(Boolean));
+    const notes = [...new Set([...sent.values()].map((s) => s.note).filter(Boolean))];
+    const drawn = /* @__PURE__ */ new Set(), known = /* @__PURE__ */ new Set();
+    const lists = groups.map((g) => {
+      const rows = g.members.map((m) => {
+        const ev = memberStatus(m, now);
+        known.add(m.id);
+        if (on && !hidden.has(m.id)) {
+          drawMember(g, m, ev, now);
+          drawn.add(m.id);
+        }
+        return rowHtml(m, ev, now);
+      });
+      const late = groupLateText(g, now);
+      return (g.name ? `<h3>${escHtml(g.name)}</h3>` : "") + (late ? `<p class="hint">${escHtml(late)}</p>` : "") + (rows.length ? `<ul class="dev-list">${rows.join("")}</ul>` : `<p class="hint">${escHtml(t("group_empty"))}</p>`);
+    });
+    for (const [id, mk] of [...markers]) if (!drawn.has(id)) {
+      map.removeLayer(mk);
+      markers.delete(id);
+    }
+    for (const id of [...hidden]) if (!known.has(id)) hidden.delete(id);
+    $("groupSection").hidden = !on || !(groups.length || notes.length);
+    const html = notes.map((n) => `<p class="group-note">${escHtml(noteText[n]())}</p>`).join("") + lists.join("");
+    if (html === shownList) return;
+    shownList = html;
+    const host = $("groupList"), scroll = host.scrollTop, at = document.activeElement;
+    const focused = host.contains(at) && at.closest(".group-row") ? `[data-id="${at.closest(".group-row").dataset.id}"] .${at.classList[0]}` : null;
+    host.innerHTML = html;
+    host.scrollTop = scroll;
+    if (focused) host.querySelector(focused)?.focus({ preventScroll: true });
+  }
+  function centreOn(id) {
+    hidden.delete(id);
+    renderGroups();
+    const mk = markers.get(id);
+    if (!mk) return;
+    if ($("mapWrap").hidden) {
+      showView("map");
+      map.invalidateSize();
+    }
+    app.followPosition = false;
+    updateFollowBtn();
+    map.setView(mk.getLatLng(), Math.max(map.getZoom(), 14), { animate: false });
+    mk.openPopup();
+  }
+  $("groupList").onclick = (e) => {
+    const li = e.target.closest(".group-row");
+    if (!li) return;
+    const { id } = li.dataset;
+    if (e.target.closest(".group-pick")) centreOn(id);
+    else if (e.target.closest(".group-eye")) {
+      if (!hidden.delete(id)) hidden.add(id);
+      renderGroups();
+    }
+  };
+  setInterval(() => {
+    if (sent.size) renderGroups();
+  }, 5e3);
 
   // src/phones-ui.mjs
   function renderTree(node) {
@@ -6797,12 +7065,12 @@
     host.innerHTML = entries.filter((e) => e.paired).map((e) => e.dir).sort().map((dir) => {
       const st = deviceStyle(dir);
       const env = deviceInfo.get(dir)?.env;
-      const hidden = hiddenDevices.has(dir);
+      const hidden2 = hiddenDevices.has(dir);
       const main = dir === app.activeStore;
       const label = deviceLabel(dir);
-      const sub = [main ? t("dev_selected") : "", st.name, isMinimum(statusOf(dir)) ? t("data_mode_short") : env && env.exportedAt ? t("dev_as_of", { at: when(env.exportedAt) }) : ""].filter(Boolean).join(" \xB7 ");
-      return `<li class="dev-row${hidden ? " off" : ""}${main ? " main" : ""}" data-dir="${escHtml(dir)}">
-      <button class="dev-eye" aria-pressed="${!hidden}" title="${escHtml(t(hidden ? "dev_show_title" : "dev_hide_title"))}" aria-label="${escHtml(t(hidden ? "dev_show_aria" : "dev_hide_aria", { name: label }))}">${hidden ? "\u{1F648}" : "\u{1F441}"}</button>
+      const sub = [main ? t("dev_selected") : "", st.name, isMinimum(statusOf(dir)) ? t(sendsGroup(dir) ? "data_mode_short_group" : "data_mode_short") : env && env.exportedAt ? t("dev_as_of", { at: when(env.exportedAt) }) : ""].filter(Boolean).join(" \xB7 ");
+      return `<li class="dev-row${hidden2 ? " off" : ""}${main ? " main" : ""}" data-dir="${escHtml(dir)}">
+      <button class="dev-eye" aria-pressed="${!hidden2}" title="${escHtml(t(hidden2 ? "dev_show_title" : "dev_hide_title"))}" aria-label="${escHtml(t(hidden2 ? "dev_show_aria" : "dev_hide_aria", { name: label }))}">${hidden2 ? "\u{1F648}" : "\u{1F441}"}</button>
       <button class="dev-rename" title="${escHtml(t("rename_title"))}" aria-label="${escHtml(t("rename_aria", { name: label }))}">\u270E</button>
       <button class="dev-pick" title="${escHtml(t("dev_pick_title"))}">${frogSvg(st, 30, 27)}<span class="dev-txt"><b>${escHtml(label)}</b><small>${escHtml(sub)}</small></span></button>
     </li>`;
@@ -6902,6 +7170,7 @@
     const live = phoneEntries().filter((e) => e.paired).map((e) => e.dir);
     const cur = phoneEntries().find((e) => e.dir === app.activeStore);
     if (!app.activeStore || cur && cur.state === STATE.GONE) app.activeStore = live.length ? live[live.length - 1] : app.paired.sealedPath ? dirOf2(app.paired.sealedPath) : null;
+    await refreshGroups();
     if (app.activeStore) await showStore(app.activeStore);
     await refreshOverlays();
   }
@@ -7007,7 +7276,7 @@
     rememberName(storePath, { env: entry.env, deltas: entry.deltas });
     if (changed || !traceLayer) await drawTraceSetsBusy(app.sealedSets);
     setDevTitle("\u{1F438} " + deviceTitle(storePath));
-    const line = isMinimum(statusOf(storePath)) ? minimumLine(statusOf(storePath), app.sealedSets, fmtTs) : t("trace_status", { n: app.sealedSets.filtered.length, raw: app.sealedSets.noRaw ? t("trace_raw_on_phone") : t("trace_raw_count", { n: app.sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) });
+    const line = isMinimum(statusOf(storePath)) ? minimumLine(statusOf(storePath), app.sealedSets, fmtTs, sendsGroup(storePath)) : t("trace_status", { n: app.sealedSets.filtered.length, raw: app.sealedSets.noRaw ? t("trace_raw_on_phone") : t("trace_raw_count", { n: app.sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) });
     const older = sealReader.olderNote(pr, storeNode);
     setStatus(line + older, older ? "err" : "ok");
     renderStatusBox();
@@ -7031,6 +7300,7 @@
     deviceInfo.delete(dir);
     if (app.paired && dirOf2(app.paired.sealedPath) === dir) app.paired = app.pairings[app.pairings.length - 1] || null;
     forgetFiles(dir);
+    forgetGroups(dir);
     await savePairings();
     clearTrace();
     app.sealedSets = null;
@@ -7050,6 +7320,7 @@
     if (watch.lease.active) await watchStopNow("stopped");
     app.paired = null;
     app.pairings = [];
+    forgetGroups();
     await savePairings();
     const told = forgetLogin();
     await apiFetch("/api/webdav/logout").catch(() => {
@@ -7143,10 +7414,11 @@
   }
   $("davDisconnectBtn").onclick = async () => {
     stopPairing();
+    app.davConnected = false;
+    forgetGroups();
     if (watch.lease.active) await watchStopNow("stopped");
     await apiFetch("/api/webdav/logout").catch(() => {
     });
-    app.davConnected = false;
     app.lastDavCreds = null;
     const told = forgetLogin();
     $("davDisconnectBtn").hidden = true;
@@ -7525,31 +7797,35 @@
   }
   function applyCurrentDim(ev, m = app.currentFrog) {
     if (!m) return;
+    dimMarker(ev, m);
     const notCurrent = !!(ev && ev.notCurrent);
     const sentence = statusSentenceOf(ev);
-    const el = m.getElement && m.getElement();
-    if (el) {
-      el.classList.toggle("not-current", notCurrent);
-      let badge = el.querySelector(".frog-badge");
-      if (ev && ev.badge) {
-        const text2 = t("status_warning", { text: sentence });
-        if (!badge) {
-          badge = document.createElement("span");
-          badge.className = "frog-badge";
-          badge.setAttribute("role", "img");
-          badge.textContent = "!";
-          el.appendChild(badge);
-        }
-        badge.setAttribute("aria-label", text2);
-        badge.title = text2;
-      } else if (badge) badge.remove();
-    }
     const pop = m.getPopup && m.getPopup();
     if (pop) {
       if (m._origPopup === void 0) m._origPopup = pop.getContent();
       const base = notCurrent && typeof m._origPopup === "string" ? m._origPopup.replace(escHtml(t("current_position")), escHtml(t("status_not_current"))) : m._origPopup;
       pop.setContent(typeof base === "string" && sentence ? `${base}<p class="popup-status ${escHtml(ev.tone)}">${escHtml(sentence)}</p>` : base);
     }
+  }
+  function dimMarker(ev, m) {
+    const el = m.getElement && m.getElement();
+    if (!el) return;
+    el.classList.toggle("not-current", !!(ev && ev.notCurrent));
+    let badge = el.querySelector(".frog-badge");
+    if (!ev || !ev.badge) {
+      if (badge) badge.remove();
+      return;
+    }
+    const text2 = t("status_warning", { text: statusSentenceOf(ev) });
+    if (!badge) {
+      badge = document.createElement("span");
+      badge.className = "frog-badge";
+      badge.setAttribute("role", "img");
+      badge.textContent = "!";
+      el.appendChild(badge);
+    }
+    badge.setAttribute("aria-label", text2);
+    badge.title = text2;
   }
   function newsTimeOf(entry, file) {
     const env = entry.env;
@@ -7890,7 +8166,7 @@
         off = v.tz_offset_min || 0;
       }
     }
-    return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, minimum: ok && isMinimum(statusOf(app.activeStore)), today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
+    return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, minimum: ok && isMinimum(statusOf(app.activeStore)), group: ok && sendsGroup(app.activeStore), today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
   }
   function exportPoints() {
     const feats = lastSets ? lastSets.filtered : filteredPtsArr.map((p) => p.f);

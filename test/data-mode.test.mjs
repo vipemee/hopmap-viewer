@@ -35,6 +35,7 @@ assert.strictEqual(line, 'This phone shares only its last position.');
 assert.strictEqual(minimumLine(min({ fix }), NO_BASE.sets, fmt), line + ' Position of T0.');
 assert.strictEqual(minimumLine(min(), NO_BASE.sets, fmt), line + ' No position received yet.');
 assert.strictEqual(minimumLine(min({ fix }), setsTo(T), fmt), line);
+assert.strictEqual(minimumLine(min({ fix }), NO_BASE.sets, fmt, true), 'This phone shares only its last position and those of its group. Position of T0.');
 assert.strictEqual(minimumLine(min({ fix }), setsTo(T - 5000), fmt), line + ' Position of T0. ' + t('data_mode_old_trace', { at: 'T-5000' }));
 assert.strictEqual(oldTraceNote('x').notCurrent, true);
 setLocale('fr');

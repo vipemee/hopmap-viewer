@@ -8,6 +8,7 @@
  *   refresh            the refresh, forgetting a phone or the account
  *   phone-files        keys and files of the phones          account-ui, pairing-ui   sign-in and pairing window
  *   phones-ui          list of the phones, their traces      watch-ui, days-ui        status and request, Days and Stats
+ *   group-ui           the members of the group
  *   map, looks         the map, the animals                  trace-view, point-ui, moment-ui, replay, phases-ui   the trace
  *   import-ui, backup-report   imported files                views                    pages and panels
  * The modules without "-ui" that these use (store-loader, trace-display, days, phases, ...) have no DOM and unit tests.
