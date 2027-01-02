@@ -6,7 +6,7 @@ Per-release novelties, by category. Newest first.
 
 ### New features
 
-- The group on the viewer: once the app can send it (not yet; it will be off by default), the last position of each member of the group shown on your phone appears on the map, with the same animal as on the phone, on a white disc with the name below. The popup says how old the position is and what the member's phone reported; a late or unsure position is dimmed, with a "!". A Group section in the right panel lists the members: an eye to hide one, a click to centre the map, and a line when your phone has not sent the group for more than 30 minutes. Current positions only: no history, nothing saved on the computer, nothing in the exports
+- The group on the viewer: once the app can send it (not yet; it will be off by default), the last position of each member of the group shown on your phone appears on the map, with the same animal as on the phone, on a white disc with the name below. The popup says how old the position is and what the member's phone reported; a late or unsure position is dimmed, with a "!". A Group section in the right panel lists the members: an eye to hide one, a click to centre the map, and a line when your phone has sent nothing for more than 45 minutes. With two paired phones in the same group, each member is shown once and your phones are not repeated as members. It also works for a phone that shares only its last position. Current positions only: no history, nothing saved on the computer, nothing in the exports
 
 ## 0.1.0-beta10 (vs 0.1.0-beta9)
 

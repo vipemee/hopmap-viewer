@@ -21,7 +21,8 @@ const pass = (phone) => 'P-' + PHONES[phone];
 const store = (phone) => 'HopMap/solo/' + PHONES[phone];
 const COPY = 'keystore.sealed.viewer', GROUP = 'group.sealed', MARKER = 'viewer-unpaired.sealed';
 const HOSTILE = '<img src=x onerror=pwned=1><a>Lou</a>';
-const KEYS = { Sam: '0000000000000001', [HOSTILE]: '0000000000000002', Kim: '0000000000000003', Rui: '0000000000000004', Ghost: '0000000000000005', Past: '0000000000000006' };
+const KEYS = { Sam: '0000000000000001', [HOSTILE]: '0000000000000002', Kim: '0000000000000003', Rui: '0000000000000004', Ghost: '0000000000000005', Past: '0000000000000006', Left: '0000000000000007', 'My phone A': 'aaaa000000000001', 'My phone B': 'bbbb000000000001' };
+const SELF = { a: [KEYS['My phone A'], 'aaaa000000000002'], b: [KEYS['My phone B']] };
 
 const click = (selector) => js(`document.querySelector(${JSON.stringify(selector)}).click()`);
 const refresh = () => click('#refreshBtn');
@@ -50,10 +51,15 @@ main('group', async () => {
   const silent = { at: now - 95 * MIN, state: 'walking', declaredMs: 5 * MIN, nextNewsBy: now - 85 * MIN, reason: 'none' };
   const group = (members, o = {}) => ({ v: 1, kind: 'hopmap-group', exportedAt: now, group: { key: '5f0c2a9b7d3e4168', name: 'Family' }, members, _pad: ' ', ...o });
   const SAM_A = member('Sam', 12, 10.0052, 10.0021, 2, { status: still }), LOU = member(HOSTILE, 95, 10.00719, 10.0102, 5, { status: silent }), KIM = member('Kim', 4, 9.99753, 10.00719, 0);
-  const fromA = [SAM_A, LOU, KIM, { ...member('Ghost', 1, 0, 0, 1), lat: undefined }];
-  const fromB = [member('Sam', 3, 10.00637, 10.0152, 2, { status: still }), { ...member('Rui', 6, 9.9992, 10.0174, 7), name: undefined }];
+  const rui = (minutes) => ({ ...member('Rui', minutes, 9.9992, 10.0174, 7), name: undefined });
+  // Each phone lists the other one of the owner; B wrote before A, when Left still shared a position.
+  const fromA = [SAM_A, LOU, KIM, rui(20), member('My phone B', 2, 10.003, 10.016, 4), { ...member('Ghost', 1, 0, 0, 1), lat: undefined }];
+  const fromB = [member('Sam', 3, 10.00637, 10.0152, 2, { status: still }), rui(6), member('Left', 7, 10.001, 10.001, 3), member('My phone A', 2, 10, 10.016, 6)];
+  const OF_B = ['Sam', 'Member', 'Left', 'My phone A'];
+  /** What a phone sends: exportedAt minutes ago. */
+  const putGroup = (phone, minutes, members) => put(phone, GROUP, group(members, { exportedAt: now - minutes * MIN, group: { key: '5f0c2a9b7d3e4168', name: 'Family', self: SELF[phone] } }));
   put('a', COPY, trace(10)); put('b', COPY, trace(10.003));
-  put('a', GROUP, group(fromA)); put('b', GROUP, group(fromB));
+  putGroup('a', 0, fromA); putGroup('b', 5, fromB);
 
   const save = async () => {
     const pairings = Object.keys(PHONES).map((phone, style) => ({ passphrase: pass(phone), sealedPath: store(phone) + '/' + COPY, style }));
@@ -77,12 +83,13 @@ main('group', async () => {
   const ALL = ['Sam', HOSTILE, 'Kim', 'Member'];
   await waitFor(same(names, ALL) + ' && ' + same(pins, ALL), 'four members, each once, in the list and on the map');
   await waitFor(`document.querySelectorAll('.frog-icon:not(.group-icon)').length === 2`, 'the two phones of the owner');
+  assert.match(await js(`${row('Member')}.querySelector('small').textContent`), /^position from [67] min ago$/, 'listed by A, seen last by B');
   assert.strictEqual(await js(`document.querySelector('#groupSection h3').textContent`), 'Family');
   assert.ok(await js(`typeof pwned === 'undefined' && !document.querySelector('.group-row img, .group-row a, .group-icon img, .group-icon a')`), 'a hostile name is a text');
   assert.match(await js(`${row('Sam')}.querySelector('small').textContent`), /^position from [34] min ago$/, 'the newest of the two phones');
   assert.ok(await js(`${pin('<img')}.matches('.not-current') && !!${pin('<img')}.querySelector('.frog-badge') && !!${row(HOSTILE)}.querySelector('.group-warn')`), 'late: dimmed, with the badge');
   assert.ok(await js(`document.querySelectorAll('.group-icon.not-current').length === 1 && document.querySelectorAll('.group-warn').length === 1`), 'the others are not');
-  ok('members of two phones of one group: each once, the newest position; a late one is dimmed; a hostile name is a text');
+  ok('members of two phones of one group: those of the last file, each once, the newest position, without the paired phones; a late one is dimmed; a hostile name is a text');
 
   await js(`document.getElementById('followBtn').click()`);
   await js(`${row('Sam')}.querySelector('.group-pick').click()`);
@@ -102,7 +109,7 @@ main('group', async () => {
   await js(`(() => { const b = ${row('Kim')}.querySelector('.group-eye'); b.focus(); b.click(); })()`);
   await waitFor(same(pins, ALL.filter((n) => n !== 'Kim')), 'Kim hidden');
   assert.ok(await js(`document.activeElement.matches('.group-eye[aria-pressed="false"]')`), 'the keyboard stays on the eye');
-  put('a', GROUP, group(fromA.map((m) => (m.name === 'Kim' ? { ...m, t: now - MIN } : m))));
+  putGroup('a', 0, fromA.map((m) => (m.name === 'Kim' ? { ...m, t: now - MIN } : m)));
   await refresh();
   await waitFor(`/from (\\d+ s|[12] min) ago/.test(${row('Kim')}.querySelector('small').textContent)`, 'the next file');
   assert.ok(await js(same(pins, ALL.filter((n) => n !== 'Kim'))), 'still hidden after a refresh');
@@ -140,20 +147,44 @@ main('group', async () => {
   await waitFor(`/^The group sent by your phone cannot be opened/.test(${note}) && ${same(names, ALL)}`, 'a file that does not open');
   put('a', GROUP, { ...group([member('Past', 1, 10, 10, 1)]), v: 2 });
   await refresh();
-  await waitFor(`!${note} && ${same(names, ['Sam', 'Member'])}`, 'a later format is ignored, the other phone stays');
-  put('a', GROUP, group([KIM], { exportedAt: now - 45 * MIN })); put('b', GROUP, group(fromB, { exportedAt: now - 50 * MIN }));
+  await waitFor(`!${note} && ${same(names, OF_B)}`, 'a later format is ignored, the other phone stays');
+  putGroup('a', 50, [KIM]); putGroup('b', 60, fromB);
   await refresh();
-  await waitFor(`/^Your phone last sent the group at \\S+\\. Newer/.test(document.querySelector('#groupList .hint')?.textContent) && ${same(names, ['Kim', 'Sam', 'Member'])}`, 'a phone that has been silent');
+  await waitFor(`/^Your phone has sent nothing about the group since [^:]*:\\d\\d: /.test(document.querySelector('#groupList .hint')?.textContent) && ${same(names, ['Kim'])}`, 'a phone that has been silent');
   await shot('group-4-silent-en'); await audit('the line about the phone');
   ok('older copy, version 1, broken file, later format, silent phone');
 
-  put('a', GROUP, group(fromA)); put('b', GROUP, group(fromB));
+  putGroup('a', 0, fromA); putGroup('b', 5, fromB);
   await refresh();
   await waitFor(same(names, ALL), 'all again');
   await click('#tabImport');
   await waitFor(nobody.replace('.group-row, ', ''), 'an import shows nobody else');
   await click('#tabMurena');
   await waitFor(`${same(names, ALL)} && ${same(pins, ALL)} && !document.getElementById('groupSection').hidden`, 'back to live');
+
+  // Phone B in the data mode "minimum": its group is still shown, and no text says that it shares its own position only.
+  const { sealWatchFile, KIND_STATUS } = await import(pathToFileURL(path.join(__dirname, '../src/watch-request.mjs')).href);
+  const mode = async (seq, more) => cloud.put(store('b') + '/status.sealed', await sealWatchFile(KIND_STATUS, { v: 1, kind: 'status', seq, at: now, state: 'walking', declaredMs: 300000, nextNewsBy: now + 525000, reason: 'none', lastFixAt: now, ...more }, pass('b'), PHONES.b));
+  const said = (line, short) => `document.getElementById('davStatus').textContent.startsWith(${JSON.stringify(line)}) && document.querySelector('.dev-row.main').textContent.includes(${JSON.stringify(short)}) && !/(^| )err/.test(document.getElementById('davStatus').className)`;
+  cloud.remove(store('b') + '/' + COPY); cloud.remove(store('a') + '/' + GROUP);
+  await mode(1, { dataMode: 'minimum', fix: { t: now, lat: 10.0035, lon: 10.0157, accM: 9 } });
+  await refresh();
+  const BOTH = 'This phone shares only its last position and those of its group.', ONE = 'This phone shares only its last position.';
+  await waitFor(`${said(BOTH, 'last position and group')} && ${same(names, OF_B)} && ${same(pins, OF_B)}`, 'the group of a phone that sends its last position only');
+  for (const [tab, page] of [['viewDays', 'daysView'], ['viewStats', 'statsView']]) {
+    await click('#' + tab);
+    await waitFor(`document.querySelector('#${page} .card')?.textContent === ${JSON.stringify(BOTH)}`, page);
+  }
+  await click('#viewMap');
+  await shot('group-6-minimum-en');
+  cloud.remove(store('b') + '/' + GROUP);
+  await refresh();
+  await waitFor(`${said(ONE, 'last position only')} && ${nobody}`, 'without the group');
+  put('b', COPY, trace(10.003)); putGroup('b', 5, fromB); putGroup('a', 0, fromA);
+  await mode(2, {});
+  await refresh();
+  await waitFor(`/^Trace 4 pt/.test(document.getElementById('davStatus').textContent) && ${same(names, ALL)}`, 'the full mode again');
+  ok('data mode "minimum": the group is shown, and said');
 
   // Nothing about other people on the disk, nor in what the page saves.
   const secret = ['Sam', 'Lou', 'Kim', 'Family', KEYS.Sam, '10.00637'];
@@ -174,7 +205,7 @@ main('group', async () => {
   // French.
   win.webContents.debugger.attach('1.3');
   await win.webContents.debugger.sendCommand('Emulation.setUserAgentOverride', { userAgent: win.webContents.getUserAgent(), acceptLanguage: 'fr-FR' });
-  put('a', GROUP, group(fromA, { exportedAt: now - 45 * MIN })); put('b', GROUP, group(fromB, { exportedAt: now - 50 * MIN }));
+  putGroup('a', 50, fromA); putGroup('b', 60, fromB);
   await reload();
   await waitFor(same(names, ['Sam', HOSTILE, 'Kim', 'Membre']), 'French');
   await js(`${row('Sam')}.querySelector('.group-pick').click()`);
@@ -192,7 +223,7 @@ main('group', async () => {
   await waitFor(same(names, ALL), 'signed in again');
   put('a', MARKER, { v: 1, kind: 'hopmap-viewer-unpaired' });
   await refresh();
-  await waitFor(`${same(names, ['Sam', 'Member'])} && ${same(pins, ['Sam', 'Member'])}`, 'phone A unpaired: only what B sends');
+  await waitFor(`${same(names, OF_B)} && ${same(pins, OF_B)}`, 'phone A unpaired: only what B sends');
   await waitFor(`!document.getElementById('forgetDeviceBtn').hidden`, 'phone B selected');
   await click('#forgetDeviceBtn');
   await waitFor(nobody, 'nobody after "Forget this phone"');

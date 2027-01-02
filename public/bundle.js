@@ -322,8 +322,8 @@
     "group_ago": "position from {ago} ago",
     "group_days_ago": "position from {n} days ago",
     "group_dated": "position dated {at}",
-    "group_late": "Your phone last sent the group at {at}. Newer positions may be missing because of your phone, not the members.",
-    "group_empty": "No member shares a position now.",
+    "group_late": "Your phone has sent nothing about the group since {at}: it may be off or without network. The members may have newer positions.",
+    "group_empty": "No other member shares a position now.",
     "group_pick_title": "Centre the map on this member",
     "group_older": "The server returned an older copy of the group: it was refused. What was already on screen stays until the phone sends a new copy.",
     "group_unreadable": "The group sent by your phone cannot be opened. What was already on screen stays until the phone sends a new copy.",
@@ -415,10 +415,12 @@
     "err_key_stale": `The saved key no longer opens this phone's trace (it was probably paired with another desktop). Use Advanced > "Forget this phone", then pair again (\u{1F517}). Not retrying until the file changes.`,
     "older_copy": "The server returned an older copy of this phone's data: it was refused. What was already on screen stays until the phone sends a new copy.",
     "data_mode_minimum": "This phone shares only its last position.",
+    "data_mode_minimum_group": "This phone shares only its last position and those of its group.",
     "data_mode_position": "Position of {at}.",
     "data_mode_no_position": "No position received yet.",
     "data_mode_old_trace": "The trace on the map is an older one, up to {at}: it does not show where the phone is now.",
     "data_mode_short": "last position only",
+    "data_mode_short_group": "last position and group",
     "trace_status": "Trace {n} pt(s) / {raw} \u2014 {snapshot}",
     "trace_raw_on_phone": "raw stays on the phone",
     "trace_raw_count": "raw {n} pt(s)",
@@ -1026,8 +1028,8 @@
     "group_ago": "position d'il y a {ago}",
     "group_days_ago": "position d'il y a {n} jours",
     "group_dated": "position horodat\xE9e {at}",
-    "group_late": "Dernier envoi du groupe par votre t\xE9l\xE9phone : {at}. S'il manque des positions plus r\xE9centes, cela peut venir de votre t\xE9l\xE9phone et non des membres.",
-    "group_empty": "Aucun membre ne partage sa position en ce moment.",
+    "group_late": "Votre t\xE9l\xE9phone n'a rien envoy\xE9 sur le groupe depuis {at} : il est peut-\xEAtre \xE9teint ou sans r\xE9seau. Les membres ont peut-\xEAtre des positions plus r\xE9centes.",
+    "group_empty": "Aucun autre membre ne partage sa position en ce moment.",
     "group_pick_title": "Centrer la carte sur ce membre",
     "group_older": "Le serveur a renvoy\xE9 une copie plus ancienne du groupe : elle a \xE9t\xE9 refus\xE9e. Ce qui \xE9tait d\xE9j\xE0 affich\xE9 reste jusqu'\xE0 ce que le t\xE9l\xE9phone envoie une nouvelle copie.",
     "group_unreadable": "Le groupe envoy\xE9 par votre t\xE9l\xE9phone ne s'ouvre pas. Ce qui \xE9tait d\xE9j\xE0 affich\xE9 reste jusqu'\xE0 ce que le t\xE9l\xE9phone envoie une nouvelle copie.",
@@ -1119,10 +1121,12 @@
     "err_key_stale": "La cl\xE9 enregistr\xE9e n'ouvre plus la trace de ce t\xE9l\xE9phone (il a probablement \xE9t\xE9 associ\xE9 \xE0 un autre ordinateur). Utilisez Avanc\xE9 > \xAB Oublier ce t\xE9l\xE9phone \xBB, puis associez-le de nouveau (\u{1F517}). Pas de nouvel essai tant que le fichier ne change pas.",
     "older_copy": "Le serveur a renvoy\xE9 une copie plus ancienne des donn\xE9es de ce t\xE9l\xE9phone : elle a \xE9t\xE9 refus\xE9e. Ce qui \xE9tait d\xE9j\xE0 affich\xE9 reste \xE0 l'\xE9cran jusqu'\xE0 ce que le t\xE9l\xE9phone envoie une nouvelle copie.",
     "data_mode_minimum": "Ce t\xE9l\xE9phone ne partage que sa derni\xE8re position.",
+    "data_mode_minimum_group": "Ce t\xE9l\xE9phone ne partage que sa derni\xE8re position et celles de son groupe.",
     "data_mode_position": "Position du {at}.",
     "data_mode_no_position": "Aucune position re\xE7ue pour l'instant.",
     "data_mode_old_trace": "La trace sur la carte est plus ancienne, jusqu'au {at} : elle ne montre pas o\xF9 est le t\xE9l\xE9phone maintenant.",
     "data_mode_short": "derni\xE8re position seulement",
+    "data_mode_short_group": "derni\xE8re position et groupe",
     "trace_status": "Trace {n} pt(s) / {raw} \u2014 {snapshot}",
     "trace_raw_on_phone": "la trace brute reste sur le t\xE9l\xE9phone",
     "trace_raw_count": "brute {n} pt(s)",
@@ -2072,7 +2076,7 @@
 
   // src/group.mjs
   var GROUP_FILE = "group.sealed";
-  var GROUP_LATE_MS = 30 * 6e4;
+  var GROUP_LATE_MS = 45 * 6e4;
   var DAY_MS = 24 * 36e5;
   var NAME_MAX = 40;
   var STATUS_NUMBERS = ["at", "stillSince", "lastFixAt", "lastCheckTs", "declaredMs", "nextNewsBy", "reasonSince"];
@@ -2087,6 +2091,7 @@
   }
   function readStatus(x) {
     if (!isObject(x) || !Number.isFinite(x.at)) return null;
+    if (x.v !== void 0 && !(Number.isFinite(x.v) && x.v <= 1)) return null;
     const status = { v: 1 };
     for (const k of STATUS_NUMBERS) if (Number.isFinite(x[k])) status[k] = x[k];
     for (const k of STATUS_WORDS) if (typeof x[k] === "string") status[k] = x[k];
@@ -2111,22 +2116,25 @@
       exportedAt: Number.isFinite(env.exportedAt) ? env.exportedAt : null,
       key: env.group.key,
       name: cleanName(env.group.name),
+      self: (Array.isArray(env.group.self) ? env.group.self : []).filter(isKey).slice(0, 2),
+      // the sender, as other phones list it
       members: (Array.isArray(env.members) ? env.members : []).map(readMember).filter(Boolean)
     };
   }
   function mergeGroups(contents) {
     const groups = /* @__PURE__ */ new Map();
-    for (const c of [...contents].sort((a, b) => (b.exportedAt ?? 0) - (a.exportedAt ?? 0))) {
-      let g = groups.get(c.key);
-      if (!g) groups.set(c.key, g = { key: c.key, name: null, exportedAt: c.exportedAt, members: /* @__PURE__ */ new Map() });
-      g.name ??= c.name;
-      for (const m of c.members) {
-        const had = g.members.get(m.key);
-        if (!had || m.t > had.t) g.members.set(m.key, { ...m, id: c.key + "-" + m.key, name: m.name ?? had?.name ?? null });
-      }
-    }
+    for (const c of [...contents].sort((a, b) => (b.exportedAt ?? 0) - (a.exportedAt ?? 0))) groups.set(c.key, [...groups.get(c.key) ?? [], c]);
     const byName = (a, b) => (a.name ?? "\uFFFF").localeCompare(b.name ?? "\uFFFF") || (a.key < b.key ? -1 : 1);
-    return [...groups.values()].map((g) => ({ ...g, members: [...g.members.values()].sort(byName) })).sort(byName);
+    return [...groups].map(([key, files]) => {
+      const own = new Set(files.flatMap((c) => c.self));
+      const listed = new Set(files[0].members.map((m) => m.key).filter((k) => !own.has(k)));
+      const members = [...listed].map((k) => {
+        const all = files.flatMap((c) => c.members.filter((m) => m.key === k));
+        const newest = all.reduce((a, b) => b.t > a.t ? b : a);
+        return { ...newest, id: key + "-" + k, name: newest.name ?? all.find((m) => m.name)?.name ?? null };
+      });
+      return { key, name: files.find((c) => c.name)?.name ?? null, exportedAt: files[0].exportedAt, members: members.sort(byName) };
+    }).sort(byName);
   }
   var memberName = (m) => m.name ?? t("group_member");
   function ageText(ms, nowMs) {
@@ -3760,9 +3768,10 @@
     const last = Math.max(fix ? fix.t : 0, Number.isFinite(status.lastFixAt) ? status.lastFixAt : 0);
     return !(last > 0 && lastPointMs2 >= last);
   }
-  function minimumLine(status, sets, fmt) {
+  var minimumText = (withGroup2) => t(withGroup2 ? "data_mode_minimum_group" : "data_mode_minimum");
+  function minimumLine(status, sets, fmt, withGroup2 = false) {
     const last = latestFeatureTime(sets.filtered);
-    const parts = [t("data_mode_minimum")];
+    const parts = [minimumText(withGroup2)];
     const fix = saneFix(status);
     if (fix && fix.t > last) parts.push(t("data_mode_position", { at: fmt(fix.t) }));
     if (isOldTrace(status, last)) parts.push(t("data_mode_old_trace", { at: fmt(last) }));
@@ -3998,7 +4007,7 @@
         return box;
       }
       if (m.minimum) {
-        box.append(plainLine(t("data_mode_minimum")));
+        box.append(plainLine(minimumText(m.group)));
         return box;
       }
       box.append(plainLine(noDaysLine()));
@@ -4249,7 +4258,7 @@
         return;
       }
       if (m.noFiles) {
-        el.append(h("div", { class: "card" }, plainLine(m.minimum ? t("data_mode_minimum") : noDaysLine())));
+        el.append(h("div", { class: "card" }, plainLine(m.minimum ? minimumText(m.group) : noDaysLine())));
         return;
       }
       const sel = h("div", { class: "stats-sel", role: "group", "aria-label": t("stats_period_aria") });
@@ -6553,11 +6562,114 @@
   $("refFile").onchange = (e) => loadCompareFile(e.target);
   $("cmpFile").onchange = (e) => loadCompareFile(e.target);
 
+  // src/views.mjs
+  var appMode = "murena";
+  var liveTimer = null;
+  function startLive() {
+    if (liveTimer) return;
+    refreshScan();
+    liveTimer = setInterval(() => refreshScan({ ifIdle: true }), 3e4);
+  }
+  function stopLive() {
+    if (liveTimer) {
+      clearInterval(liveTimer);
+      liveTimer = null;
+    }
+  }
+  function setupTabs() {
+    const ti = $("tabImport");
+    const tm = $("tabMurena");
+    const vi = $("viewImport");
+    const vm = $("viewMurena");
+    if (!ti || !tm || !vi || !vm) return;
+    const show = (mode) => {
+      clearTrace();
+      clearOverlays();
+      appMode = mode;
+      renderGroups();
+      updateLiveBtn();
+      syncParking();
+      daysView?.render();
+      statsView?.render();
+      ti.classList.toggle("on", mode === "import");
+      tm.classList.toggle("on", mode === "murena");
+      vi.hidden = mode !== "import";
+      vm.hidden = mode !== "murena";
+      const badge = $("modeBadge");
+      if (badge) {
+        if (mode === "murena") {
+          badge.textContent = t("mode_badge_live");
+          badge.classList.remove("import");
+        } else {
+          badge.textContent = lastImported ? `\u{1F4E5} ${lastImported}` : t("badge_import");
+          badge.classList.add("import");
+        }
+      }
+      const anaTab = $("viewAnalysis");
+      if (anaTab) anaTab.style.display = mode === "murena" ? "none" : "";
+      if (mode === "murena") {
+        setDevTitle(app.activeStore ? "\u{1F438} " + deviceTitle(app.activeStore) : t("mode_badge_live"));
+        startLive();
+      } else {
+        stopLive();
+        if (lastImported && backups[lastImported]) displayBackup(lastImported, roleOf(lastImported));
+        else {
+          setDevTitle(t("badge_import"));
+          const gs = $("geojsonSection");
+          if (gs) gs.hidden = true;
+          renderPhases();
+          setStatus(t("import_mode_status"), "");
+        }
+      }
+    };
+    ti.onclick = () => show("import");
+    tm.onclick = () => show("murena");
+    show("murena");
+  }
+  function showView(v) {
+    const mapWrap = $("mapWrap"), rv = $("reportView"), pv = $("phasesView"), cv = $("compareView");
+    const bMap = $("viewMap"), bAna = $("viewAnalysis"), bPh = $("viewPhases");
+    const dv = $("daysView"), sv = $("statsView");
+    if (dv) dv.hidden = v !== "days";
+    if (sv) sv.hidden = v !== "stats";
+    $("viewDays") && $("viewDays").classList.toggle("on", v === "days");
+    $("viewStats") && $("viewStats").classList.toggle("on", v === "stats");
+    if (v === "days") daysView?.render();
+    if (v === "stats") statsView?.render();
+    if (!mapWrap || !rv || !cv) return;
+    mapWrap.hidden = v !== "map";
+    rv.hidden = v !== "analysis";
+    const phasesOpen = v === "phases" && pv && pv.hidden;
+    if (pv) pv.hidden = v !== "phases";
+    if (phasesOpen) renderPhasesView();
+    cv.hidden = v !== "compare";
+    bMap && bMap.classList.toggle("on", v === "map");
+    bAna && bAna.classList.toggle("on", v === "analysis");
+    bPh && bPh.classList.toggle("on", v === "phases");
+    if (v === "map" && map) setTimeout(() => map.invalidateSize(), 50);
+  }
+  function setupViewTabs() {
+    $("viewMap") && ($("viewMap").onclick = () => showView("map"));
+    $("viewAnalysis") && ($("viewAnalysis").onclick = () => showView("analysis"));
+    $("viewPhases") && ($("viewPhases").onclick = () => showView("phases"));
+    $("viewDays") && ($("viewDays").onclick = () => showView("days"));
+    $("viewStats") && ($("viewStats").onclick = () => showView("stats"));
+  }
+  function toggleDock(cls) {
+    document.body.classList.toggle(cls);
+    setTimeout(() => map.invalidateSize(), 60);
+  }
+  $("leftCollapse").onclick = () => toggleDock("left-collapsed");
+  $("leftTab").onclick = () => toggleDock("left-collapsed");
+  $("rightCollapse").onclick = () => toggleDock("right-collapsed");
+  $("rightTab").onclick = () => toggleDock("right-collapsed");
+
   // src/group-ui.mjs
   var sent = /* @__PURE__ */ new Map();
   var hidden = /* @__PURE__ */ new Set();
   var markers = /* @__PURE__ */ new Map();
   var shownList = "";
+  var sendsGroup = (dir) => !!sent.get(dir)?.group;
   async function refreshGroups() {
     if (!app.scanData || !app.davConnected) return;
     for (const pr of [...app.pairings]) {
@@ -6678,108 +6790,6 @@
   setInterval(() => {
     if (sent.size) renderGroups();
   }, 5e3);
-
-  // src/views.mjs
-  var appMode = "murena";
-  var liveTimer = null;
-  function startLive() {
-    if (liveTimer) return;
-    refreshScan();
-    liveTimer = setInterval(() => refreshScan({ ifIdle: true }), 3e4);
-  }
-  function stopLive() {
-    if (liveTimer) {
-      clearInterval(liveTimer);
-      liveTimer = null;
-    }
-  }
-  function setupTabs() {
-    const ti = $("tabImport");
-    const tm = $("tabMurena");
-    const vi = $("viewImport");
-    const vm = $("viewMurena");
-    if (!ti || !tm || !vi || !vm) return;
-    const show = (mode) => {
-      clearTrace();
-      clearOverlays();
-      appMode = mode;
-      renderGroups();
-      updateLiveBtn();
-      syncParking();
-      daysView?.render();
-      statsView?.render();
-      ti.classList.toggle("on", mode === "import");
-      tm.classList.toggle("on", mode === "murena");
-      vi.hidden = mode !== "import";
-      vm.hidden = mode !== "murena";
-      const badge = $("modeBadge");
-      if (badge) {
-        if (mode === "murena") {
-          badge.textContent = t("mode_badge_live");
-          badge.classList.remove("import");
-        } else {
-          badge.textContent = lastImported ? `\u{1F4E5} ${lastImported}` : t("badge_import");
-          badge.classList.add("import");
-        }
-      }
-      const anaTab = $("viewAnalysis");
-      if (anaTab) anaTab.style.display = mode === "murena" ? "none" : "";
-      if (mode === "murena") {
-        setDevTitle(app.activeStore ? "\u{1F438} " + deviceTitle(app.activeStore) : t("mode_badge_live"));
-        startLive();
-      } else {
-        stopLive();
-        if (lastImported && backups[lastImported]) displayBackup(lastImported, roleOf(lastImported));
-        else {
-          setDevTitle(t("badge_import"));
-          const gs = $("geojsonSection");
-          if (gs) gs.hidden = true;
-          renderPhases();
-          setStatus(t("import_mode_status"), "");
-        }
-      }
-    };
-    ti.onclick = () => show("import");
-    tm.onclick = () => show("murena");
-    show("murena");
-  }
-  function showView(v) {
-    const mapWrap = $("mapWrap"), rv = $("reportView"), pv = $("phasesView"), cv = $("compareView");
-    const bMap = $("viewMap"), bAna = $("viewAnalysis"), bPh = $("viewPhases");
-    const dv = $("daysView"), sv = $("statsView");
-    if (dv) dv.hidden = v !== "days";
-    if (sv) sv.hidden = v !== "stats";
-    $("viewDays") && $("viewDays").classList.toggle("on", v === "days");
-    $("viewStats") && $("viewStats").classList.toggle("on", v === "stats");
-    if (v === "days") daysView?.render();
-    if (v === "stats") statsView?.render();
-    if (!mapWrap || !rv || !cv) return;
-    mapWrap.hidden = v !== "map";
-    rv.hidden = v !== "analysis";
-    const phasesOpen = v === "phases" && pv && pv.hidden;
-    if (pv) pv.hidden = v !== "phases";
-    if (phasesOpen) renderPhasesView();
-    cv.hidden = v !== "compare";
-    bMap && bMap.classList.toggle("on", v === "map");
-    bAna && bAna.classList.toggle("on", v === "analysis");
-    bPh && bPh.classList.toggle("on", v === "phases");
-    if (v === "map" && map) setTimeout(() => map.invalidateSize(), 50);
-  }
-  function setupViewTabs() {
-    $("viewMap") && ($("viewMap").onclick = () => showView("map"));
-    $("viewAnalysis") && ($("viewAnalysis").onclick = () => showView("analysis"));
-    $("viewPhases") && ($("viewPhases").onclick = () => showView("phases"));
-    $("viewDays") && ($("viewDays").onclick = () => showView("days"));
-    $("viewStats") && ($("viewStats").onclick = () => showView("stats"));
-  }
-  function toggleDock(cls) {
-    document.body.classList.toggle(cls);
-    setTimeout(() => map.invalidateSize(), 60);
-  }
-  $("leftCollapse").onclick = () => toggleDock("left-collapsed");
-  $("leftTab").onclick = () => toggleDock("left-collapsed");
-  $("rightCollapse").onclick = () => toggleDock("right-collapsed");
-  $("rightTab").onclick = () => toggleDock("right-collapsed");
 
   // src/phones-ui.mjs
   function renderTree(node) {
@@ -7058,7 +7068,7 @@
       const hidden2 = hiddenDevices.has(dir);
       const main = dir === app.activeStore;
       const label = deviceLabel(dir);
-      const sub = [main ? t("dev_selected") : "", st.name, isMinimum(statusOf(dir)) ? t("data_mode_short") : env && env.exportedAt ? t("dev_as_of", { at: when(env.exportedAt) }) : ""].filter(Boolean).join(" \xB7 ");
+      const sub = [main ? t("dev_selected") : "", st.name, isMinimum(statusOf(dir)) ? t(sendsGroup(dir) ? "data_mode_short_group" : "data_mode_short") : env && env.exportedAt ? t("dev_as_of", { at: when(env.exportedAt) }) : ""].filter(Boolean).join(" \xB7 ");
       return `<li class="dev-row${hidden2 ? " off" : ""}${main ? " main" : ""}" data-dir="${escHtml(dir)}">
       <button class="dev-eye" aria-pressed="${!hidden2}" title="${escHtml(t(hidden2 ? "dev_show_title" : "dev_hide_title"))}" aria-label="${escHtml(t(hidden2 ? "dev_show_aria" : "dev_hide_aria", { name: label }))}">${hidden2 ? "\u{1F648}" : "\u{1F441}"}</button>
       <button class="dev-rename" title="${escHtml(t("rename_title"))}" aria-label="${escHtml(t("rename_aria", { name: label }))}">\u270E</button>
@@ -7160,9 +7170,9 @@
     const live = phoneEntries().filter((e) => e.paired).map((e) => e.dir);
     const cur = phoneEntries().find((e) => e.dir === app.activeStore);
     if (!app.activeStore || cur && cur.state === STATE.GONE) app.activeStore = live.length ? live[live.length - 1] : app.paired.sealedPath ? dirOf2(app.paired.sealedPath) : null;
+    await refreshGroups();
     if (app.activeStore) await showStore(app.activeStore);
     await refreshOverlays();
-    await refreshGroups();
   }
   async function forgetUnpairedPhones() {
     if (!app.scanData || !app.pairings.length) return false;
@@ -7266,7 +7276,7 @@
     rememberName(storePath, { env: entry.env, deltas: entry.deltas });
     if (changed || !traceLayer) await drawTraceSetsBusy(app.sealedSets);
     setDevTitle("\u{1F438} " + deviceTitle(storePath));
-    const line = isMinimum(statusOf(storePath)) ? minimumLine(statusOf(storePath), app.sealedSets, fmtTs) : t("trace_status", { n: app.sealedSets.filtered.length, raw: app.sealedSets.noRaw ? t("trace_raw_on_phone") : t("trace_raw_count", { n: app.sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) });
+    const line = isMinimum(statusOf(storePath)) ? minimumLine(statusOf(storePath), app.sealedSets, fmtTs, sendsGroup(storePath)) : t("trace_status", { n: app.sealedSets.filtered.length, raw: app.sealedSets.noRaw ? t("trace_raw_on_phone") : t("trace_raw_count", { n: app.sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) });
     const older = sealReader.olderNote(pr, storeNode);
     setStatus(line + older, older ? "err" : "ok");
     renderStatusBox();
@@ -8156,7 +8166,7 @@
         off = v.tz_offset_min || 0;
       }
     }
-    return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, minimum: ok && isMinimum(statusOf(app.activeStore)), today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
+    return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, minimum: ok && isMinimum(statusOf(app.activeStore)), group: ok && sendsGroup(app.activeStore), today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
   }
   function exportPoints() {
     const feats = lastSets ? lastSets.filtered : filteredPtsArr.map((p) => p.f);

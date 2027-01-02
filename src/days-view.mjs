@@ -10,6 +10,7 @@
 import {
   dayRows, dayActivities, dayTimeline, tripCard, effectiveMode, fmtSecs, dayRange, daysBetween, statsFor, statsNote, statsRowText, statsDetail, stepsText, noDaysLine,
 } from './days.mjs';
+import { minimumText } from './data-mode.mjs';
 import { t } from './i18n/index.mjs';
 import { familyOf } from './activity-style.mjs';
 import { monthGrid, monthRange, defaultMonth, addMonths, moveFocus, entryFocus, legend } from './calendar.mjs';
@@ -57,7 +58,7 @@ export function createDaysView({ el, model, actions }) {
   function noSummaries(m) {
     const box = h('div', { class: 'card' });
     if (!m.days) { box.append(h('p', {}, t('days_no_phone'))); return box; }
-    if (m.minimum) { box.append(plainLine(t('data_mode_minimum'))); return box; }
+    if (m.minimum) { box.append(plainLine(minimumText(m.group))); return box; }
     box.append(plainLine(noDaysLine()));
     box.append(h('p', { class: 'hint' }, t('days_none_hint')));
     if (m.hasTrace) box.append(h('button', { class: 'toggle', type: 'button', onclick: () => actions.exportRange() }, '⬇ ' + t('days_export_range')));
@@ -223,7 +224,7 @@ export function createStatsView({ el, model }) {
     el.textContent = '';
     el.append(h('h2', { class: 'days-title' }, t('stats_title')));
     if (!m.days) { el.append(h('p', { class: 'hint' }, t('stats_no_phone'))); return; }
-    if (m.noFiles) { el.append(h('div', { class: 'card' }, plainLine(m.minimum ? t('data_mode_minimum') : noDaysLine()))); return; }
+    if (m.noFiles) { el.append(h('div', { class: 'card' }, plainLine(m.minimum ? minimumText(m.group) : noDaysLine()))); return; }
     const sel = h('div', { class: 'stats-sel', role: 'group', 'aria-label': t('stats_period_aria') });
     for (const [k, label] of [['week', t('stats_week')], ['month', t('stats_month')], ['all', t('stats_all')]]) {
       sel.append(h('button', { class: 'chip' + (state.period === k ? ' on' : ''), type: 'button', 'aria-pressed': String(state.period === k), onclick: () => { state.period = k; state.open = null; render(); } }, label));

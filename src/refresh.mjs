@@ -21,7 +21,7 @@ import {
 } from './phones-ui.mjs';
 import { pollStatus, statusOf, renderStatusBox, statusCache, newsTimeOf, watch, watchStopNow, removeWatchMarker } from './watch-ui.mjs';
 import { clearDays, loadDays } from './days-ui.mjs';
-import { refreshGroups, forgetGroups } from './group-ui.mjs';
+import { refreshGroups, forgetGroups, sendsGroup } from './group-ui.mjs';
 import { appMode } from './views.mjs';
 
 /* ---------- scan ---------- */
@@ -67,9 +67,9 @@ async function refreshScanNow() {
   const live = phoneEntries().filter((e) => e.paired).map((e) => e.dir);
   const cur = phoneEntries().find((e) => e.dir === app.activeStore);
   if (!app.activeStore || (cur && cur.state === STATE.GONE)) app.activeStore = live.length ? live[live.length - 1] : (app.paired.sealedPath ? dirOf(app.paired.sealedPath) : null);
+  await refreshGroups();
   if (app.activeStore) await showStore(app.activeStore);
   await refreshOverlays();
-  await refreshGroups();
 }
 
 /* ---------- unpair marker (hopmap UPLOAD-LAYOUT 5.1, owner decision 3A; src/unpair.mjs) ---------- */
@@ -166,7 +166,7 @@ export async function showStore(storePath) {
   rememberName(storePath, { env: entry.env, deltas: entry.deltas });
   if (changed || !traceLayer) await drawTraceSetsBusy(app.sealedSets); // redraw also after a mode switch cleared the map
   setDevTitle('🐸 ' + deviceTitle(storePath));
-  const line = isMinimum(statusOf(storePath)) ? minimumLine(statusOf(storePath), app.sealedSets, fmtTs) : t('trace_status', { n: app.sealedSets.filtered.length, raw: app.sealedSets.noRaw ? t('trace_raw_on_phone') : t('trace_raw_count', { n: app.sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) });
+  const line = isMinimum(statusOf(storePath)) ? minimumLine(statusOf(storePath), app.sealedSets, fmtTs, sendsGroup(storePath)) : t('trace_status', { n: app.sealedSets.filtered.length, raw: app.sealedSets.noRaw ? t('trace_raw_on_phone') : t('trace_raw_count', { n: app.sealedSets.raw.length }), snapshot: snapshotText(entry, file, !!statusOf(storePath), storeNode) });
   const older = sealReader.olderNote(pr, storeNode);
   setStatus(line + older, older ? 'err' : 'ok');
   renderStatusBox();

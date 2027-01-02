@@ -24,10 +24,13 @@ export function isOldTrace(status, lastPointMs) {
   return !(last > 0 && lastPointMs >= last);
 }
 
+/** What a phone in "minimum" shares; it may send the last positions of its group too (group.mjs). */
+export const minimumText = (withGroup) => t(withGroup ? 'data_mode_minimum_group' : 'data_mode_minimum');
+
 /** The status line of a phone in "minimum". `fmt` writes a time. */
-export function minimumLine(status, sets, fmt) {
+export function minimumLine(status, sets, fmt, withGroup = false) {
   const last = latestFeatureTime(sets.filtered);
-  const parts = [t('data_mode_minimum')];
+  const parts = [minimumText(withGroup)];
   const fix = saneFix(status);
   if (fix && fix.t > last) parts.push(t('data_mode_position', { at: fmt(fix.t) }));
   if (isOldTrace(status, last)) parts.push(t('data_mode_old_trace', { at: fmt(last) }));

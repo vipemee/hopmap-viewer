@@ -17,7 +17,10 @@ const hidden = new Set();  // ids of the members whose eye is closed
 const markers = new Map(); // id -> Leaflet marker
 let shownList = '';
 
-/** Reads the group of every paired phone: part of each refresh, after the traces. */
+/** Does this phone send its group (data-mode.mjs: what a phone in "minimum" shares)? */
+export const sendsGroup = (dir) => !!sent.get(dir)?.group;
+
+/** Reads the group of every paired phone: part of each refresh, before the traces, whose texts depend on it. */
 export async function refreshGroups() {
   if (!app.scanData || !app.davConnected) return;
   for (const pr of [...app.pairings]) {

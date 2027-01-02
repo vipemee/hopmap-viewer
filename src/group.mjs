@@ -10,7 +10,7 @@ import { fmtClock, fmtSpan } from './clock-text.mjs';
 import { t } from './i18n/index.mjs';
 
 export const GROUP_FILE = 'group.sealed';
-export const GROUP_LATE_MS = 30 * 60000; // after that, a line says when the phone last sent the group
+export const GROUP_LATE_MS = 45 * 60000; // a phone that works sends the group again after about 20 minutes: after this, a line says it is silent
 const DAY_MS = 24 * 3600000;
 const NAME_MAX = 40;
 
@@ -31,7 +31,8 @@ function cleanName(x) {
 /** The fields of the contract and nothing else: a battery level that should not be there is not read. */
 function readStatus(x) {
   if (!isObject(x) || !Number.isFinite(x.at)) return null;
-  const status = { v: 1 }; // the file has the fields of hopmap_status without its version
+  if (x.v !== undefined && !(Number.isFinite(x.v) && x.v <= 1)) return null; // a later version: the age only
+  const status = { v: 1 };
   for (const k of STATUS_NUMBERS) if (Number.isFinite(x[k])) status[k] = x[k];
   for (const k of STATUS_WORDS) if (typeof x[k] === 'string') status[k] = x[k];
   return status;
@@ -49,35 +50,39 @@ function readMember(x) {
   };
 }
 
-/** An opened group.sealed as { exportedAt, key, name, members }; null when it is not one that this viewer knows. */
+/** An opened group.sealed as { exportedAt, key, name, self, members }; null when it is not one that this viewer knows. */
 export function readGroupFile(env) {
   if (!isObject(env) || env.v !== 1 || env.kind !== 'hopmap-group' || !isObject(env.group) || !isKey(env.group.key)) return null;
   return {
     exportedAt: Number.isFinite(env.exportedAt) ? env.exportedAt : null,
     key: env.group.key,
     name: cleanName(env.group.name),
+    self: (Array.isArray(env.group.self) ? env.group.self : []).filter(isKey).slice(0, 2), // the sender, as other phones list it
     members: (Array.isArray(env.members) ? env.members : []).map(readMember).filter(Boolean),
   };
 }
 
 /**
- * What to show of the files of all paired phones: one entry per group, each member once with the newest position.
+ * What to show of the files of all paired phones: one entry per group.
+ *  - Who is listed: the members of the file written last, so that someone who stopped sharing does not stay because of an older file;
+ *    never a paired phone itself (`self` of its file): it is on the map with its trace.
+ *  - Each of them once, with the newest position of all files.
  * @returns [{ key, name, exportedAt, members: [{ id, ...member }] }]; id is unique over all groups
  */
 export function mergeGroups(contents) {
-  const groups = new Map();
-  // The last phone that wrote comes first: its name of the group is the one shown, and it wins between equal positions.
-  for (const c of [...contents].sort((a, b) => (b.exportedAt ?? 0) - (a.exportedAt ?? 0))) {
-    let g = groups.get(c.key);
-    if (!g) groups.set(c.key, g = { key: c.key, name: null, exportedAt: c.exportedAt, members: new Map() });
-    g.name ??= c.name;
-    for (const m of c.members) {
-      const had = g.members.get(m.key);
-      if (!had || m.t > had.t) g.members.set(m.key, { ...m, id: c.key + '-' + m.key, name: m.name ?? had?.name ?? null });
-    }
-  }
+  const groups = new Map(); // key -> the files of that group, the last written first
+  for (const c of [...contents].sort((a, b) => (b.exportedAt ?? 0) - (a.exportedAt ?? 0))) groups.set(c.key, [...(groups.get(c.key) ?? []), c]);
   const byName = (a, b) => (a.name ?? '\uffff').localeCompare(b.name ?? '\uffff') || (a.key < b.key ? -1 : 1);
-  return [...groups.values()].map((g) => ({ ...g, members: [...g.members.values()].sort(byName) })).sort(byName);
+  return [...groups].map(([key, files]) => {
+    const own = new Set(files.flatMap((c) => c.self));
+    const listed = new Set(files[0].members.map((m) => m.key).filter((k) => !own.has(k)));
+    const members = [...listed].map((k) => {
+      const all = files.flatMap((c) => c.members.filter((m) => m.key === k));
+      const newest = all.reduce((a, b) => (b.t > a.t ? b : a));
+      return { ...newest, id: key + '-' + k, name: newest.name ?? all.find((m) => m.name)?.name ?? null };
+    });
+    return { key, name: files.find((c) => c.name)?.name ?? null, exportedAt: files[0].exportedAt, members: members.sort(byName) };
+  }).sort(byName);
 }
 
 export const memberName = (m) => m.name ?? t('group_member');

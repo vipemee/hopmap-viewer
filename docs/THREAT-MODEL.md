@@ -78,7 +78,7 @@ What the viewer protects, against whom, and where the limits are.
   stays decryptable with the key it was sealed for. Unpairing on the phone does not erase them.
 - **A second screen for the members' positions**: with the group switched on in the phone, this computer shows where the members
   were last, to anyone who can use the viewer with the owner's session. They are not asked: they already share with this person. The
-  member who stops sharing disappears when the phone has written its next file; until then the last position stays, with its age. A
+  member who stops sharing disappears when the phone has written its next file; until then the last position stays, with its age (with two paired phones in the group, the file written last decides). A
   server that hides the new file, or a phone that is off, delays this.
 - **Older versions of the group file**: Nextcloud may keep earlier versions of `group.sealed`. Someone who has both the server and the
   passphrase `P` could read past positions of the members from them, although the viewer itself shows no history. Unpairing changes `P`

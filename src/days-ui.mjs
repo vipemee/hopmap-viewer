@@ -18,6 +18,7 @@ import { filteredPtsArr, lastSets, toPtsLocal, showAllPts, rangeFrom, rangeTo, s
 import { loader } from './phone-files.mjs';
 import { mainHidden, isLive } from './phones-ui.mjs';
 import { statusOf } from './watch-ui.mjs';
+import { sendsGroup } from './group-ui.mjs';
 import { appMode, showView } from './views.mjs';
 
 /* V-D1 / V-D3: day summaries (days/<yyyy-mm>.sealed) and the parking record (parking.sealed) of the selected phone. */
@@ -99,7 +100,7 @@ function daysModel() {
   const ok = appMode === 'murena' && app.activeStore && daysState.dir === app.activeStore;
   let latest = '', off = 0;
   if (ok) for (const [d, v] of daysState.map) if (d > latest) { latest = d; off = v.tz_offset_min || 0; }
-  return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, minimum: ok && isMinimum(statusOf(app.activeStore)), today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
+  return { days: ok ? daysState.map : null, noFiles: ok && daysState.noFiles, minimum: ok && isMinimum(statusOf(app.activeStore)), group: ok && sendsGroup(app.activeStore), today: todayIn(Date.now(), off), hasTrace: !!(lastSets || filteredPtsArr.length) };
 }
 
 /** Every point of the filtered trace, as the map draws it (same display filter), sorted by time. */
